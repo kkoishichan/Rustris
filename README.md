@@ -22,7 +22,7 @@ cd Rustris
 cargo run --release
 ```
 
-> Requires Rust 2024 edition (1.85+). On Linux, `libasound2-dev` (or equivalent) is needed for audio support.
+> Requires Rust 2024 edition (1.85+). On Linux, building needs `pkg-config` and `libasound2-dev` (or equivalents).
 
 ## Recommended Terminal Settings
 
