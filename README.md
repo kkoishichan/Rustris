@@ -1,6 +1,6 @@
 # Rustris
 
-[![Build](https://img.shields.io/github/actions/workflow/status/kkoishichan/Rustris/rust.yml?branch=main&style=flat-square&logo=github&logoColor=white)](https://github.com/kkoishichan/Rustris/actions/workflows/rust.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/kkoishichan/Rustris/rust.yml?branch=main&label=CI&style=flat-square&logo=github&logoColor=white)](https://github.com/kkoishichan/Rustris/actions/workflows/rust.yml)
 [![Crates.io](https://img.shields.io/crates/v/rustris?style=flat-square&logo=rust&logoColor=white)](https://crates.io/crates/rustris)
 [![Release](https://img.shields.io/github/v/release/kkoishichan/Rustris?style=flat-square&logo=github&logoColor=white)](https://github.com/kkoishichan/Rustris/releases)
 [![License](https://img.shields.io/badge/License-GPL--3.0-green?style=flat-square&logo=opensourceinitiative&logoColor=white)](./LICENSE)

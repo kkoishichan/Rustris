@@ -190,6 +190,8 @@ pub(super) mod tests {
         assert_eq!(receive(&mut conn), Ok(NetMessage::GameStart));
     }
 
+    // Windows forgets what has arrived as soon as sending fails.
+    #[cfg(not(windows))]
     #[test]
     fn last_words_are_heard() {
         let (mut conn, mut raw) = raw_pair();
