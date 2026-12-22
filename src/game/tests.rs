@@ -31,11 +31,15 @@ pub(crate) fn clear_first_line(game: &mut Game) -> Duration {
     now
 }
 
-/// Every line of the settings menu. Some of them belong to several modes.
-pub(crate) fn all_settings() -> impl Iterator<Item = Setting> {
-    let basic = GameMode::ALL.into_iter().flat_map(Setting::for_mode);
-    let details = Setting::RULES.iter().chain(Setting::HANDLING);
-    basic.chain(details).copied()
+/// The default settings, except for one.
+pub(crate) fn with_changed(setting: Setting) -> Settings {
+    let mut settings = Settings::default();
+    setting.adjust(&mut settings, true);
+    if settings == Settings::default() {
+        // That was the highest value.
+        setting.adjust(&mut settings, false);
+    }
+    settings
 }
 
 fn no_anim() -> Settings {
@@ -688,7 +692,7 @@ fn hold_swaps_once_per_piece() {
     run.wait(ENTRY_MS);
     assert_eq!(run.tap(Action::Hold), [Event::Held]);
     assert_eq!(run.game.current.kind, KIND_T);
-    assert_eq!(run.game.next_queue.len(), MAX_NEXT_COUNT);
+    assert_eq!(run.game.next_queue.len() as u32, MAX_NEXT_COUNT);
 
     let settings = Settings {
         hold_enabled: false,
@@ -1164,7 +1168,7 @@ fn no_attack_can_bury_the_game_itself() {
 /// often do.
 fn random_settings(rng: &mut StdRng) -> Settings {
     let mut settings = Settings::default();
-    for setting in all_settings() {
+    for setting in Setting::all() {
         let up = rng.r#gen();
         for _ in 0..rng.gen_range(0..=20) {
             setting.adjust(&mut settings, up);
@@ -1215,10 +1219,48 @@ fn random_games_stay_consistent() {
                 assert!(game.board.fits(&game.ghost()));
                 assert!(game.board.full_rows().is_empty());
             }
-            assert_eq!(game.next_queue.len(), settings.next_count);
+            assert_eq!(game.next_queue.len() as u32, settings.next_count);
             assert_eq!(game.snapshot().board.len(), BOARD_WIDTH * VISIBLE_HEIGHT);
             if game.phase == Phase::Over {
                 break;
+            }
+        }
+    }
+}
+
+/// A long game with the same moves at the same times, and what can be seen of it after each piece.
+fn recorded(mode: GameMode, settings: &Settings) -> Vec<(BoardSnapshot, u32, Option<Duration>)> {
+    let mut run = Run {
+        game: Game::seeded(mode, settings, 1),
+        now: Duration::ZERO,
+    };
+    let mut seen = Vec::new();
+    // Beyond every goal, time limit and level cap.
+    while run.game.phase != Phase::Over && run.game.lines < 200 {
+        run.clear(1);
+        run.wait(900);
+        let game = &run.game;
+        seen.push((game.snapshot(), game.level, game.next_deadline()));
+    }
+    seen
+}
+
+/// Otherwise a game could be anything but standard, and still count for the leaderboard.
+#[test]
+fn settings_only_have_an_effect_on_the_modes_that_offer_them() {
+    let modes = GameMode::ALL.map(|mode| (mode, Setting::for_mode(mode)));
+    let solo = modes.iter().filter(|(mode, _)| *mode != GameMode::Versus);
+    let everywhere = |setting| solo.clone().all(|(_, offered)| offered.contains(setting));
+    for (mode, offered) in solo.clone() {
+        let standard = recorded(*mode, &Settings::default());
+        for setting in solo.clone().flat_map(|(_, offered)| *offered) {
+            if !everywhere(setting) {
+                let has_effect = recorded(*mode, &with_changed(*setting)) != standard;
+                assert_eq!(
+                    has_effect,
+                    offered.contains(setting),
+                    "{mode:?}, {setting:?}"
+                );
             }
         }
     }

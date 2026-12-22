@@ -7,9 +7,9 @@ use super::console::Console;
 use super::session::{Session, is_menu_key, key_hints};
 use super::{help, settings};
 use crate::audio::Sfx;
-use crate::game::{Game, GameMode, Phase, Settings};
-use crate::records::{Placement, Records};
+use crate::game::{Game, GameMode, Phase};
 use crate::render::{self, Panel, text};
+use crate::storage::{Placement, Records, is_ranked};
 
 /// Starts over, from the pause menu or after a game.
 const RETRY_KEY: KeyCode = KeyCode::Char('r');
@@ -25,14 +25,9 @@ enum End {
 }
 
 /// Plays single-player games until the player goes back to the main menu.
-pub fn run(
-    console: &mut Console,
-    mode: GameMode,
-    settings: &mut Settings,
-    records: &mut Records,
-) -> io::Result<()> {
+pub fn run(console: &mut Console, mode: GameMode, records: &mut Records) -> io::Result<()> {
     loop {
-        let (game, end) = play(console, mode, settings)?;
+        let (game, end) = play(console, mode)?;
         console.audio.stop_bgm();
         let again = match end {
             End::Finished => {
@@ -54,9 +49,9 @@ pub fn run(
     }
 }
 
-fn play(console: &mut Console, mode: GameMode, settings: &mut Settings) -> io::Result<(Game, End)> {
-    let mut session = Session::start(Game::new(mode, settings));
-    let keys = key_hints(settings, "Pause");
+fn play(console: &mut Console, mode: GameMode) -> io::Result<(Game, End)> {
+    let mut session = Session::start(Game::new(mode, &console.settings));
+    let keys = key_hints(&console.settings, "Pause");
     console.audio.start_bgm();
     loop {
         session.advance(console);
@@ -75,11 +70,11 @@ fn play(console: &mut Console, mode: GameMode, settings: &mut Settings) -> io::R
         if wants_menu || !console.terminal.is_usable() {
             session.pause();
             console.audio.pause_bgm();
-            if let Some(end) = pause(console, mode, settings)? {
+            if let Some(end) = pause(console, mode)? {
                 return Ok((session.game, end));
             }
             // All that can be changed during a game.
-            session.game.settings.handling = settings.handling;
+            session.game.settings.handling = console.settings.handling;
             console.audio.resume_bgm();
             session.resume();
         } else if let Some(key) = key {
@@ -89,11 +84,7 @@ fn play(console: &mut Console, mode: GameMode, settings: &mut Settings) -> io::R
 }
 
 /// The pause menu. Returns `None` if the game goes on.
-fn pause(
-    console: &mut Console,
-    mode: GameMode,
-    settings: &mut Settings,
-) -> io::Result<Option<End>> {
+fn pause(console: &mut Console, mode: GameMode) -> io::Result<Option<End>> {
     #[derive(Clone, Copy, PartialEq)]
     enum Item {
         Resume,
@@ -137,7 +128,7 @@ fn pause(
         });
         match item {
             Item::Resume => return Ok(None),
-            Item::Settings => settings::run_in_game(console, settings)?,
+            Item::Settings => settings::run_in_game(console)?,
             Item::Help => help::run(console)?,
             Item::Retry => return Ok(Some(End::Retry)),
             Item::Leave => return Ok(Some(leave)),
@@ -184,6 +175,8 @@ fn show_result(
         if !saved {
             page = page.alert("Could not save it");
         }
+    } else if !is_ranked(game.mode, &game.settings) {
+        page = page.blank().muted(text::UNRANKED);
     }
     let page = page
         .blank()

@@ -7,10 +7,10 @@ use super::console::Console;
 use super::{help, settings, solo, versus};
 use crate::audio::{Audio, Sfx};
 use crate::game::{GameMode, Settings};
-use crate::records::{
+use crate::render::{Panel, text};
+use crate::storage::{
     MAX_RECORDS, RANKED_MODES, Records, ScoreRecord, is_ranked, is_ranked_by_time,
 };
-use crate::render::{Panel, text};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
@@ -22,7 +22,6 @@ enum Item {
 }
 
 pub fn run(console: &mut Console) -> io::Result<()> {
-    let mut settings = Settings::default();
     let mut records = Records::load();
     let mut mode = GameMode::Marathon;
     let mut cursor = Item::Start;
@@ -30,7 +29,7 @@ pub fn run(console: &mut Console) -> io::Result<()> {
     loop {
         let menu = Panel::new(concat!("RUSTRIS ", env!("CARGO_PKG_VERSION")))
             .text(&text::mode_choice(mode))
-            .muted(&text::objective(mode, &settings))
+            .muted(&text::objective(mode, &console.settings))
             .blank()
             .item(Item::Start, "Start")
             .item(Item::Settings, "Settings")
@@ -38,8 +37,13 @@ pub fn run(console: &mut Console) -> io::Result<()> {
             .item(Item::Help, "Help")
             .item(Item::Quit, "Quit")
             .blank()
-            .muted(&best_result(&records, mode, &settings))
-            .keys("↑↓ Select   ←→ Mode   Enter Confirm");
+            .muted(&best_result(&records, mode, &console.settings));
+        let menu = if console.can_save() {
+            menu
+        } else {
+            menu.alert("Settings not saved")
+        }
+        .keys("↑↓ Select   ←→ Mode   Enter Confirm");
         let item = match console.ask(&menu, &mut cursor)? {
             (KeyCode::Enter, item) => item,
             // Esc leads out of every other screen, but one press too many should not end the game.
@@ -59,10 +63,10 @@ pub fn run(console: &mut Console) -> io::Result<()> {
         match item {
             Item::Start if mode == GameMode::Versus => {
                 let address = address.get_or_insert_default();
-                versus::run(console, address, settings.handling)?;
+                versus::run(console, address)?;
             }
-            Item::Start => solo::run(console, mode, &mut settings, &mut records)?,
-            Item::Settings => settings::run(console, mode, &mut settings)?,
+            Item::Start => solo::run(console, mode, &mut records)?,
+            Item::Settings => settings::run(console, mode)?,
             Item::Records => show_records(console, &records, mode)?,
             Item::Help => help::run(console)?,
             Item::Quit => {}
@@ -94,7 +98,7 @@ fn result(record: &ScoreRecord, mode: GameMode) -> String {
 fn best_result(records: &Records, mode: GameMode, settings: &Settings) -> String {
     match records.list(mode).first() {
         _ if mode == GameMode::Versus => String::new(),
-        _ if !is_ranked(mode, settings) => "Not a ranked goal".to_string(),
+        _ if !is_ranked(mode, settings) => text::UNRANKED.to_string(),
         Some(best) => format!("Best {}", result(best, mode)),
         None => "No record yet".to_string(),
     }
@@ -139,4 +143,26 @@ fn show_records(console: &mut Console, records: &Records, mut mode: GameMode) ->
 
 fn record_line(place: &str, result: &str, lines: &str, level: &str) -> String {
     format!("{place:>2} {result:>7} {lines:>4} {level:>2}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::Setting;
+    use crate::game::tests::with_changed;
+
+    #[test]
+    fn the_menu_tells_which_modes_are_ranked() {
+        let line = |mode, settings: &Settings| best_result(&Records::default(), mode, settings);
+        let changed = with_changed(Setting::Level);
+        assert_eq!(line(GameMode::Marathon, &changed), "Unranked settings");
+        // Sprints always start at level 1.
+        for (mode, settings) in [
+            (GameMode::Marathon, Settings::default()),
+            (GameMode::Sprint, changed),
+        ] {
+            assert_eq!(line(mode, &settings), "No record yet");
+        }
+        assert_eq!(line(GameMode::Versus, &changed), "");
+    }
 }

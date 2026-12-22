@@ -8,7 +8,7 @@ use crossterm::event::KeyCode;
 use super::prompt::{self, Address};
 use super::{Exit, Failure, POLL_INTERVAL, duel, message, wait_for};
 use crate::audio::Sfx;
-use crate::game::{Handling, Settings};
+use crate::game::Settings;
 use crate::net::{self, Connecting, Connection, Handshake, Listener, NetError};
 use crate::render::Panel;
 use crate::ui::console::Console;
@@ -20,7 +20,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How many may do so at the same time. Beyond that, the one who has taken longest has to go.
 const MAX_GUESTS: usize = 16;
 
-pub fn host(console: &mut Console, address: &mut Address, handling: Handling) -> io::Result<Exit> {
+pub fn host(console: &mut Console, address: &mut Address) -> io::Result<Exit> {
     // Versus is always played by the default rules.
     let rules = Settings::default();
     loop {
@@ -40,7 +40,7 @@ pub fn host(console: &mut Console, address: &mut Address, handling: Handling) ->
             drop(listener);
             // The host may be telling somebody the address right now.
             console.terminal.ring()?;
-            return duel::run(console, conn, true, &Settings { handling, ..rules });
+            return duel::run(console, conn, true, rules);
         }
     }
 }
@@ -97,7 +97,7 @@ fn wait_for_client(
     }
 }
 
-pub fn join(console: &mut Console, address: &mut Address, handling: Handling) -> io::Result<Exit> {
+pub fn join(console: &mut Console, address: &mut Address) -> io::Result<Exit> {
     loop {
         let addr = match prompt::socket(console, JOIN_TITLE, address)? {
             Ok(addr) => addr,
@@ -106,7 +106,7 @@ pub fn join(console: &mut Console, address: &mut Address, handling: Handling) ->
         // Otherwise the address may need a correction.
         if let Some((conn, rules)) = find_host(console, addr)? {
             console.audio.play(Sfx::MenuSelect);
-            return duel::run(console, conn, false, &Settings { handling, ..rules });
+            return duel::run(console, conn, false, rules);
         }
     }
 }

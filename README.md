@@ -111,7 +111,7 @@ All menus use **Up/Down** (or **Tab**) to navigate, **Enter** to select, **Left/
 Main Menu
 ├── < Mode >          ← Left/Right to switch (works on any item)
 ├── Start             → Start game
-├── Settings          → Settings (mode-specific + audio)
+├── Settings          → Settings (mode-specific + audio), Restore defaults
 │   └── Advanced      → Timing, randomizer, rotation, held keys
 ├── Records           → Leaderboard (Left/Right to switch mode)
 ├── Help              → Controls reference
@@ -188,13 +188,17 @@ Rotating, holding and moving already work while the next piece is on its way.
 - **Guideline scoring** - T-Spin (Mini/Full), Back-to-Back, Combo, All Clear
 - **Guideline gravity** with level cap setting
 - **BGM & SFX** with polyphonic playback
-- **Leaderboard** - top 10 per mode, recorded only with the default goal (150 lines, 40 lines, 120s). Kept in `rustris/records.json` in the data directory of your system, on Linux `~/.local/share`; a damaged file is set aside as `records.json.bak1`
+- **Leaderboard** - top 10 per mode, for games by the default rules only (see [Settings](#settings)). Kept in `rustris/records.json` in the data directory of your system, on Linux `~/.local/share`; a damaged file is set aside as `records.json.bak1`
 - **Automatic pause** when you switch to another window or make this one too small. After a pause, the game goes on after a second or with the next key, in Sprint and Ultra at once
 - **LAN Versus** - P2P TCP multiplayer with protocol handshake, garbage system, dual-board rendering, rematch support
 
 ## Settings
 
-Changes are kept until you quit. A `*` marks every setting that differs from its default, except BGM and SFX.
+Changes are kept for the next time, in `rustris/settings.json` in the configuration directory of your system, on Linux `~/.config`. The file only contains what differs from the defaults; if it is damaged, it is set aside as `settings.json.bak1` and all settings have their defaults again. In the menus, a `*` marks every setting that differs from its default, except BGM and SFX.
+
+**Restore defaults** resets everything but BGM and SFX, for all modes. On the Advanced page, it only resets what is there, and during a game or for Versus only DAS, ARR and Soft. **Undo** takes that back, as long as you do not change anything else or leave the page.
+
+Only games by the default rules enter the leaderboard. If the main menu says `Unranked settings`, something else than BGM, SFX, DAS, ARR and Soft has been changed for this mode.
 
 | Setting | Modes             | Range             | Default | Description              |
 | ------- | ----------------- | ----------------- | ------- | ------------------------ |
@@ -282,7 +286,7 @@ src/
 │   ├── garbage.rs       Attack table, garbage queue, cancelling
 │   ├── board.rs         Board queries, removing and inserting rows
 │   ├── piece.rs         Pieces, SRS data (rotation states, kick tables), 7-bag
-│   ├── settings.rs      Settings with their ranges, shared by menu and network
+│   ├── settings.rs      Settings with their defaults, ranges and steps
 │   ├── snapshot.rs      What the opponent gets to see of a board
 │   ├── types.rs         GameMode, Phase, Event
 │   └── tests.rs         Tests of whole games
@@ -300,13 +304,15 @@ src/
 │   ├── bgm.rs           BGM note/melody data, cycle assembly
 │   └── sfx.rs           Sfx enum, note sequences per sound effect
 ├── net/                 Never waits for the network, whatever takes time is polled
-│   ├── protocol.rs      NetMessage, protocol version, checks of received values
+│   ├── protocol.rs      NetMessage, protocol version, format and checks of what is received
 │   ├── transport.rs     Connection: message framing, buffers, limits
 │   ├── handshake.rs     Exchange of version and settings
 │   ├── host.rs          Listener, LAN IP detection
 │   ├── client.rs        Connecting with a timeout
 │   └── error.rs         What can go wrong
-├── records.rs           Leaderboard file (JSON)
+├── storage/             JSON files, replaced in one step, damaged ones are set aside
+│   ├── records.rs       Leaderboards
+│   └── preferences.rs   Settings and sound switches
 │
 ├── render/              Turns state into frames
 │   ├── layout.rs        What all screens share: title, boxes, key hints
@@ -316,7 +322,7 @@ src/
 │   └── palette.rs       Colours
 │
 ├── ui/                  The screens
-│   ├── console.rs       Shows menus and reads the answers
+│   ├── console.rs       Shows menus and reads the answers, keeps the settings
 │   ├── session.rs       A running game: clock, keys and sounds around the rules
 │   ├── main_menu.rs     Main menu, leaderboard
 │   ├── settings.rs      Settings menu with its advanced page
@@ -334,8 +340,8 @@ src/
 - [crossterm](https://crates.io/crates/crossterm) - Terminal manipulation
 - [rand](https://crates.io/crates/rand) - Bag shuffling and random generation
 - [rodio](https://crates.io/crates/rodio) - Audio playback
-- [serde](https://crates.io/crates/serde) / [serde_json](https://crates.io/crates/serde_json) - Record and network message serialization
-- [dirs](https://crates.io/crates/dirs) - Platform data directory resolution
+- [serde](https://crates.io/crates/serde) / [serde_json](https://crates.io/crates/serde_json) - Record, settings and network message serialization
+- [dirs](https://crates.io/crates/dirs) - Platform data and configuration directory resolution
 
 ## License
 

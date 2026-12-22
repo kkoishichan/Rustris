@@ -1,27 +1,16 @@
 use std::ops::RangeInclusive;
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 
 use super::GameMode;
 use super::piece::MAX_NEXT_COUNT;
 
-const LEVEL: RangeInclusive<u32> = 1..=20;
-const MARATHON_GOAL: RangeInclusive<u32> = 10..=300;
-const SPRINT_GOAL: RangeInclusive<u32> = 10..=100;
-const ULTRA_TIME: RangeInclusive<u32> = 30..=300;
-const LOCK_DELAY_MS: RangeInclusive<u32> = 0..=3000;
-const MOVE_RESET: RangeInclusive<u32> = 0..=30;
-const CLEAR_DELAY_MS: RangeInclusive<u32> = 0..=1000;
-const ENTRY_DELAY_MS: RangeInclusive<u32> = 0..=500;
-const SLIDE_DELAY_MS: RangeInclusive<u32> = 17..=333;
-const REPEAT_INTERVAL_MS: RangeInclusive<u32> = 0..=167;
-
 /// The rules of a game, and how it is controlled.
 ///
-/// The host of a versus match sends the rules as JSON, so the field names are part of the network
-/// protocol. Its version 1 does not know the fields that are skipped. Matches use the default entry
-/// delay, and each player's own `handling`.
+/// Players find these names in the file that keeps their settings. Values under a name that no longer
+/// exists are lost, and missing ones are the default.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     pub level: u32,
     pub marathon_goal: u32,
@@ -29,10 +18,9 @@ pub struct Settings {
     pub ultra_time: u32,
     pub level_cap: Option<u32>,
     pub ghost: bool,
-    /// How long full lines flash before they go. The protocol only knows whether they do.
-    #[serde(rename = "line_clear_anim", with = "on_or_off")]
+    /// How long full lines flash before they go.
     pub clear_delay_ms: u32,
-    pub next_count: usize,
+    pub next_count: u32,
     pub bag_randomizer: bool,
     pub srs_enabled: bool,
     pub hold_enabled: bool,
@@ -41,14 +29,14 @@ pub struct Settings {
     /// How many moves and turns restart the lock delay.
     pub move_reset: Option<u32>,
     /// How long it takes for the next piece to appear.
-    #[serde(skip, default = "default_entry_delay_ms")]
     pub entry_delay_ms: u32,
-    #[serde(skip)]
+    #[serde(flatten)]
     pub handling: Handling,
 }
 
 /// What held keys do. That is up to each player, even in a match.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Handling {
     /// How long left or right is held before the piece starts to slide (delayed auto shift).
     pub slide_delay_ms: u32,
@@ -74,14 +62,10 @@ impl Default for Settings {
             hold_enabled: true,
             lock_delay_ms: Some(500),
             move_reset: Some(15),
-            entry_delay_ms: default_entry_delay_ms(),
+            entry_delay_ms: 100,
             handling: Handling::default(),
         }
     }
-}
-
-fn default_entry_delay_ms() -> u32 {
-    100
 }
 
 impl Default for Handling {
@@ -94,48 +78,18 @@ impl Default for Handling {
     }
 }
 
-/// Reduces the line clear delay to whether there is one.
-mod on_or_off {
-    use super::*;
-
-    pub fn serialize<S: Serializer>(delay_ms: &u32, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_bool(*delay_ms > 0)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
-        let is_on = bool::deserialize(deserializer)?;
-        Ok(if is_on {
-            Settings::default().clear_delay_ms
-        } else {
-            0
-        })
-    }
-}
-
 impl Settings {
     /// Forces every value into the range the settings menu offers.
-    pub fn clamped(self) -> Self {
-        let clamp =
-            |value: u32, range: RangeInclusive<u32>| value.clamp(*range.start(), *range.end());
-        let handling = self.handling;
-        Self {
-            level: clamp(self.level, LEVEL),
-            marathon_goal: clamp(self.marathon_goal, MARATHON_GOAL),
-            sprint_goal: clamp(self.sprint_goal, SPRINT_GOAL),
-            ultra_time: clamp(self.ultra_time, ULTRA_TIME),
-            level_cap: self.level_cap.map(|cap| clamp(cap, LEVEL)),
-            clear_delay_ms: clamp(self.clear_delay_ms, CLEAR_DELAY_MS),
-            next_count: self.next_count.min(MAX_NEXT_COUNT),
-            lock_delay_ms: self.lock_delay_ms.map(|delay| clamp(delay, LOCK_DELAY_MS)),
-            move_reset: self.move_reset.map(|resets| clamp(resets, MOVE_RESET)),
-            entry_delay_ms: clamp(self.entry_delay_ms, ENTRY_DELAY_MS),
-            handling: Handling {
-                slide_delay_ms: clamp(handling.slide_delay_ms, SLIDE_DELAY_MS),
-                slide_step_ms: clamp(handling.slide_step_ms, REPEAT_INTERVAL_MS),
-                drop_step_ms: clamp(handling.drop_step_ms, REPEAT_INTERVAL_MS),
-            },
-            ..self
+    pub fn clamped(mut self) -> Self {
+        for setting in Setting::all() {
+            match setting.slot(&mut self) {
+                Slot::Number(value, range) | Slot::Limit(Some(value), range) => {
+                    *value = clamp(*value, &range);
+                }
+                Slot::Limit(None, _) | Slot::Switch(_) => {}
+            }
         }
+        self
     }
 
     /// Sets everything back to its default except for what `Setting::for_mode` lists.
@@ -176,6 +130,15 @@ pub enum Setting {
     DropStep,
 }
 
+/// Where the value of a setting is, and what it can be.
+#[derive(PartialEq)]
+enum Slot<'a> {
+    Switch(&'a mut bool),
+    Number(&'a mut u32, RangeInclusive<u32>),
+    /// `None` means unlimited.
+    Limit(&'a mut Option<u32>, RangeInclusive<u32>),
+}
+
 impl Setting {
     /// The finer points of the rules, in menu order.
     pub const RULES: &[Self] = &[
@@ -202,94 +165,100 @@ impl Setting {
         }
     }
 
+    /// Every line of the menu. What several modes have in common comes up more than once.
+    pub fn all() -> impl Iterator<Item = Self> {
+        let basic = GameMode::ALL.into_iter().flat_map(Self::for_mode);
+        basic.chain(Self::RULES).chain(Self::HANDLING).copied()
+    }
+
+    fn slot(self, settings: &mut Settings) -> Slot<'_> {
+        let handling = &mut settings.handling;
+        match self {
+            Self::Level => Slot::Number(&mut settings.level, 1..=20),
+            Self::MarathonGoal => Slot::Number(&mut settings.marathon_goal, 10..=300),
+            Self::SprintGoal => Slot::Number(&mut settings.sprint_goal, 10..=100),
+            Self::UltraTime => Slot::Number(&mut settings.ultra_time, 30..=300),
+            Self::LevelCap => Slot::Limit(&mut settings.level_cap, 1..=20),
+            Self::NextCount => Slot::Number(&mut settings.next_count, 0..=MAX_NEXT_COUNT),
+            Self::Ghost => Slot::Switch(&mut settings.ghost),
+            Self::Hold => Slot::Switch(&mut settings.hold_enabled),
+            Self::LockDelay => Slot::Limit(&mut settings.lock_delay_ms, 0..=3000),
+            Self::MoveReset => Slot::Limit(&mut settings.move_reset, 0..=30),
+            Self::ClearDelay => Slot::Number(&mut settings.clear_delay_ms, 0..=1000),
+            Self::EntryDelay => Slot::Number(&mut settings.entry_delay_ms, 0..=500),
+            Self::Bag => Slot::Switch(&mut settings.bag_randomizer),
+            Self::Srs => Slot::Switch(&mut settings.srs_enabled),
+            Self::SlideDelay => Slot::Number(&mut handling.slide_delay_ms, 17..=333),
+            Self::SlideStep => Slot::Number(&mut handling.slide_step_ms, 0..=167),
+            Self::DropStep => Slot::Number(&mut handling.drop_step_ms, 0..=167),
+        }
+    }
+
     /// Whether the value is just on or off.
     pub fn is_switch(self) -> bool {
-        matches!(self, Self::Ghost | Self::Hold | Self::Bag | Self::Srs)
+        matches!(self.slot(&mut Settings::default()), Slot::Switch(_))
+    }
+
+    pub fn is_default(self, settings: &Settings) -> bool {
+        let (mut settings, mut default) = (*settings, Settings::default());
+        self.slot(&mut settings) == self.slot(&mut default)
     }
 
     /// Changes the value by one step up or down. Switches flip either way.
     pub fn adjust(self, settings: &mut Settings, up: bool) {
-        let handling = &mut settings.handling;
-        match self {
-            Self::Level => step(&mut settings.level, up, 1, LEVEL),
-            Self::MarathonGoal => step(&mut settings.marathon_goal, up, 10, MARATHON_GOAL),
-            Self::SprintGoal => step(&mut settings.sprint_goal, up, 10, SPRINT_GOAL),
-            Self::UltraTime => step(&mut settings.ultra_time, up, 10, ULTRA_TIME),
-            Self::LevelCap => step_or_unlimited(&mut settings.level_cap, up, 1, LEVEL),
-            Self::NextCount => {
-                let count = settings.next_count;
-                settings.next_count = if up {
-                    (count + 1).min(MAX_NEXT_COUNT)
-                } else {
-                    count.saturating_sub(1)
+        match self.slot(settings) {
+            Slot::Switch(on) => *on = !*on,
+            Slot::Number(value, range) => *value = clamp(self.next(*value, up), &range),
+            // "Unlimited" is one more position above the maximum.
+            Slot::Limit(limit, range) => {
+                *limit = match *limit {
+                    Some(value) if up && value >= *range.end() => None,
+                    Some(value) => Some(clamp(self.next(value, up), &range)),
+                    None if up => None,
+                    None => Some(*range.end()),
                 };
             }
-            Self::Ghost => settings.ghost = !settings.ghost,
-            Self::Hold => settings.hold_enabled = !settings.hold_enabled,
-            // Large values need not be chosen as precisely, and "unlimited" is closer that way.
-            Self::LockDelay => {
-                let delay = &mut settings.lock_delay_ms;
-                let size = if goes_beyond(1000, *delay, up) {
-                    500
-                } else {
-                    100
-                };
-                step_or_unlimited(delay, up, size, LOCK_DELAY_MS);
-            }
-            Self::MoveReset => {
-                let resets = &mut settings.move_reset;
-                let size = if goes_beyond(15, *resets, up) { 5 } else { 1 };
-                step_or_unlimited(resets, up, size, MOVE_RESET);
-            }
-            Self::ClearDelay => step(&mut settings.clear_delay_ms, up, 100, CLEAR_DELAY_MS),
-            Self::EntryDelay => step(&mut settings.entry_delay_ms, up, 50, ENTRY_DELAY_MS),
-            Self::Bag => settings.bag_randomizer = !settings.bag_randomizer,
-            Self::Srs => settings.srs_enabled = !settings.srs_enabled,
-            Self::SlideDelay => step_frame(&mut handling.slide_delay_ms, up, SLIDE_DELAY_MS),
-            Self::SlideStep => step_frame(&mut handling.slide_step_ms, up, REPEAT_INTERVAL_MS),
-            Self::DropStep => step_frame(&mut handling.drop_step_ms, up, REPEAT_INTERVAL_MS),
         }
+    }
+
+    /// What comes after `value` on the way up or down, regardless of the range.
+    fn next(self, value: u32, up: bool) -> u32 {
+        let goes_beyond = |limit| value > limit || (up && value == limit);
+        let step = match self {
+            Self::MarathonGoal | Self::SprintGoal | Self::UltraTime => 10,
+            // Large values need not be chosen as precisely, and "unlimited" is closer that way.
+            Self::LockDelay if goes_beyond(1000) => 500,
+            Self::MoveReset if goes_beyond(15) => 5,
+            Self::LockDelay | Self::ClearDelay => 100,
+            Self::EntryDelay => 50,
+            Self::SlideDelay | Self::SlideStep | Self::DropStep => return next_frame(value, up),
+            _ => 1,
+        };
+        stepped(value, step, up)
     }
 }
 
-fn step(value: &mut u32, up: bool, size: u32, range: RangeInclusive<u32>) {
-    let moved = if up {
-        value.saturating_add(size)
+fn clamp(value: u32, range: &RangeInclusive<u32>) -> u32 {
+    value.clamp(*range.start(), *range.end())
+}
+
+fn stepped(value: u32, step: u32, up: bool) -> u32 {
+    if up {
+        value.saturating_add(step)
     } else {
-        value.saturating_sub(size)
-    };
-    *value = moved.clamp(*range.start(), *range.end());
+        value.saturating_sub(step)
+    }
 }
 
-/// Like `step`, by a frame of 1/60 s, which is what players count in: 0, 17, 33, 50, 67 and so on.
-fn step_frame(ms: &mut u32, up: bool, range: RangeInclusive<u32>) {
-    let mut frame = (*ms * 60 + 500) / 1000;
-    step(&mut frame, up, 1, 0..=u32::MAX);
-    *ms = ((frame * 1000 + 30) / 60).clamp(*range.start(), *range.end());
-}
-
-/// Like `step`, with "unlimited" as one more position above the maximum.
-fn step_or_unlimited(value: &mut Option<u32>, up: bool, size: u32, range: RangeInclusive<u32>) {
-    *value = match *value {
-        Some(n) if up && n >= *range.end() => None,
-        Some(mut n) => {
-            step(&mut n, up, size, range);
-            Some(n)
-        }
-        None if up => None,
-        None => Some(*range.end()),
-    };
-}
-
-/// Whether the step up or down from `value` is one above `limit`.
-fn goes_beyond(limit: u32, value: Option<u32>, up: bool) -> bool {
-    value.is_some_and(|n| n > limit || (up && n == limit))
+/// Goes by frames of 1/60 s, which is what players count in: 0, 17, 33, 50, 67 and so on.
+fn next_frame(ms: u32, up: bool) -> u32 {
+    let frame = stepped((ms * 60 + 500) / 1000, 1, up);
+    (frame * 1000 + 30) / 60
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::tests::all_settings;
 
     fn basic_settings() -> impl Iterator<Item = Setting> {
         GameMode::ALL
@@ -315,14 +284,31 @@ mod tests {
                 return seen;
             }
             seen.push(settings);
-            // As would happen to a switch that `is_switch` does not know.
+            // Otherwise this would never end.
             assert!(seen.len() <= 100, "{setting:?} has no highest value");
         }
     }
 
     #[test]
+    fn steps_are_small_enough_to_choose_and_large_enough_to_get_there() {
+        use Setting::*;
+        for (setting, values) in [
+            (Level, 20),
+            (MarathonGoal, 30),
+            (SprintGoal, 10),
+            (UltraTime, 28),
+            (LevelCap, 21),
+            (NextCount, 7),
+            (ClearDelay, 11),
+            (EntryDelay, 11),
+        ] {
+            assert_eq!(ascent(setting).len(), values, "{setting:?}");
+        }
+    }
+
+    #[test]
     fn the_menu_goes_up_and_down_in_the_same_steps() {
-        for setting in all_settings().filter(|setting| !setting.is_switch()) {
+        for setting in Setting::all().filter(|setting| !setting.is_switch()) {
             let seen = ascent(setting);
             assert!(seen.contains(&Settings::default()), "{setting:?}");
             let mut settings = *seen.last().unwrap();
@@ -336,7 +322,7 @@ mod tests {
 
     #[test]
     fn switches_flip_either_way() {
-        for setting in all_settings().filter(|setting| setting.is_switch()) {
+        for setting in Setting::all().filter(|setting| setting.is_switch()) {
             for up in [true, false] {
                 let mut settings = Settings::default();
                 setting.adjust(&mut settings, up);
@@ -403,7 +389,7 @@ mod tests {
             ultra_time: n,
             level_cap: Some(n),
             clear_delay_ms: n,
-            next_count: n as usize,
+            next_count: n,
             lock_delay_ms: Some(n),
             move_reset: Some(n),
             entry_delay_ms: n,
@@ -451,7 +437,7 @@ mod tests {
         // The menu goes just as far.
         let furthest = |up| {
             let mut settings = Settings::default();
-            for setting in all_settings().filter(|setting| !setting.is_switch()) {
+            for setting in Setting::all().filter(|setting| !setting.is_switch()) {
                 (0..100).for_each(|_| setting.adjust(&mut settings, up));
             }
             settings

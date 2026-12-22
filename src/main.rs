@@ -1,15 +1,15 @@
 //! The layers, from the bottom up. Each one uses only those before it:
 //!
 //! 1. `game`: the rules, free of I/O.
-//! 2. `terminal`, `audio`, `net`, `records`: one part of the outside world each.
+//! 2. `terminal`, `audio`, `net`, `storage`: one part of the outside world each.
 //! 3. `render`: what the state of the game looks like on screen.
 //! 4. `ui`: the screens, which connect all of the above.
 
 mod audio;
 mod game;
 mod net;
-mod records;
 mod render;
+mod storage;
 mod terminal;
 mod ui;
 

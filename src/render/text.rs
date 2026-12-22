@@ -6,6 +6,9 @@ use std::time::Duration;
 use crate::game::{ClearAction, GameMode, Setting, Settings, Spin};
 use crate::net::NetError;
 
+/// Shown instead of a rank when the rules are not the default ones.
+pub const UNRANKED: &str = "Unranked settings";
+
 pub fn time(time: Duration) -> String {
     let secs = time.as_secs();
     format!(
@@ -155,7 +158,7 @@ pub fn action(action: &ClearAction) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::tests::all_settings;
+    use crate::game::tests::with_changed;
     use crate::render::layout::PANEL_WIDTH;
 
     #[test]
@@ -194,8 +197,20 @@ mod tests {
     }
 
     #[test]
+    fn every_setting_shows_its_own_value() {
+        let shown = |item, settings: &Settings| setting(item, settings).1;
+        for changed in Setting::all() {
+            let settings = with_changed(changed);
+            for item in Setting::all() {
+                let is_same = shown(item, &settings) == shown(item, &Settings::default());
+                assert_eq!(is_same, item != changed, "{item:?} after {changed:?}");
+            }
+        }
+    }
+
+    #[test]
     fn everything_about_a_setting_fits_into_a_panel() {
-        for item in all_settings() {
+        for item in Setting::all() {
             for line in about_setting(item) {
                 // Text should not touch the box.
                 assert!(line.chars().count() <= PANEL_WIDTH - 2, "{line}");

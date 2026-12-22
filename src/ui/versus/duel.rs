@@ -24,14 +24,19 @@ const OPENING: Duration = Duration::from_millis(500);
 /// network does not say goodbye, and it takes the system many minutes to notice.
 const MAX_SILENCE: Duration = Duration::from_secs(10);
 
-/// Plays matches against a connected opponent until one side leaves.
+/// Plays matches against a connected opponent until one side leaves. The rules are the same for both,
+/// but what held keys do is up to each player.
 pub fn run(
     console: &mut Console,
     mut conn: Connection,
     is_host: bool,
-    settings: &Settings,
+    rules: Settings,
 ) -> io::Result<Exit> {
-    let result = play_matches(console, &mut conn, is_host, settings);
+    let settings = Settings {
+        handling: console.settings.handling,
+        ..rules
+    };
+    let result = play_matches(console, &mut conn, is_host, &settings);
     console.audio.stop_bgm();
     // An opponent who is still there must not play on until this player has read the message below.
     conn.send(&NetMessage::Disconnect);
@@ -57,9 +62,11 @@ fn play_matches(
 ) -> Result<(), Failure> {
     let mut score = Score::default();
     loop {
-        let end = play(console, conn, is_host, settings)?;
+        let end = play(console, conn, is_host, settings);
         console.audio.stop_bgm();
-        match show_result(console, conn, is_host, end, score)? {
+        // The sound switches are among the options. A match cannot wait for a slow disk.
+        console.save_settings();
+        match show_result(console, conn, is_host, end?, score)? {
             Some(rematch) => score = rematch,
             None => return Ok(()),
         }

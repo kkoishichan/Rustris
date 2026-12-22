@@ -29,6 +29,11 @@ impl Audio {
         Self::with_output(output::open())
     }
 
+    #[cfg(test)]
+    pub fn without_device() -> Self {
+        Self::with_output(None)
+    }
+
     fn with_output(output: Option<Output>) -> Self {
         Self {
             output,
@@ -45,25 +50,37 @@ impl Audio {
         self.output.is_some()
     }
 
-    pub fn is_on(&self, channel: Channel) -> bool {
-        let switch = match channel {
+    /// Whether the player wants to hear a channel, with or without a device.
+    pub fn is_wanted(&self, channel: Channel) -> bool {
+        match channel {
             Channel::Bgm => self.bgm_on,
             Channel::Sfx => self.sfx_on,
-        };
-        switch && self.has_device()
+        }
     }
 
-    pub fn toggle(&mut self, channel: Channel) {
+    pub fn is_on(&self, channel: Channel) -> bool {
+        self.is_wanted(channel) && self.has_device()
+    }
+
+    pub fn switch(&mut self, channel: Channel, on: bool) {
         match channel {
-            Channel::Bgm => self.bgm_on = !self.bgm_on,
+            Channel::Bgm => self.bgm_on = on,
             Channel::Sfx => {
-                self.sfx_on = !self.sfx_on;
+                self.sfx_on = on;
                 self.sfx = None;
                 self.fanfare = None;
             }
         }
         self.apply_bgm_state();
-        self.play(Sfx::MenuMove);
+    }
+
+    /// Does nothing without a device: the player could not tell, but would miss the music the next time
+    /// there is one.
+    pub fn toggle(&mut self, channel: Channel) {
+        if self.has_device() {
+            self.switch(channel, !self.is_wanted(channel));
+            self.play(Sfx::MenuMove);
+        }
     }
 
     /// Starts a sound on a sink of its own.
@@ -233,9 +250,24 @@ mod tests {
 
     #[test]
     fn without_a_device_everything_is_off() {
-        let mut audio = Audio::with_output(None);
+        let mut audio = Audio::without_device();
         audio.start_bgm();
         audio.play(Sfx::Move);
-        assert!(!audio.is_on(Channel::Bgm) && !audio.is_on(Channel::Sfx));
+        for channel in [Channel::Bgm, Channel::Sfx] {
+            audio.toggle(channel);
+            assert!(!audio.is_on(channel));
+            // The switch is where it was, for the next time.
+            assert!(audio.is_wanted(channel));
+        }
+    }
+
+    #[test]
+    fn games_can_begin_in_silence() {
+        let (mut audio, mut hear) = listen();
+        audio.switch(Channel::Bgm, false);
+        audio.switch(Channel::Sfx, false);
+        audio.start_bgm();
+        audio.play(Sfx::GameOver);
+        assert!(hear(2 * MOMENT).iter().all(|sample| *sample == 0.0));
     }
 }

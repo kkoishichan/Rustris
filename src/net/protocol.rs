@@ -1,6 +1,6 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::game::{BOARD_WIDTH, BoardSnapshot, GarbageAttack, Settings};
+use crate::game::{BOARD_WIDTH, BoardSnapshot, GarbageAttack, Handling, Settings};
 
 pub(super) const PROTOCOL_VERSION: u8 = 1;
 
@@ -20,7 +20,7 @@ impl MatchOutcome {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum NetMessage {
     Hello { version: u8 },
-    LobbySettings(Settings),
+    LobbySettings(#[serde(with = "SettingsV1")] Settings),
     Ready,
     Countdown(u8),
     GameStart,
@@ -45,6 +45,53 @@ impl NetMessage {
             }),
             other => other,
         }
+    }
+}
+
+/// What version 1 of the protocol knows of the settings. The rest is skipped: matches use the default
+/// entry delay, and each player's own `handling`.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Settings")]
+struct SettingsV1 {
+    level: u32,
+    marathon_goal: u32,
+    sprint_goal: u32,
+    ultra_time: u32,
+    level_cap: Option<u32>,
+    ghost: bool,
+    #[serde(rename = "line_clear_anim", with = "on_or_off")]
+    clear_delay_ms: u32,
+    next_count: u32,
+    bag_randomizer: bool,
+    srs_enabled: bool,
+    hold_enabled: bool,
+    lock_delay_ms: Option<u32>,
+    move_reset: Option<u32>,
+    #[serde(skip, default = "default_entry_delay_ms")]
+    entry_delay_ms: u32,
+    #[serde(skip)]
+    handling: Handling,
+}
+
+fn default_entry_delay_ms() -> u32 {
+    Settings::default().entry_delay_ms
+}
+
+/// Reduces the line clear delay to whether there is one.
+mod on_or_off {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(delay_ms: &u32, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(*delay_ms > 0)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+        let is_on = bool::deserialize(deserializer)?;
+        Ok(if is_on {
+            Settings::default().clear_delay_ms
+        } else {
+            0
+        })
     }
 }
 
@@ -127,7 +174,7 @@ mod tests {
         };
         assert_eq!(attack.hole_column, 9);
         let settings = NetMessage::LobbySettings(Settings {
-            next_count: usize::MAX,
+            next_count: u32::MAX,
             ..Settings::default()
         });
         assert_eq!(

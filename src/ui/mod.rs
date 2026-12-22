@@ -15,5 +15,9 @@ use console::Console;
 
 /// Runs the game until the player quits.
 pub fn run(terminal: Terminal) -> io::Result<()> {
-    main_menu::run(&mut Console::new(terminal))
+    let mut console = Console::new(terminal);
+    let result = main_menu::run(&mut console);
+    // Ctrl+C works on every screen, also right after a change.
+    console.save_settings();
+    result
 }
