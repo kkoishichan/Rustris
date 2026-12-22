@@ -239,7 +239,7 @@ mod tests {
         assert_eq!(session.now(), at);
         // Then it waits for the player. The next row is due 400 ms later.
         session.resume();
-        std::thread::sleep(moment);
+        session.started -= moment;
         assert_eq!(session.now(), at);
         let idle = session.idle_time().unwrap();
         assert!(
