@@ -338,7 +338,6 @@ mod tests {
     #[test]
     fn a_match_is_its_own_mirror_image() {
         let mut game = Game::new(GameMode::Versus, &Settings::default());
-        game.settings.ghost = false;
         (game.current.kind, game.next_queue) = (1, [0, 1, 2, 0, 1, 2].into());
         (game.score, game.lines) = (12_321, 7);
         game.receive_attack(GarbageAttack {
@@ -485,9 +484,9 @@ mod tests {
           ║                    ║                     ║                    ║
  ████     ║                    ║                     ║                    ║
    ████   ║                    ║                     ║                    ║
-          ║                    ║                     ║                    ║
-     ██   ║                    ║█                    ║                    ║
- ██████   ║        ░░          ║█                    ║                    ║
+          ║                    ║                     ║░░                  ║
+     ██   ║                    ║█                    ║░░                  ║
+ ██████   ║        ░░          ║█                    ║                  ░░║
           ║      ░░░░░░        ║█                   █║████  ██████████████║
           ╚════════════════════╩═════════════════════╩════════════════════╝
                   ←→↓ Move  ↑ Turn  Space Drop  C Hold  Esc Options";

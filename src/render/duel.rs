@@ -39,7 +39,7 @@ impl Duel<'_> {
                 }
             })
         };
-        self.draw_with(frame, &Field::of_player(self.game), stage, keys);
+        self.draw_with(frame, true, stage, keys);
         frame.captures_mouse = true;
     }
 
@@ -50,9 +50,8 @@ impl Duel<'_> {
         menu: &Panel<T>,
         cursor: T,
     ) {
-        let own = Field::of_player(self.game);
         let stage = |width| menu.area(cursor, width, STAGE_HEIGHT);
-        self.draw_with(frame, &own, stage, menu.key_hints());
+        self.draw_with(frame, true, stage, menu.key_hints());
     }
 
     /// The same with the result. Nothing is going to land or to be cleared any more.
@@ -62,23 +61,29 @@ impl Duel<'_> {
         result: &Panel<T>,
         cursor: T,
     ) {
-        let own = Field::new(&self.game.snapshot());
         let stage = |width| result.area(cursor, width, STAGE_HEIGHT);
-        self.draw_with(frame, &own, stage, result.key_hints());
+        self.draw_with(frame, false, stage, result.key_hints());
     }
 
     /// `stage` gets to know how wide it is.
     fn draw_with<'s>(
         &self,
         frame: &mut Frame,
-        own_field: &Field,
+        goes_on: bool,
         stage: impl FnOnce(usize) -> Area<'s>,
         keys: &str,
     ) {
         let settings = &self.game.settings;
         let (own, unknown) = (self.game.snapshot(), BoardSnapshot::default());
         let players = [&own, self.opponent.unwrap_or(&unknown)];
-        let opponent_field = Field::new(players[1]);
+        let fields = if goes_on {
+            [
+                Field::of_player(self.game),
+                Field::of_opponent(players[1], settings),
+            ]
+        } else {
+            players.map(Field::new)
+        };
         // Releases up to 0.7.0 keep these pieces to themselves.
         let secret = Queue {
             next: vec![UNKNOWN_PIECE; settings.next_count as usize],
@@ -103,7 +108,7 @@ impl Duel<'_> {
             columns: vec![
                 Column {
                     name: "YOU",
-                    area: own_field.area(),
+                    area: fields[0].area(),
                 },
                 Column {
                     name: &text::wins(self.wins),
@@ -111,7 +116,7 @@ impl Duel<'_> {
                 },
                 Column {
                     name: "OPPONENT",
-                    area: opponent_field.area(),
+                    area: fields[1].area(),
                 },
             ],
             right: next_area(&queues[1], settings, gap, 0),

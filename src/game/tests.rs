@@ -1217,6 +1217,11 @@ fn random_games_stay_consistent() {
             if game.phase == Phase::Falling {
                 assert!(game.board.fits(&game.current));
                 assert!(game.board.fits(&game.ghost()));
+                // The opponent has to work it out from the visible rows.
+                if game.current.visible_cells().iter().all(|cell| cell.0 >= 0) {
+                    let ghost = game.ghost().visible_cells();
+                    assert!(game.snapshot().ghost_cells().eq(ghost));
+                }
                 assert!(game.board.full_rows().is_empty());
             }
             assert_eq!(game.next_queue.len() as u32, settings.next_count);

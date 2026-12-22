@@ -58,15 +58,20 @@ impl Field {
         field
     }
 
+    /// The board of the opponent during a match, with the ghost piece if the match has any.
+    pub fn of_opponent(snapshot: &BoardSnapshot, settings: &Settings) -> Self {
+        let mut field = Self::new(snapshot);
+        if settings.ghost {
+            field.add_ghost(snapshot.ghost_cells(), snapshot.current_kind);
+        }
+        field
+    }
+
     /// The player's own board. It also shows the ghost piece and lines that are being cleared.
     pub fn of_player(game: &Game) -> Self {
         let mut field = Self::new(&game.snapshot());
         if game.phase == Phase::Falling && game.settings.ghost {
-            for position in game.ghost().visible_cells() {
-                if let Some(cell @ Cell::Empty) = field.cell_mut(position) {
-                    *cell = Cell::Filled("░░", piece_color(game.current.kind));
-                }
-            }
+            field.add_ghost(game.ghost().visible_cells(), game.current.kind);
         }
         if let Some((rows, step)) = game.flashing_rows() {
             let flash = match step {
@@ -80,6 +85,14 @@ impl Field {
             }
         }
         field
+    }
+
+    fn add_ghost(&mut self, positions: impl IntoIterator<Item = (i32, i32)>, kind: usize) {
+        for position in positions {
+            if let Some(cell @ Cell::Empty) = self.cell_mut(position) {
+                *cell = Cell::Filled("░░", piece_color(kind));
+            }
+        }
     }
 
     /// The cell at (row, column), if it is in the visible field.
