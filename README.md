@@ -40,7 +40,7 @@ The game renders blocks as `██` (two full-block characters). For correct app
 
 The window should have at least 80 columns and 30 rows. In a lower one, down to 23 rows, the title is left out. In a narrower one, down to 34 columns, whatever does not fit on the right is cut off.
 
-GNU screen draws a match in pieces if the locale is Chinese, Japanese or Korean, because it takes the characters of boxes and blocks for twice as wide as they are. The line `cjkwidth off` in `~/.screenrc` cures that.
+With a Chinese, Japanese or Korean locale, GNU screen tears the title and the match screen apart, because it takes the characters of boxes and blocks for twice as wide as they are. The line `cjkwidth off` in `~/.screenrc` cures that.
 
 All colors are taken from the fixed part of the 256-color palette, so they look the same with every color theme, dark or light.
 
@@ -72,7 +72,7 @@ Play 1v1 over a local network. One player hosts, the other joins.
 
 Start the game and select **Versus** mode from the menu. One player selects **Host Game** and confirms the port. The lobby screen then shows the host's LAN IP (if not, look it up in the network settings of your system). The other player selects **Join Game** and enters this IP; the port only needs to be changed if the host has done so. The terminal bell calls players back from another window when somebody joins or wants a rematch.
 
-Both players should use the same version; it is shown on the Help page. Versions from 0.6.2 on can play with each other. But up to 0.7.0 they do not tell what a player's next and held pieces are, so the opponent only sees a `?` for each, and up to 0.6.4 a player who has cleared a line is not hit by garbage any more.
+Both players should use the same version; from 0.8.0 on, it is shown on the Help page. Versions from 0.6.2 on can play with each other. But up to 0.7.0 they do not tell what a player's next and held pieces are, so the opponent only sees a `?` for each, and up to 0.6.4 a player who has cleared a line is not hit by garbage any more.
 
 ### Garbage System
 
@@ -103,7 +103,7 @@ The screen shows the same about both players, as mirror images of each other. Be
 - Every match uses the default rules. DAS, ARR and the speed of soft drops are up to each player and have to be set before the match
 - Level is fixed (no level-up during a match)
 - Game does not pause; Esc opens a non-blocking Options menu between the boards (gravity and network continue)
-- A match ends if the opponent leaves or has not been heard of for 10 seconds
+- A match ends if the opponent leaves or has not been heard from for 10 seconds
 - The matches won are counted until one of the players leaves
 - No records are saved for Versus games
 
@@ -321,7 +321,7 @@ src/
 ├── render/              Turns state into frames
 │   ├── layout.rs        What all screens share: title, box, key hints
 │   ├── panel.rs         Messages and menus
-│   ├── playfield.rs     Board, next queue, hold: what the next two have in common
+│   ├── playfield.rs     Board, next queue, hold: shared by solo.rs and duel.rs
 │   ├── solo.rs          The screen of a solo game
 │   ├── duel.rs          The screen of a match
 │   ├── text.rs          How modes, settings, times, errors, ... are written
