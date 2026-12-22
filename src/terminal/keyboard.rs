@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -9,6 +9,9 @@ pub const MAX_REPEAT_INTERVAL: Duration = Duration::from_millis(110);
 /// The same where releases are reported. Some terminals on Windows add one to every repetition, which
 /// come every 33 ms.
 pub const MAX_REPEAT_INTERVAL_WITH_RELEASES: Duration = Duration::from_millis(60);
+
+/// Nobody lets go of a key faster than this.
+const MIN_PRESS: Duration = Duration::from_millis(15);
 
 /// A key press.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,12 +30,17 @@ pub struct Key {
 #[derive(Default)]
 pub struct Keyboard {
     reports_releases: bool,
+    /// Whether a key has been seen to stay down. A release alone does not prove much, see
+    /// `MAX_REPEAT_INTERVAL_WITH_RELEASES`.
+    follows_keys: bool,
     down: HashSet<KeyCode>,
+    /// The key pressed last, and when.
+    last: Option<(KeyCode, Instant)>,
 }
 
 impl Keyboard {
-    /// Returns the key press that an event stands for, if any.
-    pub fn read(&mut self, event: &KeyEvent) -> Option<Key> {
+    /// Returns the key press that an event stands for, if any. The event came in at `now`.
+    pub fn read(&mut self, event: &KeyEvent, now: Instant) -> Option<Key> {
         let code = match event.code {
             // This is what xterm sends for Backspace.
             KeyCode::Char('h') if event.modifiers == KeyModifiers::CONTROL => KeyCode::Backspace,
@@ -40,20 +48,37 @@ impl Keyboard {
             code => code,
         };
         self.reports_releases |= event.kind != KeyEventKind::Press;
+        let pressed_at = self
+            .last
+            .filter(|(last, _)| *last == code)
+            .map(|(_, at)| at);
         if event.kind == KeyEventKind::Release {
             self.down.remove(&code);
+            self.follows_keys |= pressed_at.is_some_and(|at| now - at >= MIN_PRESS);
             return None;
         }
         let repeated = if self.reports_releases && is_followed(code) {
-            !self.down.insert(code)
+            // Not every terminal tells a repetition from a press. But if another key was pressed in
+            // between, Up and Down come from the wheel of the mouse, and may never get released.
+            let is_wheel = matches!(code, KeyCode::Up | KeyCode::Down)
+                && event.kind == KeyEventKind::Press
+                && pressed_at.is_none();
+            !self.down.insert(code) && !is_wheel
         } else {
             event.kind == KeyEventKind::Repeat
         };
+        if !repeated {
+            self.last = Some((code, now));
+        }
         Some(Key { code, repeated })
     }
 
     pub fn is_down(&self, code: KeyCode) -> bool {
         self.down.contains(&code)
+    }
+
+    pub fn follows_keys(&self) -> bool {
+        self.follows_keys
     }
 
     /// For when releases may go unnoticed, because the keyboard belongs to another window.
@@ -85,7 +110,17 @@ mod tests {
     const LEFT: KeyCode = KeyCode::Left;
 
     fn read(keyboard: &mut Keyboard, code: KeyCode, kind: KeyEventKind) -> Option<Key> {
-        keyboard.read(&KeyEvent::new_with_kind(code, KeyModifiers::NONE, kind))
+        read_at(keyboard, code, kind, Instant::now())
+    }
+
+    fn read_at(
+        keyboard: &mut Keyboard,
+        code: KeyCode,
+        kind: KeyEventKind,
+        now: Instant,
+    ) -> Option<Key> {
+        let event = KeyEvent::new_with_kind(code, KeyModifiers::NONE, kind);
+        keyboard.read(&event, now)
     }
 
     fn press(code: KeyCode) -> Option<Key> {
@@ -129,6 +164,24 @@ mod tests {
                 .unwrap()
                 .repeated
         );
+    }
+
+    #[test]
+    fn a_release_right_after_every_press_does_not() {
+        let mut keyboard = Keyboard::default();
+        let mut now = Instant::now();
+        // This is from the key that started the program.
+        read_at(&mut keyboard, KeyCode::Enter, KeyEventKind::Release, now);
+        for _ in 0..3 {
+            now += Duration::from_millis(33);
+            read_at(&mut keyboard, LEFT, KeyEventKind::Press, now);
+            read_at(&mut keyboard, LEFT, KeyEventKind::Release, now);
+        }
+        assert!(!keyboard.follows_keys());
+
+        read_at(&mut keyboard, LEFT, KeyEventKind::Press, now);
+        read_at(&mut keyboard, LEFT, KeyEventKind::Release, now + MIN_PRESS);
+        assert!(keyboard.follows_keys());
     }
 
     #[cfg(not(windows))]
@@ -182,7 +235,8 @@ mod tests {
     #[test]
     fn some_terminals_send_ctrl_h_for_backspace() {
         let event = KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL);
-        assert_eq!(Keyboard::default().read(&event), press(KeyCode::Backspace));
+        let key = Keyboard::default().read(&event, Instant::now());
+        assert_eq!(key, press(KeyCode::Backspace));
     }
 
     #[test]
@@ -193,6 +247,30 @@ mod tests {
         keyboard.release_all();
         assert!(!keyboard.is_down(LEFT));
         assert_eq!(read(&mut keyboard, LEFT, KeyEventKind::Press), press(LEFT));
+    }
+
+    #[test]
+    fn a_held_key_does_not_start_anew_after_another_one() {
+        let mut keyboard = Keyboard::default();
+        let space = KeyCode::Char(' ');
+        read(&mut keyboard, LEFT, KeyEventKind::Release);
+        for code in [space, KeyCode::Up] {
+            assert_eq!(read(&mut keyboard, code, KeyEventKind::Press), press(code));
+        }
+        assert!(
+            read(&mut keyboard, space, KeyEventKind::Press)
+                .unwrap()
+                .repeated
+        );
+    }
+
+    #[test]
+    fn the_wheel_of_the_mouse_can_turn_back() {
+        let mut keyboard = Keyboard::default();
+        read(&mut keyboard, LEFT, KeyEventKind::Release);
+        for code in [KeyCode::Down, KeyCode::Up, KeyCode::Down] {
+            assert_eq!(read(&mut keyboard, code, KeyEventKind::Press), press(code));
+        }
     }
 
     #[test]

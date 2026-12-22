@@ -8,7 +8,7 @@ use crossterm::event::KeyCode;
 use super::prompt::{self, Address};
 use super::{Exit, Failure, POLL_INTERVAL, duel, message, wait_for};
 use crate::audio::Sfx;
-use crate::game::Settings;
+use crate::game::{Handling, Settings};
 use crate::net::{self, Connecting, Connection, Handshake, Listener, NetError};
 use crate::render::Panel;
 use crate::ui::console::Console;
@@ -20,9 +20,9 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How many may do so at the same time. Beyond that, the one who has taken longest has to go.
 const MAX_GUESTS: usize = 16;
 
-pub fn host(console: &mut Console, address: &mut Address) -> io::Result<Exit> {
-    // Versus is always played with the default settings.
-    let settings = Settings::default();
+pub fn host(console: &mut Console, address: &mut Address, handling: Handling) -> io::Result<Exit> {
+    // Versus is always played by the default rules.
+    let rules = Settings::default();
     loop {
         let port = match prompt::port(console, HOST_TITLE, address)? {
             Ok(port) => port,
@@ -35,12 +35,12 @@ pub fn host(console: &mut Console, address: &mut Address) -> io::Result<Exit> {
                 continue;
             }
         };
-        if let Some(conn) = wait_for_client(console, &listener, port, settings)? {
+        if let Some(conn) = wait_for_client(console, &listener, port, rules)? {
             // Nobody else can join from here on.
             drop(listener);
             // The host may be telling somebody the address right now.
             console.terminal.ring()?;
-            return duel::run(console, conn, true, &settings);
+            return duel::run(console, conn, true, &Settings { handling, ..rules });
         }
     }
 }
@@ -97,16 +97,16 @@ fn wait_for_client(
     }
 }
 
-pub fn join(console: &mut Console, address: &mut Address) -> io::Result<Exit> {
+pub fn join(console: &mut Console, address: &mut Address, handling: Handling) -> io::Result<Exit> {
     loop {
         let addr = match prompt::socket(console, JOIN_TITLE, address)? {
             Ok(addr) => addr,
             Err(exit) => return Ok(exit),
         };
         // Otherwise the address may need a correction.
-        if let Some((conn, settings)) = find_host(console, addr)? {
+        if let Some((conn, rules)) = find_host(console, addr)? {
             console.audio.play(Sfx::MenuSelect);
-            return duel::run(console, conn, false, &settings);
+            return duel::run(console, conn, false, &Settings { handling, ..rules });
         }
     }
 }

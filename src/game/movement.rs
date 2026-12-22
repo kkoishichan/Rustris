@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use super::piece::{BOARD_HEIGHT, KICK_I, KICK_JLTSZ, KIND_I, KIND_O, Piece, kick_index};
-use super::{Game, Phase};
+use super::{Game, Phase, ms};
 
 /// Gravity acts at most 60 times a second; faster levels fall several rows at a time.
 const MIN_FALL_STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
@@ -73,6 +73,7 @@ impl Game {
         self.last_move = LastMove::Fall;
         self.last_fall = self.time;
         self.lock = LockTimer::new(&self.current);
+        self.delay_soft_drop();
         self.notice_landing();
     }
 
@@ -205,10 +206,11 @@ impl Game {
         self.last_fall -= Duration::from_nanos(leftover as u64);
     }
 
-    /// When the piece locks if nothing moves it. `None` while it is in the air.
+    /// When the piece locks if nothing moves it. `None` while it is in the air, or if only hard
+    /// drops lock it.
     pub(super) fn lock_deadline(&self) -> Option<Duration> {
         let since = self.lock.since?;
-        let delay = Duration::from_millis(self.settings.lock_delay_ms.into());
+        let delay = ms(self.settings.lock_delay_ms?);
         self.on_ground().then_some(since + delay)
     }
 }

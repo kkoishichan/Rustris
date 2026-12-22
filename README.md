@@ -38,11 +38,11 @@ The game renders blocks as `██` (two full-block characters). For correct app
 | Windows Terminal | Settings > Profile > Appearance |
 | iTerm2 | Profiles > Text > Character/Line spacing: 100% |
 
-The window should have at least 80 columns and 30 rows. In a lower one, down to 23 rows, the title is left out. In a narrower one, down to 34 columns, whatever does not fit on the right is cut off.
+The window should have at least 80 columns and 30 rows. In a lower one, down to 23 rows, the title is left out. In a narrower one, down to 34 columns (36 for a match), whatever does not fit on the right is cut off.
 
 All colors are taken from the fixed part of the 256-color palette, so they look the same with every color theme, dark or light.
 
-Holding a key works best where the terminal reports when it is released: on Windows, and in terminals with the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) such as kitty, foot, Ghostty and Alacritty. In all others, a held key repeats as fast as set in the keyboard settings of your system.
+Holding a key works best where the terminal reports when it is released: on Windows, and in terminals with the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) such as kitty, foot, Ghostty and Alacritty. In all others, and inside tmux, a held key repeats as fast as set in the keyboard settings of your system, so DAS and ARR cannot be set in the game, and for Soft only 0 makes a difference. The same is true in some terminals on Windows. The Advanced page of the settings says so if yours is one of them.
 
 ## Game Modes
 
@@ -96,7 +96,7 @@ Pending garbage is absorbed when you clear lines (cancel before send). Uncleared
 
 ### Versus Rules
 
-- Every match uses the default settings; only BGM and SFX can be changed
+- Every match uses the default rules. DAS, ARR and the speed of soft drops are up to each player and have to be set before the match
 - Level is fixed (no level-up during a match)
 - Game does not pause; Esc opens a non-blocking Options menu between the boards (gravity and network continue)
 - A match ends if the opponent leaves or has not been heard of for 10 seconds
@@ -112,6 +112,7 @@ Main Menu
 ├── < Mode >          ← Left/Right to switch (works on any item)
 ├── Start             → Start game
 ├── Settings          → Settings (mode-specific + audio)
+│   └── Advanced      → Timing, randomizer, rotation, held keys
 ├── Records           → Leaderboard (Left/Right to switch mode)
 ├── Help              → Controls reference
 └── Quit              → Exit
@@ -135,7 +136,7 @@ Cannot Join (connection failed)
 
 Pause (single-player, Esc/P to open, also opens when you switch to another window)
 ├── Resume            → Resume game (Esc/P also resumes)
-├── Settings          → BGM/SFX toggles
+├── Settings          → Audio, held keys (DAS, ARR, soft drop)
 ├── Help              → Controls reference
 ├── Retry             → Restart game (in Sprint and Ultra also R)
 └── Menu              → Main Menu (in Endless: End Game → Result)
@@ -179,10 +180,11 @@ Rotating, holding and moving already work while the next piece is on its way.
 - **Hold piece** (toggleable)
 - **Next queue** preview (0-6 pieces, configurable)
 - **Ghost piece** (toggleable)
-- **Lock delay** (0-2s, configurable) with move/rotate reset (0-30 or unlimited)
-- **DAS/ARR** input handling (167 ms / 33 ms)
+- **Lock delay** (0-3 s or unlimited) with move/rotate reset (0-30 or unlimited)
+- **DAS/ARR** input handling (167 ms / 33 ms by default, down to an instant slide)
+- **Soft drop** speed (33 ms per row by default, down to an instant drop)
 - **IRS/IHS** - rotate or hold the next piece before it appears
-- **Line clear animation** (toggleable)
+- **Line clear animation** (up to 1 s) and **entry delay** (up to 0.5 s), or none
 - **Guideline scoring** - T-Spin (Mini/Full), Back-to-Back, Combo, All Clear
 - **Guideline gravity** with level cap setting
 - **BGM & SFX** with polyphonic playback
@@ -192,23 +194,41 @@ Rotating, holding and moving already work while the next piece is on its way.
 
 ## Settings
 
-| Setting   | Modes             | Range              | Default | Description                          |
-| --------- | ----------------- | ------------------ | ------- | ------------------------------------ |
-| Level     | Marathon, Endless | 1-20               | 1       | Starting level                       |
-| Goal      | Marathon          | 10-300 (step 10)   | 150     | Lines to clear                       |
-| Goal      | Sprint            | 10-100 (step 10)   | 40      | Lines to clear                       |
-| Time      | Ultra             | 30-300s (step 10)  | 120s    | Time limit                           |
-| Cap       | Marathon, Endless | 1-20 / INF         | 15      | Maximum level                        |
-| Next      | All but Versus    | 0-6                | 6       | Next queue preview count             |
-| Lock      | All but Versus    | 0.0-2.0s (step 0.1)| 0.5s   | Lock delay before piece locks        |
-| Reset     | All but Versus    | 0-30 / INF         | 15      | Move reset limit during lock delay   |
-| Ghost     | All but Versus    | ON / OFF           | ON      | Ghost piece visibility               |
-| Anim      | All but Versus    | ON / OFF           | ON      | Line clear animation                 |
-| Bag       | All but Versus    | ON / OFF           | ON      | 7-bag randomizer (OFF = pure random) |
-| SRS       | All but Versus    | ON / OFF           | ON      | Super Rotation System with wall kicks |
-| Hold      | All but Versus    | ON / OFF           | ON      | Hold piece                           |
-| BGM       | All               | ON / OFF           | ON      | Background music                     |
-| SFX       | All               | ON / OFF           | ON      | Sound effects                        |
+Changes are kept until you quit. A `*` marks every setting that differs from its default, except BGM and SFX.
+
+| Setting | Modes             | Range             | Default | Description              |
+| ------- | ----------------- | ----------------- | ------- | ------------------------ |
+| Level   | Marathon, Endless | 1-20              | 1       | Starting level           |
+| Goal    | Marathon          | 10-300 (step 10)  | 150     | Lines to clear           |
+| Goal    | Sprint            | 10-100 (step 10)  | 40      | Lines to clear           |
+| Time    | Ultra             | 30-300s (step 10) | 120s    | Time limit               |
+| Cap     | Marathon, Endless | 1-20 / INF        | 15      | Maximum level            |
+| Next    | All but Versus    | 0-6               | 6       | Next queue preview count |
+| Ghost   | All but Versus    | ON / OFF          | ON      | Ghost piece visibility   |
+| Hold    | All but Versus    | ON / OFF          | ON      | Hold piece               |
+| BGM     | All               | ON / OFF          | ON      | Background music         |
+| SFX     | All               | ON / OFF          | ON      | Sound effects            |
+
+### Advanced
+
+These apply to all modes but Versus and are fixed during a game:
+
+| Setting | Range                                            | Default | Description                                     |
+| ------- | ------------------------------------------------ | ------- | ----------------------------------------------- |
+| Lock    | 0-1000ms (step 100), 1500-3000ms (step 500), INF | 500ms   | Lock delay (INF = only hard drops lock a piece) |
+| Resets  | 0-15, 20, 25, 30, INF                            | 15      | Moves and turns that restart the lock delay     |
+| Flash   | 0-1000ms (step 100)                              | 300ms   | Line clear animation (0 = none)                 |
+| Entry   | 0-500ms (step 50)                                | 100ms   | Entry delay (ARE) before the next piece appears |
+| Bag     | ON / OFF                                         | ON      | 7-bag randomizer (OFF = pure random)            |
+| SRS     | ON / OFF                                         | ON      | Super Rotation System with wall kicks           |
+
+What held keys do is up to each player. It also applies to Versus, and can be changed during a pause. One step is a frame of 1/60 s:
+
+| Setting | Range    | Default | Description                                                 |
+| ------- | -------- | ------- | ----------------------------------------------------------- |
+| DAS     | 17-333ms | 167ms   | How long to hold Left or Right until the piece slides       |
+| ARR     | 0-167ms  | 33ms    | Sliding time per column (0 = straight to the wall)          |
+| Soft    | 0-167ms  | 33ms    | Soft drop time per row (0 = straight down, without locking) |
 
 ### Troubleshooting
 
@@ -299,7 +319,7 @@ src/
 │   ├── console.rs       Shows menus and reads the answers
 │   ├── session.rs       A running game: clock, keys and sounds around the rules
 │   ├── main_menu.rs     Main menu, leaderboard
-│   ├── settings.rs      Settings menu
+│   ├── settings.rs      Settings menu with its advanced page
 │   ├── help.rs          Controls reference
 │   ├── solo.rs          Single-player game, pause, result
 │   └── versus/

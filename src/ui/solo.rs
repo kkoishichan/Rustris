@@ -28,7 +28,7 @@ enum End {
 pub fn run(
     console: &mut Console,
     mode: GameMode,
-    settings: &Settings,
+    settings: &mut Settings,
     records: &mut Records,
 ) -> io::Result<()> {
     loop {
@@ -54,7 +54,7 @@ pub fn run(
     }
 }
 
-fn play(console: &mut Console, mode: GameMode, settings: &Settings) -> io::Result<(Game, End)> {
+fn play(console: &mut Console, mode: GameMode, settings: &mut Settings) -> io::Result<(Game, End)> {
     let mut session = Session::start(Game::new(mode, settings));
     let keys = key_hints(settings, "Pause");
     console.audio.start_bgm();
@@ -78,6 +78,8 @@ fn play(console: &mut Console, mode: GameMode, settings: &Settings) -> io::Resul
             if let Some(end) = pause(console, mode, settings)? {
                 return Ok((session.game, end));
             }
+            // All that can be changed during a game.
+            session.game.settings.handling = settings.handling;
             console.audio.resume_bgm();
             session.resume();
         } else if let Some(key) = key {
@@ -87,7 +89,11 @@ fn play(console: &mut Console, mode: GameMode, settings: &Settings) -> io::Resul
 }
 
 /// The pause menu. Returns `None` if the game goes on.
-fn pause(console: &mut Console, mode: GameMode, settings: &Settings) -> io::Result<Option<End>> {
+fn pause(
+    console: &mut Console,
+    mode: GameMode,
+    settings: &mut Settings,
+) -> io::Result<Option<End>> {
     #[derive(Clone, Copy, PartialEq)]
     enum Item {
         Resume,
@@ -131,9 +137,7 @@ fn pause(console: &mut Console, mode: GameMode, settings: &Settings) -> io::Resu
         });
         match item {
             Item::Resume => return Ok(None),
-            Item::Settings => {
-                settings::run(console, mode, *settings, true)?;
-            }
+            Item::Settings => settings::run_in_game(console, settings)?,
             Item::Help => help::run(console)?,
             Item::Retry => return Ok(Some(End::Retry)),
             Item::Leave => return Ok(Some(leave)),

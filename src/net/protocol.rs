@@ -58,6 +58,7 @@ mod tests {
     fn the_wire_format_is_that_of_version_1() {
         let limits = Settings {
             level_cap: None,
+            clear_delay_ms: 0,
             move_reset: None,
             ..Settings::default()
         };
@@ -84,7 +85,7 @@ mod tests {
             ),
             (
                 NetMessage::LobbySettings(limits),
-                r#"{"LobbySettings":{"level":1,"marathon_goal":150,"sprint_goal":40,"ultra_time":120,"level_cap":null,"ghost":true,"line_clear_anim":true,"next_count":6,"bag_randomizer":true,"srs_enabled":true,"hold_enabled":true,"lock_delay_ms":500,"move_reset":null}}"#,
+                r#"{"LobbySettings":{"level":1,"marathon_goal":150,"sprint_goal":40,"ultra_time":120,"level_cap":null,"ghost":true,"line_clear_anim":false,"next_count":6,"bag_randomizer":true,"srs_enabled":true,"hold_enabled":true,"lock_delay_ms":500,"move_reset":null}}"#,
             ),
             (NetMessage::Ready, r#""Ready""#),
             (NetMessage::Countdown(3), r#"{"Countdown":3}"#),

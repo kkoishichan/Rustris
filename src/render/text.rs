@@ -44,12 +44,7 @@ pub fn objective(mode: GameMode, settings: &Settings) -> String {
 
 /// A line of a settings menu whose value Left and Right change.
 pub fn choice(name: &str, value: &str) -> String {
-    format!("{name:<8}< {value:^4} >")
-}
-
-/// Like `choice`, for a value that cannot be changed.
-pub fn fixed(name: &str, value: &str) -> String {
-    format!("{name:<8}  {value:^4}  ")
+    format!("{name:<8}<{value:^7}>")
 }
 
 pub fn on_off(on: bool) -> &'static str {
@@ -58,7 +53,10 @@ pub fn on_off(on: bool) -> &'static str {
 
 /// Name and value of a setting.
 pub fn setting(setting: Setting, settings: &Settings) -> (&'static str, String) {
-    let limit = |value: Option<u32>| value.map_or("INF".to_string(), |n| n.to_string());
+    let unlimited = || "INF".to_string();
+    let limit = |value: Option<u32>| value.map_or_else(unlimited, |n| n.to_string());
+    let delay = |ms: u32| format!("{ms}ms");
+    let handling = &settings.handling;
     match setting {
         Setting::Level => ("Level", settings.level.to_string()),
         Setting::MarathonGoal => ("Goal", settings.marathon_goal.to_string()),
@@ -66,34 +64,39 @@ pub fn setting(setting: Setting, settings: &Settings) -> (&'static str, String) 
         Setting::UltraTime => ("Time", format!("{}s", settings.ultra_time)),
         Setting::LevelCap => ("Cap", limit(settings.level_cap)),
         Setting::NextCount => ("Next", settings.next_count.to_string()),
-        Setting::LockDelay => {
-            let secs = f64::from(settings.lock_delay_ms) / 1000.0;
-            ("Lock", format!("{secs:.1}s"))
-        }
-        Setting::MoveReset => ("Reset", limit(settings.move_reset)),
         Setting::Ghost => ("Ghost", on_off(settings.ghost).to_string()),
-        Setting::LineClearAnim => ("Anim", on_off(settings.line_clear_anim).to_string()),
+        Setting::Hold => ("Hold", on_off(settings.hold_enabled).to_string()),
+        Setting::LockDelay => ("Lock", settings.lock_delay_ms.map_or_else(unlimited, delay)),
+        Setting::MoveReset => ("Resets", limit(settings.move_reset)),
+        Setting::ClearDelay => ("Flash", delay(settings.clear_delay_ms)),
+        Setting::EntryDelay => ("Entry", delay(settings.entry_delay_ms)),
         Setting::Bag => ("Bag", on_off(settings.bag_randomizer).to_string()),
         Setting::Srs => ("SRS", on_off(settings.srs_enabled).to_string()),
-        Setting::Hold => ("Hold", on_off(settings.hold_enabled).to_string()),
+        Setting::SlideDelay => ("DAS", delay(handling.slide_delay_ms)),
+        Setting::SlideStep => ("ARR", delay(handling.slide_step_ms)),
+        Setting::DropStep => ("Soft", delay(handling.drop_step_ms)),
     }
 }
 
-/// What a setting does. The menu itself only has room for a short name.
-pub fn about_setting(setting: Setting) -> &'static str {
+/// What a setting does, in two lines. The menu itself only has room for a short name.
+pub fn about_setting(setting: Setting) -> [&'static str; 2] {
     match setting {
-        Setting::Level => "Starting level",
-        Setting::MarathonGoal | Setting::SprintGoal => "Lines to clear",
-        Setting::UltraTime => "Time limit",
-        Setting::LevelCap => "Highest level",
-        Setting::NextCount => "Pieces to preview",
-        Setting::LockDelay => "Lock delay",
-        Setting::MoveReset => "Lock delay resets",
-        Setting::Ghost => "Show landing spot",
-        Setting::LineClearAnim => "Flash full lines",
-        Setting::Bag => "Deal pieces evenly",
-        Setting::Srs => "Wall kicks",
-        Setting::Hold => "Set a piece aside",
+        Setting::Level => ["Starting level", ""],
+        Setting::MarathonGoal | Setting::SprintGoal => ["Lines to clear", ""],
+        Setting::UltraTime => ["Time limit", ""],
+        Setting::LevelCap => ["Highest level", ""],
+        Setting::NextCount => ["Pieces to preview", ""],
+        Setting::Ghost => ["Show landing spot", ""],
+        Setting::Hold => ["Set a piece aside", ""],
+        Setting::LockDelay => ["Time until a piece", "locks by itself"],
+        Setting::MoveReset => ["How many moves and", "turns restart Lock"],
+        Setting::ClearDelay => ["Full lines flash", "this long, 0: off"],
+        Setting::EntryDelay => ["Pause before the", "next piece appears"],
+        Setting::Bag => ["Deal pieces evenly", "OFF: pure random"],
+        Setting::Srs => ["Wall kicks: pieces", "move aside to turn"],
+        Setting::SlideDelay => ["Hold ←→ this long", "to slide a piece"],
+        Setting::SlideStep => ["Sliding time per", "column, 0: at once"],
+        Setting::DropStep => ["Soft drop time per", "row, 0: at once"],
     }
 }
 
@@ -152,6 +155,8 @@ pub fn action(action: &ClearAction) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::tests::all_settings;
+    use crate::render::layout::PANEL_WIDTH;
 
     #[test]
     fn times_have_minutes_seconds_and_hundredths() {
@@ -170,18 +175,42 @@ mod tests {
         let settings = Settings {
             level_cap: None,
             ghost: false,
+            clear_delay_ms: 1000,
+            lock_delay_ms: None,
             ..Settings::default()
         };
-        let shown = |item| {
-            let (name, value) = setting(item, &settings);
+        let shown = |item: &Setting| {
+            let (name, value) = setting(*item, &settings);
             format!("{name} {value}")
         };
-        let all: Vec<_> = Setting::for_mode(GameMode::Marathon).map(shown).collect();
+        let basic = Setting::for_mode(GameMode::Marathon);
+        let all = [basic, Setting::RULES, Setting::HANDLING].concat();
         assert_eq!(
-            all.join(", "),
-            "Level 1, Goal 150, Cap INF, Next 6, Lock 0.5s, Reset 15, \
-             Ghost OFF, Anim ON, Bag ON, SRS ON, Hold ON"
+            all.iter().map(shown).collect::<Vec<_>>().join(", "),
+            "Level 1, Goal 150, Cap INF, Next 6, Ghost OFF, Hold ON, \
+             Lock INF, Resets 15, Flash 1000ms, Entry 100ms, Bag ON, SRS ON, \
+             DAS 167ms, ARR 33ms, Soft 33ms"
         );
+    }
+
+    #[test]
+    fn everything_about_a_setting_fits_into_a_panel() {
+        for item in all_settings() {
+            for line in about_setting(item) {
+                // Text should not touch the box.
+                assert!(line.chars().count() <= PANEL_WIDTH - 2, "{line}");
+            }
+            for up in [true, false] {
+                let mut settings = Settings::default();
+                for _ in 0..100 {
+                    item.adjust(&mut settings, up);
+                    // The mark of a changed value needs room as well.
+                    let (name, value) = setting(item, &settings);
+                    let line = choice(&format!("{name}*"), &value);
+                    assert_eq!(line.len(), 17, "{line}");
+                }
+            }
+        }
     }
 
     #[test]

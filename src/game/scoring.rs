@@ -104,7 +104,7 @@ impl Game {
                 action.sent = self.incoming.cancel(calculate_attack(action));
                 attack = GarbageAttack::new(action.sent);
             }
-            self.phase = if self.settings.line_clear_anim {
+            self.phase = if self.settings.clear_delay_ms > 0 {
                 Phase::Clearing { rows, since }
             } else {
                 self.board.remove_rows(&rows);

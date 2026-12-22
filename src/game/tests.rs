@@ -10,13 +10,9 @@ use super::movement::LastMove;
 use super::piece::*;
 use super::*;
 
-const ENTRY_MS: u64 = 100;
-const FLASH_MS: u64 = 300;
+const ENTRY_MS: u32 = 100;
+const FLASH_MS: u32 = 300;
 const FLOOR: usize = BOARD_HEIGHT - 1;
-
-fn ms(millis: u64) -> Duration {
-    Duration::from_millis(millis)
-}
 
 /// Fills the lowest line of an empty board with two I and an O, side by side. Returns the game time
 /// at which it is full.
@@ -35,10 +31,29 @@ pub(crate) fn clear_first_line(game: &mut Game) -> Duration {
     now
 }
 
+/// Every line of the settings menu. Some of them belong to several modes.
+pub(crate) fn all_settings() -> impl Iterator<Item = Setting> {
+    let basic = GameMode::ALL.into_iter().flat_map(Setting::for_mode);
+    let details = Setting::RULES.iter().chain(Setting::HANDLING);
+    basic.chain(details).copied()
+}
+
 fn no_anim() -> Settings {
     Settings {
-        line_clear_anim: false,
+        clear_delay_ms: 0,
         ..Settings::default()
+    }
+}
+
+/// Settings where held keys repeat at these intervals.
+fn repeating(slide_step_ms: u32, drop_step_ms: u32) -> Settings {
+    Settings {
+        handling: Handling {
+            slide_step_ms,
+            drop_step_ms,
+            ..Handling::default()
+        },
+        ..no_anim()
     }
 }
 
@@ -56,7 +71,7 @@ impl Run {
     }
 
     /// Lets time pass, a millisecond at a time.
-    fn wait(&mut self, millis: u64) -> Vec<Event> {
+    fn wait(&mut self, millis: u32) -> Vec<Event> {
         let mut events = Vec::new();
         for _ in 0..millis {
             self.now += ms(1);
@@ -356,13 +371,13 @@ fn only_marathon_and_endless_have_rising_levels() {
 
 #[test]
 fn the_clock_stops_when_the_goal_is_reached() {
-    for (mode, goal, line_clear_anim) in [
-        (GameMode::Marathon, 150, true),
-        (GameMode::Sprint, 40, true),
-        (GameMode::Sprint, 40, false),
+    for (mode, goal, clear_delay_ms) in [
+        (GameMode::Marathon, 150, 300),
+        (GameMode::Sprint, 40, 300),
+        (GameMode::Sprint, 40, 0),
     ] {
         let settings = Settings {
-            line_clear_anim,
+            clear_delay_ms,
             ..Settings::default()
         };
         let mut run = Run::new(mode, settings);
@@ -514,13 +529,13 @@ fn a_piece_locks_when_it_has_rested_for_the_lock_delay() {
     for (level, lock_delay_ms) in [(1, 100), (1, 500), (1, 2000), (10, 500), (20, 500)] {
         let settings = Settings {
             level,
-            lock_delay_ms,
+            lock_delay_ms: Some(lock_delay_ms),
             ..no_anim()
         };
         let mut run = Run::new(GameMode::Marathon, settings);
         run.give(KIND_O);
         run.land();
-        assert_eq!(run.wait_for_lock(), ms(lock_delay_ms.into()));
+        assert_eq!(run.wait_for_lock(), ms(lock_delay_ms));
 
         // Landing by gravity is no different.
         run.wait(ENTRY_MS);
@@ -528,14 +543,14 @@ fn a_piece_locks_when_it_has_rested_for_the_lock_delay() {
         while run.game.current != run.game.ghost() {
             run.wait(1);
         }
-        assert_eq!(run.wait_for_lock(), ms(lock_delay_ms.into()));
+        assert_eq!(run.wait_for_lock(), ms(lock_delay_ms));
     }
 }
 
 #[test]
 fn without_a_lock_delay_pieces_lock_on_landing() {
     let settings = Settings {
-        lock_delay_ms: 0,
+        lock_delay_ms: Some(0),
         ..no_anim()
     };
     let mut run = Run::new(GameMode::Marathon, settings);
@@ -543,6 +558,61 @@ fn without_a_lock_delay_pieces_lock_on_landing() {
     run.land();
     let events = run.game.update(run.now);
     assert!(matches!(events[..], [Event::Locked(_)]));
+}
+
+#[test]
+fn with_an_unlimited_lock_delay_only_hard_drops_lock() {
+    let settings = Settings {
+        lock_delay_ms: None,
+        ..no_anim()
+    };
+    let mut run = Run::new(GameMode::Marathon, settings);
+    run.give(KIND_O);
+    run.land();
+    assert_eq!(run.wait(60_000), []);
+    assert_eq!(run.game.current, run.game.ghost());
+    run.drop();
+}
+
+#[test]
+fn a_hard_drop_that_comes_too_late_spares_the_next_piece() {
+    for entry_delay_ms in [0, 50, 100] {
+        let settings = Settings {
+            entry_delay_ms,
+            ..no_anim()
+        };
+        let mut run = Run::new(GameMode::Marathon, settings);
+        run.land();
+        run.wait_for_lock();
+        run.wait(99);
+        assert_eq!(run.tap(Action::HardDrop), []);
+        run.wait(1);
+        assert_eq!(run.game.phase, Phase::Falling);
+        run.drop();
+        // After a hard drop, another one is meant for the next piece.
+        run.wait(entry_delay_ms);
+        run.game.update(run.now);
+        run.drop();
+    }
+}
+
+#[test]
+fn a_soft_drop_that_locks_can_come_too_late_as_well() {
+    let settings = Settings {
+        level: 10,
+        lock_delay_ms: Some(0),
+        entry_delay_ms: 0,
+        ..repeating(33, 0)
+    };
+    let mut run = Run::new(GameMode::Marathon, settings);
+    run.wait_for_lock();
+    run.wait(20);
+    let piece = run.game.current;
+    run.press(Action::SoftDrop);
+    assert_eq!(run.wait(10), []);
+    assert_eq!(run.game.current, piece);
+    // If the key stays down, it is meant for this piece.
+    assert!(run.wait_for_lock() < ms(167));
 }
 
 #[test]
@@ -754,6 +824,119 @@ fn a_held_soft_drop_goes_on() {
 }
 
 #[test]
+fn a_slide_without_an_interval_ends_at_the_wall() {
+    let mut run = Run::new(GameMode::Marathon, repeating(0, 33));
+    run.give(KIND_O);
+    run.press(Action::Right);
+    run.wait(166);
+    assert_eq!(run.game.current.col, Piece::new(KIND_O).col + 1);
+    run.wait(1);
+    assert_eq!(run.game.current.col, 8);
+    run.press(Action::Left);
+    run.wait(167);
+    assert_eq!(run.game.current.col, 0);
+    // Right is still down and takes over again.
+    run.release(Action::Left);
+    run.wait(1);
+    assert_eq!(run.game.current.col, 8);
+
+    // An upright I does not touch the wall that it was lying against.
+    run.give(KIND_I);
+    run.wait(1);
+    run.tap(Action::RotateCw);
+    run.wait(1);
+    assert!(run.game.current.cells().iter().all(|(_, col)| *col == 9));
+}
+
+#[test]
+fn how_soon_and_how_fast_a_piece_slides_is_up_to_the_player() {
+    let mut run = Run::new(GameMode::Marathon, repeating(100, 33));
+    run.give(KIND_O);
+    run.press(Action::Left);
+    run.game.settings.handling.slide_delay_ms = 50;
+    run.press(Action::Right);
+    let col = run.game.current.col;
+    let mut columns = Vec::new();
+    for wait in [49, 1, 99, 1] {
+        run.wait(wait);
+        columns.push(run.game.current.col - col);
+    }
+    assert_eq!(columns, [0, 1, 1, 2]);
+}
+
+/// The board has a cave at the bottom right that an O fits into. The O in play is held against the
+/// block above the entrance and one row too high to go in.
+fn cave(settings: Settings) -> Run {
+    let mut run = Run::new(GameMode::Marathon, settings);
+    run.press(Action::Right);
+    run.wait(200);
+    run.game.board[FLOOR - 2][5..].fill(1);
+    run.game.current = Piece {
+        row: FLOOR as i32 - 2,
+        col: 3,
+        ..Piece::new(KIND_O)
+    };
+    run
+}
+
+#[test]
+fn a_slide_without_an_interval_goes_on_when_something_gives_way() {
+    let mut run = cave(repeating(0, 33));
+    run.wait(1);
+    assert_eq!(run.game.current.col, 3);
+    run.tap(Action::SoftDrop);
+    run.wait(1);
+    assert_eq!(run.game.current.col, 8);
+}
+
+#[test]
+fn a_slide_without_an_interval_is_complete_before_the_piece_locks() {
+    let settings = Settings {
+        lock_delay_ms: Some(0),
+        ..repeating(0, 33)
+    };
+    let mut run = cave(settings);
+    run.wait_for_lock();
+    for col in [8, 9] {
+        assert_ne!(run.game.board[FLOOR][col], EMPTY);
+    }
+    assert_eq!(run.game.board[FLOOR][3], EMPTY);
+}
+
+#[test]
+fn a_soft_drop_without_an_interval_ends_on_the_ground() {
+    let mut run = Run::new(GameMode::Marathon, repeating(33, 0));
+    run.give(KIND_O);
+    let rows = run.game.ghost().row - run.game.current.row;
+    // Terminals that do not report releases only have taps.
+    assert_eq!(run.tap(Action::SoftDrop), []);
+    assert_eq!(run.game.current, run.game.ghost());
+    assert_eq!(run.game.score, rows as u32);
+    // The piece can still be moved.
+    assert_eq!(run.tap(Action::Left), [Event::Moved]);
+    assert_eq!(run.wait_for_lock(), ms(500));
+}
+
+#[test]
+fn without_intervals_a_piece_does_not_pass_a_gap() {
+    for (soft_drop, col, row) in [(false, 8, FLOOR - 3), (true, 6, FLOOR - 1)] {
+        let mut run = Run::new(GameMode::Marathon, repeating(0, 0));
+        run.fill(2, 6..8);
+        run.give(KIND_O);
+        run.land();
+        run.press(Action::Right);
+        run.now += ms(200);
+        // It does not matter that the direction has been due for longer.
+        if soft_drop {
+            run.press(Action::SoftDrop);
+        }
+        run.game.update(run.now);
+        let piece = run.game.current;
+        assert_eq!((piece.col, piece.bottom()), (col, row as i32 + 1));
+    }
+}
+
+#[test]
 fn a_direction_held_across_pieces_keeps_sliding() {
     let mut run = Run::new(GameMode::Marathon, no_anim());
     run.press(Action::Left);
@@ -767,10 +950,11 @@ fn a_direction_held_across_pieces_keeps_sliding() {
 
 #[test]
 fn a_soft_drop_held_across_pieces_starts_at_the_top() {
-    for line_clear_anim in [false, true] {
+    for (clear_delay_ms, drop_step_ms, seen_for) in [(0, 17, 33), (300, 33, 33), (0, 100, 100)] {
         let settings = Settings {
-            line_clear_anim,
-            ..Settings::default()
+            clear_delay_ms,
+            lock_delay_ms: Some(0),
+            ..repeating(33, drop_step_ms)
         };
         let mut run = Run::new(GameMode::Marathon, settings);
         run.fill(1, 3..7);
@@ -782,19 +966,59 @@ fn a_soft_drop_held_across_pieces_starts_at_the_top() {
             run.wait(1);
         }
         assert_eq!(run.game.current, Piece::new(run.game.current.kind));
+        run.wait(seen_for - 1);
         assert_eq!(run.game.score, score);
-        run.wait(34);
+        run.wait(1);
         assert_eq!(run.game.score, score + 1);
     }
 }
 
 #[test]
+fn every_new_piece_is_seen_at_the_top() {
+    let is_at_the_top = |game: &Game| game.current == Piece::new(game.current.kind);
+    let mut run = Run::new(GameMode::Marathon, repeating(33, 0));
+    run.press(Action::SoftDrop);
+    for action in [Action::Hold, Action::HardDrop, Action::Hold] {
+        assert!(!is_at_the_top(&run.game));
+        run.tap(action);
+        while run.game.phase != Phase::Falling {
+            run.wait(1);
+        }
+        run.wait(32);
+        assert!(is_at_the_top(&run.game), "{action:?}");
+        run.wait(1);
+        assert_eq!(run.game.current, run.game.ghost(), "{action:?}");
+    }
+}
+
+#[test]
+fn a_tap_does_not_put_down_several_pieces() {
+    for slide_delay_ms in [17, 167, 333] {
+        let mut settings = Settings {
+            lock_delay_ms: Some(0),
+            entry_delay_ms: 0,
+            ..repeating(33, 0)
+        };
+        settings.handling.slide_delay_ms = slide_delay_ms;
+        let mut run = Run::new(GameMode::Marathon, settings);
+        let locks = |events: &[Event]| {
+            events
+                .iter()
+                .filter(|e| matches!(e, Event::Locked(_)))
+                .count()
+        };
+        run.press(Action::SoftDrop);
+        assert_eq!(locks(&run.wait(166)), 1);
+        // This is no longer a tap.
+        assert_eq!(locks(&run.wait(20)), 1);
+    }
+}
+
+#[test]
 fn keys_pressed_between_pieces_apply_to_the_next_one() {
-    for (line_clear_anim, sideways, columns) in
-        [(false, Action::Left, -2), (true, Action::Right, 2)]
-    {
+    for (clear_delay_ms, sideways, columns) in [(0, Action::Left, -2), (300, Action::Right, 2)] {
         let settings = Settings {
-            line_clear_anim,
+            clear_delay_ms,
             ..Settings::default()
         };
         let mut run = Run::new(GameMode::Marathon, settings);
@@ -837,6 +1061,31 @@ fn full_rows_flash_before_they_go() {
     assert!(matches!(run.game.phase, Phase::Entry { .. }));
     run.wait(ENTRY_MS);
     assert_eq!(run.game.phase, Phase::Falling);
+}
+
+#[test]
+fn delays_last_as_long_as_the_settings_say() {
+    for (clear_delay_ms, entry_delay_ms) in [(0, 0), (0, 500), (100, 0), (700, 50), (1000, 100)] {
+        let settings = Settings {
+            clear_delay_ms,
+            entry_delay_ms,
+            ..Settings::default()
+        };
+        let mut run = Run::new(GameMode::Marathon, settings);
+        run.clear(1);
+        let start = run.now;
+        let mut flashes = Vec::new();
+        run.game.update(run.now);
+        while run.game.phase != Phase::Falling {
+            flashes.extend(run.game.flashing_rows().map(|(_, step)| step));
+            run.wait(1);
+        }
+        let delay = clear_delay_ms + entry_delay_ms;
+        assert_eq!(run.now - start, ms(delay));
+        assert_eq!(flashes.len(), clear_delay_ms as usize);
+        flashes.dedup();
+        assert_eq!(flashes.len(), if clear_delay_ms > 0 { 3 } else { 0 });
+    }
 }
 
 #[test]
@@ -905,28 +1154,23 @@ fn no_attack_can_bury_the_game_itself() {
     }
     assert_eq!(run.game.pending_garbage() as usize, BOARD_HEIGHT);
     run.drop();
-    run.wait(40 * BOARD_HEIGHT as u64);
+    run.wait(40 * BOARD_HEIGHT as u32);
     assert_eq!(run.game.phase, Phase::Over);
 }
 
 // ---------- the loop around it ----------
 
+/// Everything that the menu offers can come up. The lowest values, which are the most dangerous ones,
+/// often do.
 fn random_settings(rng: &mut StdRng) -> Settings {
-    Settings {
-        level: rng.gen_range(1..=20),
-        marathon_goal: rng.gen_range(1..=30) * 10,
-        sprint_goal: rng.gen_range(1..=10) * 10,
-        ultra_time: rng.gen_range(3..=30) * 10,
-        level_cap: rng.gen_bool(0.5).then(|| rng.gen_range(1..=20)),
-        ghost: rng.r#gen(),
-        line_clear_anim: rng.r#gen(),
-        next_count: rng.gen_range(0..=MAX_NEXT_COUNT),
-        bag_randomizer: rng.r#gen(),
-        srs_enabled: rng.r#gen(),
-        hold_enabled: rng.r#gen(),
-        lock_delay_ms: rng.gen_range(0..=20) * 100,
-        move_reset: rng.gen_bool(0.7).then(|| rng.gen_range(0..=30)),
+    let mut settings = Settings::default();
+    for setting in all_settings() {
+        let up = rng.r#gen();
+        for _ in 0..rng.gen_range(0..=20) {
+            setting.adjust(&mut settings, up);
+        }
     }
+    settings
 }
 
 /// Whatever the player and the clock do, the game stays consistent, and it never asks to be

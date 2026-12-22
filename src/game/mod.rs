@@ -29,15 +29,21 @@ pub use piece::{
     BOARD_WIDTH, BUFFER_HEIGHT, EMPTY, GARBAGE_CELL, KIND_COUNT, PIECE_STATES, VISIBLE_HEIGHT,
 };
 pub use scoring::{ClearAction, Spin};
-pub use settings::{Setting, Settings};
+pub use settings::{Handling, Setting, Settings};
 pub use snapshot::BoardSnapshot;
 pub use types::{Event, GameMode, Lock, Phase};
 
-/// Each of the three steps of the line clear animation lasts this long.
-const FLASH_STEP: Duration = Duration::from_millis(100);
+/// Steps of the line clear animation.
 const FLASH_STEPS: u32 = 3;
-const ENTRY_DELAY: Duration = Duration::from_millis(100);
 const GARBAGE_ROW_TIME: Duration = Duration::from_millis(40);
+/// For how long drops that lock a piece are ignored after a lock delay has run out. They were meant
+/// for that piece, not for the next, which may be there already.
+const LATE_DROP_TIME: Duration = Duration::from_millis(100);
+
+/// For values from the settings.
+fn ms(millis: u32) -> Duration {
+    Duration::from_millis(millis.into())
+}
 
 pub struct Game {
     pub mode: GameMode,
@@ -61,6 +67,8 @@ pub struct Game {
     last_fall: Duration,
     held: HeldKeys,
     buffered: Buffered,
+    /// Drops that lock a piece are ignored until then.
+    drops_from: Duration,
     /// Consecutive pieces that cleared lines.
     streak: u32,
     back_to_back: bool,
@@ -105,6 +113,7 @@ impl Game {
             last_fall: Duration::ZERO,
             held: HeldKeys::default(),
             buffered: Buffered::default(),
+            drops_from: Duration::ZERO,
             streak: 0,
             back_to_back: false,
             last_action: None,
@@ -128,8 +137,12 @@ impl Game {
         let now = self.time;
         match &mut self.phase {
             Phase::Falling => {
-                self.repeat_held_key(events);
+                // A slide without an interval is complete before the piece locks.
+                if self.repeat_held_key(events) {
+                    return;
+                }
                 if self.lock_deadline().is_some_and(|deadline| now >= deadline) {
+                    self.drops_from = now + LATE_DROP_TIME;
                     self.lock_piece(events);
                 } else {
                     self.apply_gravity();
@@ -171,16 +184,19 @@ impl Game {
     /// `update`, so waiting for it never turns into a busy loop.
     pub fn next_deadline(&self) -> Option<Duration> {
         let phase = match &self.phase {
-            Phase::Falling => [self.lock_deadline(), self.held.next_repeat()]
-                .into_iter()
-                .flatten()
-                .fold(self.next_fall(), Duration::min),
+            Phase::Falling => [
+                self.lock_deadline(),
+                self.next_repeat().map(|(next, _)| next),
+            ]
+            .into_iter()
+            .flatten()
+            .fold(self.next_fall(), Duration::min),
             // Every flash is a reason to draw. `step` only gets to run after the last one.
             Phase::Clearing { since, .. } => {
-                *since + FLASH_STEP * (self.flash_step(*since) + 1).min(FLASH_STEPS)
+                *since + self.flash_time() * (self.flash_step(*since) + 1).min(FLASH_STEPS)
             }
             Phase::Rising { risen, since, .. } => *since + GARBAGE_ROW_TIME * (*risen as u32 + 1),
-            Phase::Entry { since } => *since + ENTRY_DELAY,
+            Phase::Entry { since } => *since + ms(self.settings.entry_delay_ms),
             Phase::Over => return None,
         };
         Some(self.time_limit().map_or(phase, |limit| phase.min(limit)))
@@ -193,8 +209,13 @@ impl Game {
         }
     }
 
+    /// How long each step of the line clear animation lasts.
+    fn flash_time(&self) -> Duration {
+        ms(self.settings.clear_delay_ms) / FLASH_STEPS
+    }
+
     fn flash_step(&self, since: Duration) -> u32 {
-        (self.time.saturating_sub(since).as_millis() / FLASH_STEP.as_millis()) as u32
+        (self.time.saturating_sub(since).as_nanos() / self.flash_time().as_nanos()) as u32
     }
 
     /// Rows being cleared and the animation step (0-2) they are in.

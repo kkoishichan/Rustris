@@ -201,7 +201,7 @@ impl Terminal {
         match self.next_event(timeout.into())? {
             Some(Event::Key(event)) => {
                 self.focused = true;
-                key = self.keyboard.read(&event);
+                key = self.keyboard.read(&event, Instant::now());
                 let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
                 match key.map(|key| key.code) {
                     // Terminals that report releases name the letter that this key has in the
@@ -245,7 +245,7 @@ impl Terminal {
         while self.keyboard.is_down(code) && Instant::now() < deadline {
             let left = deadline.saturating_duration_since(Instant::now());
             if let Some(Event::Key(event)) = self.events.next(left)? {
-                self.keyboard.read(&event);
+                self.keyboard.read(&event, Instant::now());
             }
         }
         Ok(())
@@ -270,6 +270,11 @@ impl Terminal {
     /// Whether a key is being held. Always `false` in terminals that cannot tell.
     pub fn is_down(&self, code: KeyCode) -> bool {
         self.keyboard.is_down(code)
+    }
+
+    /// Whether the terminal can tell that. This is not known before the first key has been released.
+    pub fn follows_keys(&self) -> bool {
+        self.keyboard.follows_keys()
     }
 }
 

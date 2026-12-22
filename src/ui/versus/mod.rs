@@ -13,6 +13,7 @@ pub use prompt::Address;
 
 use super::console::Console;
 use crate::audio::Sfx;
+use crate::game::Handling;
 use crate::net::NetError;
 use crate::render::{Panel, text};
 use crate::terminal::Terminal;
@@ -27,8 +28,9 @@ enum Exit {
     MainMenu,
 }
 
-/// `address` is what the player has entered so far.
-pub fn run(console: &mut Console, address: &mut Address) -> io::Result<()> {
+/// `address` is what the player has entered so far. The rules of a match are always the same, so
+/// `handling` is all that players bring along.
+pub fn run(console: &mut Console, address: &mut Address, handling: Handling) -> io::Result<()> {
     #[derive(Clone, Copy, PartialEq)]
     enum Item {
         Host,
@@ -51,8 +53,8 @@ pub fn run(console: &mut Console, address: &mut Address) -> io::Result<()> {
         }
         console.audio.play(Sfx::MenuSelect);
         let exit = match item {
-            Item::Host => lobby::host(console, address)?,
-            _ => lobby::join(console, address)?,
+            Item::Host => lobby::host(console, address, handling)?,
+            _ => lobby::join(console, address, handling)?,
         };
         if exit == Exit::MainMenu {
             return Ok(());

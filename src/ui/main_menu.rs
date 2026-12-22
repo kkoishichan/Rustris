@@ -58,10 +58,11 @@ pub fn run(console: &mut Console) -> io::Result<()> {
         console.audio.play(Sfx::MenuSelect);
         match item {
             Item::Start if mode == GameMode::Versus => {
-                versus::run(console, address.get_or_insert_default())?;
+                let address = address.get_or_insert_default();
+                versus::run(console, address, settings.handling)?;
             }
-            Item::Start => solo::run(console, mode, &settings, &mut records)?,
-            Item::Settings => settings = settings::run(console, mode, settings, false)?,
+            Item::Start => solo::run(console, mode, &mut settings, &mut records)?,
+            Item::Settings => settings::run(console, mode, &mut settings)?,
             Item::Records => show_records(console, &records, mode)?,
             Item::Help => help::run(console)?,
             Item::Quit => {}
