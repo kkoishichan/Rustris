@@ -1,13 +1,16 @@
 //! Turns the state of the game into [`Frame`](crate::terminal::Frame)s. Nothing in here does I/O.
 
+mod duel;
 mod layout;
 mod palette;
 mod panel;
 mod playfield;
+mod solo;
 pub mod text;
 
+pub use duel::Duel;
 pub use panel::Panel;
-pub use playfield::{playfield, playfield_with_menu, playfield_with_result};
+pub use solo::{playfield, playfield_with_result};
 
 #[cfg(test)]
 mod tests {
@@ -19,7 +22,7 @@ mod tests {
     use super::*;
     use crate::game::tests::clear_first_line;
     use crate::game::{
-        Action, BUFFER_HEIGHT, BoardSnapshot, Game, GameMode, GarbageAttack, Settings,
+        Action, BUFFER_HEIGHT, BoardSnapshot, Game, GameMode, GarbageAttack, Phase, Queue, Settings,
     };
     use crate::terminal::Frame;
 
@@ -55,19 +58,23 @@ mod tests {
     /// The box starts below the title.
     const TOP: usize = 7;
 
-    /// Checks that the walls of all boxes line up. Returns what is inside each of them.
-    fn boxes(lines: &[String]) -> Vec<Vec<String>> {
-        let columns = |row: usize, corner: char| {
-            let corners = lines[row].chars().enumerate().filter(|(_, c)| *c == corner);
-            corners.map(|(column, _)| column).collect::<Vec<_>>()
+    /// Checks that the walls of the box line up. Returns what is inside each of its columns.
+    fn columns(lines: &[String]) -> Vec<Vec<String>> {
+        let walls = |row: usize, corners: [char; 3]| {
+            let line = lines[row].chars().enumerate();
+            let walls = line.filter(|(_, c)| corners.contains(c));
+            walls.map(|(column, _)| column).collect::<Vec<_>>()
         };
         let bottom = TOP + 21;
-        let (lefts, rights) = (columns(TOP, '╔'), columns(TOP, '╗'));
-        assert_eq!(columns(bottom, '╚'), lefts);
-        assert_eq!(columns(bottom, '╝'), rights);
-        let inside = |(&left, &right): (&usize, &usize)| {
+        let walls_at = walls(TOP, ['╔', '╦', '╗']);
+        assert_eq!(walls(bottom, ['╚', '╩', '╝']), walls_at);
+        let inside = |walls: &[usize]| {
             let between = |row: &String| {
-                let cells: Vec<_> = row.chars().skip(left).take(right - left + 1).collect();
+                let cells: Vec<_> = row
+                    .chars()
+                    .skip(walls[0])
+                    .take(walls[1] - walls[0] + 1)
+                    .collect();
                 match cells[..] {
                     ['║', ref inside @ .., '║'] => inside.iter().collect(),
                     _ => panic!("a wall is out of line: {row:?}"),
@@ -75,14 +82,23 @@ mod tests {
             };
             lines[TOP + 1..bottom].iter().map(between).collect()
         };
-        lefts.iter().zip(&rights).map(inside).collect()
+        walls_at.windows(2).map(inside).collect()
     }
 
-    /// What is inside the only box.
+    /// What is inside a box with a single column.
     fn inside_box(lines: &[String]) -> Vec<String> {
-        let mut boxes = boxes(lines);
-        assert_eq!(boxes.len(), 1);
-        boxes.remove(0)
+        let mut columns = columns(lines);
+        assert_eq!(columns.len(), 1);
+        columns.remove(0)
+    }
+
+    /// A match that has just begun.
+    fn duel<'a>(game: &'a Game, opponent: &'a BoardSnapshot) -> Duel<'a> {
+        Duel {
+            game,
+            opponent: Some(opponent),
+            wins: [0, 0],
+        }
     }
 
     #[test]
@@ -176,11 +192,16 @@ mod tests {
                         });
                     }
                     let snapshot = game.snapshot();
-                    let opponent = (mode == GameMode::Versus).then_some(&snapshot);
-                    let lines = draw(|frame| playfield(frame, &game, opponent, ""));
+                    let lines = draw(|frame| {
+                        if mode == GameMode::Versus {
+                            duel(&game, &snapshot).draw(frame, "");
+                        } else {
+                            playfield(frame, &game, "");
+                        }
+                    });
                     assert_eq!(lines.len(), 30);
-                    let expected = if mode == GameMode::Versus { 2 } else { 1 };
-                    assert_eq!(boxes(&lines).len(), expected);
+                    let expected = if mode == GameMode::Versus { 3 } else { 1 };
+                    assert_eq!(columns(&lines).len(), expected);
                 }
             }
         }
@@ -189,13 +210,20 @@ mod tests {
     #[test]
     fn the_wheel_of_the_mouse_works_in_menus_only() {
         let game = Game::new(GameMode::Versus, &Settings::default());
+        let snapshot = game.snapshot();
+        let duel = duel(&game, &snapshot);
         let menu = Panel::new("").item((), "Back");
         let mut frame = Frame::default();
         for _ in 0..2 {
-            playfield(&mut frame, &game, None, "");
+            duel.draw(&mut frame, "");
             assert!(frame.captures_mouse);
             frame.clear();
-            playfield_with_menu(&mut frame, &game, None, &menu, ());
+            duel.draw_with_menu(&mut frame, &menu, ());
+            assert!(!frame.captures_mouse);
+            playfield(&mut frame, &game, "");
+            assert!(frame.captures_mouse);
+            frame.clear();
+            menu.draw(&mut frame, ());
             assert!(!frame.captures_mouse);
         }
     }
@@ -210,7 +238,7 @@ mod tests {
         ] {
             let mut game = Game::new(mode, &Settings::default());
             clear_first_line(&mut game);
-            let lines = draw(|frame| playfield(frame, &game, None, ""));
+            let lines = draw(|frame| playfield(frame, &game, ""));
             let side = lines[TOP + 6..TOP + 13].iter().map(|line| {
                 let (_, side) = line.rsplit_once('║').unwrap();
                 side.trim()
@@ -221,16 +249,30 @@ mod tests {
     }
 
     #[test]
-    fn a_menu_leaves_both_boards_in_sight() {
-        let game = Game::new(GameMode::Versus, &Settings::default());
-        let menu = Panel::new("").item(1, "Yes").item(2, "No").keys("Esc No");
+    fn a_menu_only_takes_the_place_below_the_numbers() {
+        let mut game = Game::new(GameMode::Versus, &Settings::default());
+        let mut now = clear_first_line(&mut game);
+        // Until the next piece is there, with its landing spot.
+        while game.phase != Phase::Falling {
+            now += Duration::from_millis(100);
+            game.update(now);
+        }
         let snapshot = game.snapshot();
-        let opponent = Some(&snapshot);
-        let without = draw(|frame| playfield(frame, &game, opponent, ""));
-        let with = draw(|frame| playfield_with_menu(frame, &game, opponent, &menu, 2));
-        assert_eq!(boxes(&with), boxes(&without));
-        assert!(with.iter().any(|row| row.contains("> No")));
+        let duel = duel(&game, &snapshot);
+        let menu = Panel::new("").item(1, "Yes").item(2, "No").keys("Esc No");
+        let without = draw(|frame| duel.draw(frame, ""));
+        let with = draw(|frame| duel.draw_with_menu(frame, &menu, 2));
+        assert_eq!(with[..TOP + 12], without[..TOP + 12]);
+        let (with_columns, without_columns) = (columns(&with), columns(&without));
+        for board in [0, 2] {
+            assert_eq!(with_columns[board], without_columns[board]);
+        }
+        let shows = |lines: &[String], text: &str| lines.iter().any(|line| line.contains(text));
+        assert!(shows(&with_columns[1], "> No"));
         assert!(with.last().unwrap().contains("Esc No"));
+        let width = without_columns[1][0].chars().count();
+        assert!(without_columns[1].contains(&format!("{:^width$}", "Single")));
+        assert!(!shows(&with_columns[1], "Single"));
     }
 
     #[test]
@@ -244,62 +286,211 @@ mod tests {
             ghost: false,
             ..Settings::default()
         };
-        for mode in [GameMode::Endless, GameMode::Versus] {
-            let mut game = Game::new(mode, &settings);
-            let snapshot = game.snapshot();
-            let opponent = (mode == GameMode::Versus).then_some(&snapshot);
-            let during = draw(|frame| playfield(frame, &game, opponent, ""));
-            let after = draw(|frame| playfield_with_result(frame, &game, opponent, &result, 2));
-            assert_eq!(boxes(&after), boxes(&during));
-            // Only a piece that is still in play has a landing spot.
-            game.settings.ghost = true;
-            let after = draw(|frame| playfield_with_result(frame, &game, opponent, &result, 2));
-            assert_eq!(boxes(&after), boxes(&during));
-            assert!(after.iter().any(|row| row.contains("DONE")));
-            assert!(after.iter().any(|row| row.contains("> Menu")));
-            assert!(after.last().unwrap().contains("Esc Menu"));
-            // It takes the place of the numbers.
-            assert!(during.iter().any(|row| row.contains("SCORE")));
-            assert!(!after.iter().any(|row| row.contains("SCORE")));
+        let mut game = Game::new(GameMode::Versus, &settings);
+        let snapshot = game.snapshot();
+        let solo = draw(|frame| playfield(frame, &game, ""));
+        let versus = draw(|frame| duel(&game, &snapshot).draw(frame, ""));
+        // Only a piece that is still in play has a landing spot.
+        game.settings.ghost = true;
+        let solo_result = draw(|frame| playfield_with_result(frame, &game, &result, 2));
+        let versus_result =
+            draw(|frame| duel(&game, &snapshot).draw_with_result(frame, &result, 2));
+        assert_eq!(columns(&solo_result), columns(&solo));
+        for board in [0, 2] {
+            assert_eq!(columns(&versus_result)[board], columns(&versus)[board]);
         }
+        for lines in [&solo_result, &versus_result] {
+            assert!(lines.iter().any(|row| row.contains("DONE")));
+            assert!(lines.iter().any(|row| row.contains("> Menu")));
+            assert!(lines.last().unwrap().contains("Esc Menu"));
+        }
+        // After a solo game it takes the place of the numbers. In a match, both sides can still be
+        // compared.
+        let has_numbers = |lines: &[String]| lines.iter().any(|row| row.contains("SCORE"));
+        let screens = [&solo, &solo_result, &versus, &versus_result];
+        assert_eq!(
+            screens.map(|lines| has_numbers(lines)),
+            [true, false, true, true]
+        );
     }
 
     #[test]
     fn a_strange_opponent_cannot_break_the_screen() {
         let game = Game::new(GameMode::Versus, &Settings::default());
-        let mut snapshot = game.snapshot();
-        snapshot.board = vec![255; 7];
-        snapshot.current_cells = vec![(i32::MIN, i32::MAX), (-1, 3), (25, 4), (3, 12)];
-        snapshot.current_kind = usize::MAX;
-        snapshot.score = u32::MAX;
-        snapshot.lines = u32::MAX;
-        boxes(&draw(|frame| playfield(frame, &game, Some(&snapshot), "")));
+        let queue = Queue {
+            next: vec![usize::MAX; 99],
+            hold: Some(7),
+            hold_used: false,
+        };
+        let snapshot = BoardSnapshot {
+            board: vec![255; 7],
+            current_cells: vec![(i32::MIN, i32::MAX), (-1, 3), (25, 4), (3, 12)],
+            current_kind: usize::MAX,
+            score: u32::MAX,
+            lines: u32::MAX,
+            pending_garbage: u32::MAX,
+            queue: Some(queue),
+        };
+        columns(&draw(|frame| duel(&game, &snapshot).draw(frame, "")));
+    }
+
+    /// Both players are in the same situation, with pieces that look the same from both sides.
+    #[test]
+    fn a_match_is_its_own_mirror_image() {
+        let mut game = Game::new(GameMode::Versus, &Settings::default());
+        game.settings.ghost = false;
+        (game.current.kind, game.next_queue) = (1, [0, 1, 2, 0, 1, 2].into());
+        (game.score, game.lines) = (12_321, 7);
+        game.receive_attack(GarbageAttack {
+            lines: 3,
+            hole_column: 0,
+        });
+        let menu = Panel::new("").text("SOS").text("12:21");
+        // With more room, there is more space between the parts. It takes 79 columns at least, also
+        // where the size of the window is not known.
+        for (hold, max_width, width) in [
+            (0, 0, 79),
+            (1, 80, 79),
+            (2, 81, 81),
+            (0, 84, 83),
+            (1, 85, 85),
+            (2, 100, 85),
+        ] {
+            game.hold = Some(hold);
+            let opponent = game.snapshot();
+            let duel = Duel {
+                game: &game,
+                opponent: Some(&opponent),
+                wins: [3, 3],
+            };
+            let mut frame = Frame::default();
+            frame.max_width = max_width;
+            duel.draw_with_menu(&mut frame, &menu, ());
+            let lines = plain(&frame);
+            // Without the names of the players. Words cannot be mirrored, but their places can.
+            for line in &lines[TOP + 1..TOP + 21] {
+                let shape = line.replace(char::is_alphanumeric, "x");
+                let shape = format!("{shape:<0$}", frame.width);
+                assert_eq!(shape, shape.chars().rev().collect::<String>());
+            }
+            assert_eq!(frame.center, frame.width / 2);
+            assert_eq!(frame.width, width, "{max_width} columns");
+        }
+    }
+
+    #[test]
+    fn unknown_pieces_have_their_places_as_well() {
+        let game = Game::new(GameMode::Versus, &Settings::default());
+        let count = |opponent, text: &str| {
+            let duel = Duel {
+                game: &game,
+                opponent,
+                wins: [0, 0],
+            };
+            let lines = draw(|frame| duel.draw(frame, ""));
+            lines
+                .iter()
+                .map(|line| line.matches(text).count())
+                .sum::<usize>()
+        };
+        let new = game.snapshot();
+        // What releases up to 0.7.0 send.
+        let old = BoardSnapshot {
+            queue: None,
+            ..new.clone()
+        };
+        // At the start of the countdown, it is still open which of them it is.
+        for (opponent, question_marks) in [(None, 0), (Some(&new), 0), (Some(&old), 7)] {
+            assert_eq!(count(opponent, "NEXT"), 2);
+            assert_eq!(count(opponent, "HOLD"), 2);
+            assert_eq!(count(opponent, "?"), question_marks);
+        }
+    }
+
+    /// Whoever plays in a window of the usual size sees everything but the title.
+    #[test]
+    fn a_match_fits_into_80_columns_and_24_rows() {
+        let game = Game::new(GameMode::Versus, &Settings::default());
+        let snapshot = game.snapshot();
+        for max_width in 80..=100 {
+            let mut frame = Frame::default();
+            frame.max_width = max_width;
+            duel(&game, &snapshot).draw(&mut frame, "");
+            assert!(frame.width <= max_width);
+            // A narrower one has to show at least the player's own board, as in a solo game.
+            assert!(frame.min_width <= 34);
+            assert!(frame.line_count() - frame.header <= 24);
+        }
+    }
+
+    #[test]
+    fn menus_have_their_box_where_a_solo_game_has_the_board() {
+        let game = Game::new(GameMode::Marathon, &Settings::default());
+        let menu = Panel::new("PAUSED").item((), "Resume");
+        let place = |paint: &dyn Fn(&mut Frame)| {
+            let mut frame = Frame::default();
+            paint(&mut frame);
+            let indent = plain(&frame)[TOP].find('╔');
+            (indent, frame.center, frame.width, frame.min_width)
+        };
+        assert_eq!(
+            place(&|frame| menu.draw(frame, ())),
+            place(&|frame| playfield(frame, &game, ""))
+        );
+    }
+
+    #[test]
+    fn what_is_switched_off_has_no_caption() {
+        let settings = Settings {
+            next_count: 0,
+            hold_enabled: false,
+            ..Settings::default()
+        };
+        let game = Game::new(GameMode::Versus, &settings);
+        let snapshot = game.snapshot();
+        for lines in [
+            draw(|frame| playfield(frame, &game, "")),
+            draw(|frame| duel(&game, &snapshot).draw(frame, "")),
+        ] {
+            let shows = |text: &str| lines.iter().any(|line| line.contains(text));
+            assert_eq!(["NEXT", "HOLD", "SCORE"].map(shows), [false, false, true]);
+        }
+    }
+
+    #[test]
+    fn the_title_is_above_the_middle_of_the_box() {
+        let mut frame = Frame::default();
+        Panel::new("MAIN MENU").draw(&mut frame, ());
+        let line = &plain(&frame)[0];
+        let indent = line.chars().take_while(|&c| c == ' ').count();
+        let end = line.trim_end().chars().count();
+        assert_eq!(indent + end, 2 * frame.center + 1);
     }
 
     const MATCH: &str = "
-            ╔═══════ YOU ════════╦═╗                    ╔═════ OPPONENT ═════╗
-  NEXT      ║                    ║ ║  HOLD              ║██                  ║
-            ║        ██          ║ ║                    ║                  ██║
-  ████████  ║      ██████        ║ ║  ██                ║                    ║
-            ║                    ║ ║  ██████            ║                    ║
-            ║                    ║ ║                    ║                    ║
-    ████    ║                    ║ ║  SCORE 1234        ║                    ║
-    ████    ║                    ║ ║  LINES 5           ║                    ║
-            ║                    ║ ║  LEVEL 1           ║                    ║
-    ██      ║                    ║ ║                    ║                    ║
-  ██████    ║                    ║ ║                    ║                    ║
-            ║                    ║ ║                    ║                    ║
-    ████    ║                    ║ ║                    ║                    ║
-  ████      ║                    ║ ║                    ║                    ║
-            ║                    ║ ║                    ║                    ║
-  ████      ║                    ║ ║                    ║                    ║
-    ████    ║                    ║ ║                    ║                    ║
-            ║                    ║ ║                    ║                    ║
-      ██    ║                    ║█║  OPPONENT          ║                    ║
-  ██████    ║        ░░          ║█║  SCORE 999         ║                    ║
-            ║      ░░░░░░        ║█║  LINES 7           ║████  ██████████████║
-            ╚════════════════════╩═╝                    ╚════════════════════╝
-               ←→↓ Move  ↑ Turn  Space Drop  C Hold  Esc Options";
+          ╔═══════ YOU ════════╦═══════ 2 : 1 ═══════╦═════ OPPONENT ═════╗
+  NEXT    ║                    ║   HOLD       HOLD   ║██                  ║    NEXT
+          ║        ██          ║                     ║                  ██║
+████████  ║      ██████        ║  ██        ████████ ║                    ║       ██
+          ║                    ║  ██████             ║                    ║   ██████
+          ║                    ║                     ║                    ║
+  ████    ║                    ║        SCORE        ║                    ║  ████████
+  ████    ║                    ║   1234       99999  ║                    ║
+          ║                    ║                     ║                    ║
+   ██     ║                    ║        LINES        ║                    ║   ██
+ ██████   ║                    ║    5          17    ║                    ║   ██████
+          ║                    ║                     ║                    ║
+   ████   ║                    ║                     ║                    ║
+ ████     ║                    ║                     ║                    ║
+          ║                    ║                     ║                    ║
+ ████     ║                    ║                     ║                    ║
+   ████   ║                    ║                     ║                    ║
+          ║                    ║                     ║                    ║
+     ██   ║                    ║█                    ║                    ║
+ ██████   ║        ░░          ║█                    ║                    ║
+          ║      ░░░░░░        ║█                   █║████  ██████████████║
+          ╚════════════════════╩═════════════════════╩════════════════════╝
+                  ←→↓ Move  ↑ Turn  Space Drop  C Hold  Esc Options";
 
     /// One screen in full: whatever moves or disappears by accident shows up here.
     #[test]
@@ -317,12 +508,24 @@ mod tests {
             board: [vec![0; 190], vec![8, 8, 0, 8, 1, 2, 3, 4, 5, 6]].concat(),
             current_cells: vec![(0, 0), (-1, 0), (1, 9)],
             current_kind: 0,
-            score: 999,
-            lines: 7,
-            pending_garbage: 0,
+            score: 99_999,
+            lines: 17,
+            pending_garbage: 1,
+            queue: Some(Queue {
+                next: vec![5, 0, 6],
+                hold: Some(0),
+                hold_used: true,
+            }),
         };
-        let keys = "←→↓ Move  ↑ Turn  Space Drop  C Hold  Esc Options";
-        let lines = draw(|frame| playfield(frame, &game, Some(&opponent), keys));
+        let duel = Duel {
+            game: &game,
+            opponent: Some(&opponent),
+            wins: [2, 1],
+        };
+        let lines = draw(|frame| {
+            frame.max_width = 100;
+            duel.draw(frame, "←→↓ Move  ↑ Turn  Space Drop  C Hold  Esc Options");
+        });
         let screen: Vec<_> = lines[TOP..].iter().map(|line| line.trim_end()).collect();
         assert_eq!(
             screen,

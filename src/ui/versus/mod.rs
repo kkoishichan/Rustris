@@ -15,7 +15,7 @@ use super::console::Console;
 use crate::audio::Sfx;
 use crate::net::NetError;
 use crate::render::{Panel, text};
-use crate::terminal::Terminal;
+use crate::terminal::{Frame, Terminal};
 
 /// How long to wait for a key before looking at the network again.
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
@@ -81,14 +81,17 @@ impl From<NetError> for Failure {
     }
 }
 
-/// Polls `attempt` until it returns something, `timeout` has passed or the player presses Esc.
+/// Shows a screen until `attempt` returns something, `timeout` has passed or the player presses Esc.
 fn wait_for<T>(
     terminal: &mut Terminal,
+    paint: impl Fn(&mut Frame),
     timeout: Duration,
     mut attempt: impl FnMut() -> Result<Option<T>, NetError>,
 ) -> Result<T, Failure> {
     let start = Instant::now();
     loop {
+        // What fits onto the screen can change with every turn, because the window can.
+        terminal.draw(&paint)?;
         // This comes first, or a peer that never stops talking could lock the player in.
         if let Some(key) = terminal.poll_key(POLL_INTERVAL)? {
             if key.code == KeyCode::Esc {

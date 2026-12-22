@@ -1,6 +1,6 @@
 use crossterm::style::Color;
 
-use super::layout::{Column, DrawRow, PANEL_WIDTH, Screen};
+use super::layout::{Area, Column, LEFT_WIDTH, PANEL_WIDTH, Screen};
 use super::palette::{ACCENT, ALERT, MUTED};
 use crate::game::VISIBLE_HEIGHT;
 use crate::terminal::Frame;
@@ -121,27 +121,27 @@ impl<T: Copy + PartialEq> Panel<T> {
         following(self.ids().rev(), cursor)
     }
 
-    /// Draws the panel as a screen of its own.
+    /// Draws the panel as a screen of its own. Its box is where a solo game has the board.
     pub fn draw(&self, frame: &mut Frame, cursor: T) {
         Screen {
+            left: Area::blank(LEFT_WIDTH),
             columns: vec![Column {
                 name: &self.title,
-                width: PANEL_WIDTH,
-                draw_row: self.rows(cursor),
+                area: self.area(cursor, PANEL_WIDTH, VISIBLE_HEIGHT),
             }],
+            right: Area::blank(PANEL_WIDTH),
             keys: &self.keys,
-            ..Screen::default()
         }
         .draw(frame);
     }
 
-    /// The panel as part of another screen, without a box and a title.
-    pub(super) fn rows(&self, cursor: T) -> DrawRow<'_> {
-        let top = VISIBLE_HEIGHT.saturating_sub(self.lines.len()) / 2;
-        let indent = self.indent();
-        Box::new(move |frame, row| {
+    /// The panel in the middle of a part of another screen, without a box and a title.
+    pub(super) fn area(&self, cursor: T, width: usize, height: usize) -> Area<'_> {
+        let top = height.saturating_sub(self.lines.len()) / 2;
+        let indent = self.indent(width);
+        Area::new(width, move |frame, row| {
             if let Some(line) = row.checked_sub(top).and_then(|line| self.lines.get(line)) {
-                draw_line(frame, line, cursor, indent);
+                draw_line(frame, line, cursor, indent, width);
             }
         })
     }
@@ -151,13 +151,13 @@ impl<T: Copy + PartialEq> Panel<T> {
     }
 
     /// Everything the cursor can be on is centred as a block, so that it lines up.
-    fn indent(&self) -> usize {
+    fn indent(&self, width: usize) -> usize {
         let widths = self.lines.iter().map(|line| match line {
             Line::Item(_, label) => label.chars().count(),
             Line::Input { max_len, .. } => max_len + 1,
             _ => 0,
         });
-        let indent = PANEL_WIDTH.saturating_sub(widths.max().unwrap_or(0)) / 2;
+        let indent = width.saturating_sub(widths.max().unwrap_or(0)) / 2;
         indent.max(CURSOR.len())
     }
 }
@@ -167,19 +167,25 @@ fn following<T: PartialEq>(ids: impl Iterator<Item = T> + Clone, cursor: T) -> T
     rest.next().or(ids.clone().next()).unwrap_or(cursor)
 }
 
-fn draw_line<T: PartialEq>(frame: &mut Frame, line: &Line<T>, cursor: T, indent: usize) {
+fn draw_line<T: PartialEq>(
+    frame: &mut Frame,
+    line: &Line<T>,
+    cursor: T,
+    indent: usize,
+    width: usize,
+) {
     let mut draw_indented = |text: &str, selected: bool, color: Option<Color>| {
         let cursor = if selected { CURSOR } else { "" };
         let line = format!("{cursor:>indent$}{text}");
         let color = if selected { Some(ACCENT) } else { color };
-        frame.put_colored(&format!("{line:PANEL_WIDTH$.PANEL_WIDTH$}"), color);
+        frame.put_colored(&format!("{line:width$.width$}"), color);
     };
     match line {
         Line::Text(text, color) => {
-            frame.put_colored(&format!("{text:^PANEL_WIDTH$.PANEL_WIDTH$}"), *color);
+            frame.put_colored(&format!("{text:^width$.width$}"), *color);
         }
         Line::Pair(name, value) => {
-            let width = PANEL_WIDTH - 2;
+            let width = width - 2;
             let rest = width.saturating_sub(name.chars().count());
             frame.put_colored(&format!(" {name:.width$}"), MUTED);
             frame.put(&format!("{value:>rest$.rest$} "));

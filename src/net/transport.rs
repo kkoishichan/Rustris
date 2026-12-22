@@ -126,6 +126,7 @@ pub(super) mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+    use crate::game::BoardSnapshot;
 
     /// Both ends of a connection over the loopback interface, one of them raw.
     pub fn raw_pair() -> (Connection, TcpStream) {
@@ -240,13 +241,9 @@ pub(super) mod tests {
     #[test]
     fn a_peer_that_does_not_read_is_given_up() {
         let (mut conn, raw) = raw_pair();
-        let long = NetMessage::BoardState(crate::game::BoardSnapshot {
+        let long = NetMessage::BoardState(BoardSnapshot {
             board: vec![8; 200],
-            current_cells: Vec::new(),
-            current_kind: 0,
-            score: 0,
-            lines: 0,
-            pending_garbage: 0,
+            ..BoardSnapshot::default()
         });
         let error = eventually(|| {
             for _ in 0..1000 {

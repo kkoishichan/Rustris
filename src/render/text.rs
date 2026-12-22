@@ -34,6 +34,45 @@ pub fn mode_choice(mode: GameMode) -> String {
     format!("< {:^8} >", self::mode(mode))
 }
 
+/// How many matches the player and the opponent have won, with the colon in the middle.
+pub fn wins([own, opponent]: [u32; 2]) -> String {
+    let width = own.max(opponent).to_string().len();
+    format!("{own:>width$} : {opponent:<width$}")
+}
+
+/// How many seconds are left before a match, in the letters of the title.
+pub fn countdown(count: u8) -> Vec<String> {
+    let lines = match count {
+        3 => [
+            "█████╗ ",
+            "╚═══██╗",
+            " ████╔╝",
+            " ╚══██╗",
+            "█████╔╝",
+            "╚════╝ ",
+        ],
+        2 => [
+            "█████╗ ",
+            "╚═══██╗",
+            " ████╔╝",
+            "██╔══╝ ",
+            "██████╗",
+            "╚═════╝",
+        ],
+        1 => [
+            "  ██╗  ",
+            " ███║  ",
+            " ╚██║  ",
+            "  ██║  ",
+            "  ██║  ",
+            "  ╚═╝  ",
+        ],
+        // The host decides where to start.
+        _ => return vec![count.to_string()],
+    };
+    lines.map(String::from).to_vec()
+}
+
 /// What a mode is about.
 pub fn objective(mode: GameMode, settings: &Settings) -> String {
     match mode {
@@ -48,6 +87,11 @@ pub fn objective(mode: GameMode, settings: &Settings) -> String {
 /// A line of a settings menu whose value Left and Right change.
 pub fn choice(name: &str, value: &str) -> String {
     format!("{name:<8}<{value:^7}>")
+}
+
+/// The same where there is less room.
+pub fn narrow_choice(name: &str, value: &str) -> String {
+    format!("{name} <{value:^5}>")
 }
 
 pub fn on_off(on: bool) -> &'static str {
@@ -108,7 +152,7 @@ pub fn net_error(error: NetError) -> String {
     let text = match error {
         NetError::Disconnected => "Opponent left",
         NetError::Unresponsive => "Connection lost",
-        NetError::InvalidMessage => "Not a Rustris game",
+        NetError::InvalidMessage => "Not Rustris",
         NetError::Outdated => "Update your Rustris",
         NetError::PeerOutdated => "Opponent must update",
         NetError::Io(kind) => match kind {
@@ -125,11 +169,6 @@ pub fn net_error(error: NetError) -> String {
 
 /// A clear or T-spin in short lines, such as "B2B", "T-Spin Double", "Combo x2", "+1850", "Sent 6".
 pub fn action(action: &ClearAction) -> Vec<String> {
-    let spin = match action.spin {
-        Spin::None => "",
-        Spin::Mini => "Mini T-Spin",
-        Spin::Full => "T-Spin",
-    };
     let clear = match action.lines {
         1 => "Single",
         2 => "Double",
@@ -141,7 +180,17 @@ pub fn action(action: &ClearAction) -> Vec<String> {
     if action.back_to_back {
         lines.push("B2B".to_string());
     }
-    lines.push(format!("{spin} {clear}").trim().to_string());
+    match action.spin {
+        Spin::None => lines.push(clear.to_string()),
+        Spin::Full => lines.push(format!("T-Spin {clear}").trim_end().to_string()),
+        // In a single line, this is too long for the middle of a match.
+        Spin::Mini => {
+            lines.push("Mini T-Spin".to_string());
+            if !clear.is_empty() {
+                lines.push(clear.to_string());
+            }
+        }
+    }
     if action.all_clear {
         lines.push("ALL CLEAR".to_string());
     }
@@ -171,6 +220,28 @@ mod tests {
         ] {
             assert_eq!(time(Duration::from_millis(millis)), expected);
         }
+    }
+
+    #[test]
+    fn the_colon_between_the_wins_stays_in_the_middle() {
+        for (won, expected) in [
+            ([0, 0], "0 : 0"),
+            ([1, 10], " 1 : 10"),
+            ([99, 3], "99 : 3 "),
+        ] {
+            assert_eq!(wins(won), expected);
+        }
+    }
+
+    #[test]
+    fn the_digits_of_the_countdown_are_equally_large() {
+        for count in 1..=3 {
+            let lines = countdown(count);
+            assert_eq!(lines.len(), 6);
+            assert!(lines.iter().all(|line| line.chars().count() == 7));
+        }
+        // Whatever else a host counts from.
+        assert_eq!(countdown(255), ["255"]);
     }
 
     #[test]
@@ -253,7 +324,8 @@ mod tests {
             action(&everything),
             [
                 "B2B",
-                "Mini T-Spin Double",
+                "Mini T-Spin",
+                "Double",
                 "ALL CLEAR",
                 "Combo x3",
                 "+4000",

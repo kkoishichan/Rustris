@@ -63,7 +63,7 @@ fn play(console: &mut Console, mode: GameMode) -> io::Result<(Game, End)> {
         }
         console
             .terminal
-            .draw(|frame| render::playfield(frame, &session.game, None, &keys))?;
+            .draw(|frame| render::playfield(frame, &session.game, &keys))?;
         let key = console.terminal.poll_key(timeout)?;
         let wants_menu = key.is_some_and(|key| is_menu_key(key.code) && !key.repeated);
         // Nobody can steer a piece from another window or without seeing it.
@@ -188,7 +188,7 @@ fn show_result(
     console.settle();
     loop {
         console.terminal.draw(|frame| {
-            render::playfield_with_result(frame, game, None, &page, cursor);
+            render::playfield_with_result(frame, game, &page, cursor);
         })?;
         let again = match console.poll_shown(&page, &mut cursor, None)? {
             Some((KeyCode::Enter, again)) => again,

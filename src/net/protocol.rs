@@ -98,6 +98,7 @@ mod on_or_off {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::Queue;
 
     /// Exactly what version 1 of the protocol looks like. Changing any of this locks out players
     /// with other releases, and calls for a new `PROTOCOL_VERSION`.
@@ -116,6 +117,17 @@ mod tests {
             score: 1200,
             lines: 7,
             pending_garbage: 3,
+            queue: None,
+        };
+        let with_queue = BoardSnapshot {
+            board: Vec::new(),
+            current_cells: Vec::new(),
+            queue: Some(Queue {
+                next: vec![6, 0],
+                hold: Some(1),
+                hold_used: true,
+            }),
+            ..snapshot.clone()
         };
         let attack = GarbageAttack {
             lines: 4,
@@ -144,6 +156,11 @@ mod tests {
             (
                 NetMessage::BoardState(snapshot),
                 r#"{"BoardState":{"board":[0,1,8],"current_cells":[[-1,4],[0,5]],"current_kind":2,"score":1200,"lines":7,"pending_garbage":3}}"#,
+            ),
+            // Releases up to 0.7.0 skip what they do not know.
+            (
+                NetMessage::BoardState(with_queue),
+                r#"{"BoardState":{"board":[],"current_cells":[],"current_kind":2,"score":1200,"lines":7,"pending_garbage":3,"queue":{"next":[6,0],"hold":1,"hold_used":true}}}"#,
             ),
             (NetMessage::PlayerDead, r#""PlayerDead""#),
             (

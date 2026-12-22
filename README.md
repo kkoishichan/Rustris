@@ -38,7 +38,9 @@ The game renders blocks as `██` (two full-block characters). For correct app
 | Windows Terminal | Settings > Profile > Appearance |
 | iTerm2 | Profiles > Text > Character/Line spacing: 100% |
 
-The window should have at least 80 columns and 30 rows. In a lower one, down to 23 rows, the title is left out. In a narrower one, down to 34 columns (36 for a match), whatever does not fit on the right is cut off.
+The window should have at least 80 columns and 30 rows. In a lower one, down to 23 rows, the title is left out. In a narrower one, down to 34 columns, whatever does not fit on the right is cut off.
+
+GNU screen draws a match in pieces if the locale is Chinese, Japanese or Korean, because it takes the characters of boxes and blocks for twice as wide as they are. The line `cjkwidth off` in `~/.screenrc` cures that.
 
 All colors are taken from the fixed part of the 256-color palette, so they look the same with every color theme, dark or light.
 
@@ -70,7 +72,7 @@ Play 1v1 over a local network. One player hosts, the other joins.
 
 Start the game and select **Versus** mode from the menu. One player selects **Host Game** and confirms the port. The lobby screen then shows the host's LAN IP (if not, look it up in the network settings of your system). The other player selects **Join Game** and enters this IP; the port only needs to be changed if the host has done so. The terminal bell calls players back from another window when somebody joins or wants a rematch.
 
-Both players should use the same version; it is shown on the Help page. Versions from 0.6.2 on can play with each other, but up to 0.6.4 a player who has cleared a line is not hit by garbage any more.
+Both players should use the same version; it is shown on the Help page. Versions from 0.6.2 on can play with each other. But up to 0.7.0 they do not tell what a player's next and held pieces are, so the opponent only sees a `?` for each, and up to 0.6.4 a player who has cleared a line is not hit by garbage any more.
 
 ### Garbage System
 
@@ -92,7 +94,9 @@ Clearing lines sends garbage to your opponent:
 
 Combo bonus (added on top): 0-1 combo = +0, 2-3 = +1, 4-5 = +2, 6-7 = +3, 8-10 = +4, 11+ = +5. A Perfect Clear always sends 10 lines, without any bonus.
 
-Pending garbage is absorbed when you clear lines (cancel before send). Uncleared garbage is applied to your board on lock. A red bar at the right edge of your board shows the amount of pending garbage.
+Pending garbage is absorbed when you clear lines (cancel before send). Uncleared garbage is applied to your board on lock.
+
+The screen shows the same about both players, as mirror images of each other. Between the boards are the matches each of them has won, the pieces on hold, score and lines. A red bar next to a board shows how much garbage is pending for this player.
 
 ### Versus Rules
 
@@ -100,7 +104,7 @@ Pending garbage is absorbed when you clear lines (cancel before send). Uncleared
 - Level is fixed (no level-up during a match)
 - Game does not pause; Esc opens a non-blocking Options menu between the boards (gravity and network continue)
 - A match ends if the opponent leaves or has not been heard of for 10 seconds
-- The score of all matches since the players met is kept until one of them leaves
+- The matches won are counted until one of the players leaves
 - No records are saved for Versus games
 
 ## Menu Navigation
@@ -287,7 +291,7 @@ src/
 │   ├── board.rs         Board queries, removing and inserting rows
 │   ├── piece.rs         Pieces, SRS data (rotation states, kick tables), 7-bag
 │   ├── settings.rs      Settings with their defaults, ranges and steps
-│   ├── snapshot.rs      What the opponent gets to see of a board
+│   ├── snapshot.rs      What the opponent gets to see of a game
 │   ├── types.rs         GameMode, Phase, Event
 │   └── tests.rs         Tests of whole games
 │
@@ -315,9 +319,11 @@ src/
 │   └── preferences.rs   Settings and sound switches
 │
 ├── render/              Turns state into frames
-│   ├── layout.rs        What all screens share: title, boxes, key hints
+│   ├── layout.rs        What all screens share: title, box, key hints
 │   ├── panel.rs         Messages and menus
-│   ├── playfield.rs     Boards, next queue, hold, score, results
+│   ├── playfield.rs     Board, next queue, hold: what the next two have in common
+│   ├── solo.rs          The screen of a solo game
+│   ├── duel.rs          The screen of a match
 │   ├── text.rs          How modes, settings, times, errors, ... are written
 │   └── palette.rs       Colours
 │

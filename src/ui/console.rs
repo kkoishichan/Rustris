@@ -80,6 +80,18 @@ fn preferences(audio: &Audio, settings: Settings) -> Preferences {
     }
 }
 
+/// Adds the switches for music and sound effects to a menu. `line` writes a name and its value.
+pub fn add_sound_switches<T: Copy + PartialEq>(
+    menu: Panel<T>,
+    audio: &Audio,
+    id: fn(Channel) -> T,
+    line: fn(&str, &str) -> String,
+) -> Panel<T> {
+    let switch = |name, channel| line(name, text::on_off(audio.is_on(channel)));
+    menu.item(id(Channel::Bgm), &switch("BGM", Channel::Bgm))
+        .item(id(Channel::Sfx), &switch("SFX", Channel::Sfx))
+}
+
 impl Console {
     pub fn new(terminal: Terminal) -> Self {
         let preferences = PreferencesFile::open();
@@ -180,17 +192,6 @@ impl Console {
             self.audio.play(Sfx::MenuMove);
         }
         Ok(answer)
-    }
-
-    /// Adds the switches for music and sound effects to a menu.
-    pub fn add_sound_switches<T: Copy + PartialEq>(
-        &self,
-        menu: Panel<T>,
-        id: fn(Channel) -> T,
-    ) -> Panel<T> {
-        let switch = |name, channel| text::choice(name, text::on_off(self.audio.is_on(channel)));
-        menu.item(id(Channel::Bgm), &switch("BGM", Channel::Bgm))
-            .item(id(Channel::Sfx), &switch("SFX", Channel::Sfx))
     }
 
     /// Shows a message with a single "Back" item until the player leaves it.

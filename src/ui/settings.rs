@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::KeyCode;
 
-use super::console::Console;
+use super::console::{Console, add_sound_switches};
 use crate::audio::{Channel, Sfx};
 use crate::game::{GameMode, Handling, Setting, Settings};
 use crate::render::{Panel, text};
@@ -90,8 +90,7 @@ pub fn run(console: &mut Console, mode: GameMode) -> io::Result<()> {
         let page = add_settings(Panel::new("SETTINGS"), Setting::for_mode(mode), settings);
         let mut details = Setting::RULES.iter().chain(Setting::HANDLING);
         let is_changed = details.any(|setting| !setting.is_default(settings));
-        console
-            .add_sound_switches(page.blank(), Item::Sound)
+        add_sound_switches(page.blank(), &console.audio, Item::Sound, text::choice)
             .blank()
             .item(Item::Advanced, &marked("Advanced", is_changed))
     })
@@ -115,7 +114,7 @@ fn run_advanced(console: &mut Console) -> io::Result<()> {
 fn run_personal(console: &mut Console, reason: [&str; 2]) -> io::Result<()> {
     run_page(console, Scope::Handling, |console| {
         let page = Panel::new("SETTINGS").muted(reason[0]).muted(reason[1]);
-        let page = console.add_sound_switches(page.blank(), Item::Sound);
+        let page = add_sound_switches(page.blank(), &console.audio, Item::Sound, text::choice);
         let follows_keys = console.terminal.follows_keys();
         add_handling(page.blank(), follows_keys, &console.settings).blank()
     })

@@ -141,17 +141,24 @@ fn find_host(
 
 fn connect(console: &mut Console, addr: SocketAddr) -> Result<(Connection, Settings), Failure> {
     let page = message(JOIN_TITLE, &["Connecting..."], None).keys("Esc Cancel");
-    console.show(&with_address(page, addr), ())?;
+    let page = with_address(page, addr);
     let mut attempt = Connecting::to(addr);
-    // The attempt gives up by itself, with a more specific error.
-    let conn = wait_for(&mut console.terminal, Duration::MAX, || attempt.poll())?;
+    let conn = wait_for(
+        &mut console.terminal,
+        |frame| page.draw(frame, ()),
+        // The attempt gives up by itself, with a more specific error.
+        Duration::MAX,
+        || attempt.poll(),
+    )?;
 
     let page = message(JOIN_TITLE, &["Connected!", "Starting..."], None).keys("Esc Cancel");
-    console.show(&page, ())?;
     let mut handshake = Handshake::as_client(conn);
-    let settings = wait_for(&mut console.terminal, HANDSHAKE_TIMEOUT, || {
-        handshake.poll()
-    })?;
+    let settings = wait_for(
+        &mut console.terminal,
+        |frame| page.draw(frame, ()),
+        HANDSHAKE_TIMEOUT,
+        || handshake.poll(),
+    )?;
     Ok((handshake.finish(), settings))
 }
 

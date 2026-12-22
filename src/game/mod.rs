@@ -30,7 +30,7 @@ pub use piece::{
 };
 pub use scoring::{ClearAction, Spin};
 pub use settings::{Handling, Setting, Settings};
-pub use snapshot::BoardSnapshot;
+pub use snapshot::{BoardSnapshot, Queue};
 pub use types::{Event, GameMode, Lock, Phase};
 
 /// Steps of the line clear animation.

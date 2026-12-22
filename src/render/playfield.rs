@@ -1,10 +1,10 @@
 use crossterm::style::Color;
 
-use super::layout::{Column, DrawRow, FIELD_WIDTH, Screen};
-use super::palette::{self, ACCENT, ALERT, MUTED};
-use super::{Panel, text};
+use super::layout::{Area, FIELD_WIDTH, PIECE_WIDTH};
+use super::palette::{self, MUTED};
+use super::text;
 use crate::game::{BOARD_WIDTH, BUFFER_HEIGHT, EMPTY, GARBAGE_CELL, PIECE_STATES, VISIBLE_HEIGHT};
-use crate::game::{BoardSnapshot, Game, GameMode, Phase};
+use crate::game::{BoardSnapshot, Game, Phase, Queue, Settings};
 use crate::terminal::Frame;
 
 fn piece_color(kind: usize) -> Color {
@@ -40,12 +40,12 @@ impl Cell {
 }
 
 /// A board with everything that is drawn onto it.
-struct Field([[Cell; BOARD_WIDTH]; VISIBLE_HEIGHT]);
+pub struct Field([[Cell; BOARD_WIDTH]; VISIBLE_HEIGHT]);
 
 impl Field {
     /// A board as either player sees it. Snapshots come from the opponent, so nothing in them is
     /// taken for granted.
-    fn new(snapshot: &BoardSnapshot) -> Self {
+    pub fn new(snapshot: &BoardSnapshot) -> Self {
         let mut field = Self([[Cell::Empty; BOARD_WIDTH]; VISIBLE_HEIGHT]);
         for (cell, &id) in field.0.iter_mut().flatten().zip(&snapshot.board) {
             *cell = Cell::from_board(id);
@@ -59,7 +59,7 @@ impl Field {
     }
 
     /// The player's own board. It also shows the ghost piece and lines that are being cleared.
-    fn of_player(game: &Game) -> Self {
+    pub fn of_player(game: &Game) -> Self {
         let mut field = Self::new(&game.snapshot());
         if game.phase == Phase::Falling && game.settings.ghost {
             for position in game.ghost().visible_cells() {
@@ -88,19 +88,29 @@ impl Field {
         row.get_mut(usize::try_from(col).ok()?)
     }
 
-    fn draw_row(&self, frame: &mut Frame, row: usize) {
-        for cell in &self.0[row] {
-            cell.draw(frame);
-        }
+    pub fn area(&self) -> Area<'_> {
+        Area::new(FIELD_WIDTH, |frame, row| {
+            for cell in &self.0[row] {
+                cell.draw(frame);
+            }
+        })
     }
 }
 
-/// Draws one of the two lines of a piece preview.
-fn draw_preview(frame: &mut Frame, kind: usize, color: Color, line: usize) {
-    let cells = &PIECE_STATES[kind][0];
+/// Draws one of the two lines of a piece, in the middle of `PIECE_WIDTH` columns.
+fn draw_piece(frame: &mut Frame, kind: usize, color: Color, line: usize) {
+    // The opponent may send anything, or nothing at all.
+    let Some([cells, ..]) = PIECE_STATES.get(kind) else {
+        if line == 0 {
+            frame.put_colored(&format!("{:^PIECE_WIDTH$}", '?'), MUTED);
+        }
+        return;
+    };
+    let cols = cells.iter().map(|&[_, col]| col);
+    let (left, right) = (cols.clone().min().unwrap_or(0), cols.max().unwrap_or(0));
     let top = cells.iter().map(|&[row, _]| row).min().unwrap_or(0);
-    frame.space(2);
-    for col in -1..3 {
+    frame.space((PIECE_WIDTH - 2 * (left..=right).count()) / 2);
+    for col in left..=right {
         if cells.contains(&[top + line as i32, col]) {
             Cell::block(color).draw(frame);
         } else {
@@ -109,171 +119,48 @@ fn draw_preview(frame: &mut Frame, kind: usize, color: Color, line: usize) {
     }
 }
 
-/// The area left of the board: the next queue, three lines per piece below a caption.
-fn draw_next(frame: &mut Frame, game: &Game, row: usize) {
-    if row == 0 && !game.next_queue.is_empty() {
-        frame.put_colored("  NEXT", MUTED);
-    }
-    let piece = row
-        .checked_sub(2)
-        .and_then(|row| Some((*game.next_queue.get(row / 3)?, row % 3)));
-    if let Some((kind, line @ 0..=1)) = piece {
-        draw_preview(frame, kind, piece_color(kind), line);
-    }
+/// Goes above pieces and numbers, in the middle of `width` columns.
+pub fn draw_caption(frame: &mut Frame, caption: &str, width: usize) {
+    frame.put_colored(&format!("{caption:^width$}"), MUTED);
 }
 
-/// The area right of the board. Everything in it has a fixed place, so nothing jumps around.
-struct Side<'a> {
-    game: &'a Game,
-    stats: Vec<(&'static str, String)>,
-    /// The latest line clear or T-spin.
-    action: Vec<String>,
-    opponent: Vec<(&'static str, String)>,
-}
-
-impl<'a> Side<'a> {
-    fn new(game: &'a Game, opponent: Option<&BoardSnapshot>) -> Self {
-        let time = game.time_remaining().unwrap_or(game.elapsed());
-        let time = ("TIME", text::time(time));
-        let score = ("SCORE", game.score.to_string());
-        let lines = match game.goal() {
-            Some(goal) => ("LINES", format!("{} / {goal}", game.lines)),
-            None => ("LINES", game.lines.to_string()),
-        };
-        let level = ("LEVEL", game.level.to_string());
-        Self {
-            game,
-            stats: match game.mode {
-                GameMode::Marathon | GameMode::Endless | GameMode::Versus => {
-                    vec![score, lines, level]
-                }
-                GameMode::Sprint => vec![time, lines, level],
-                GameMode::Ultra => vec![time, score, lines, level],
-            },
-            action: game.recent_action().map(text::action).unwrap_or_default(),
-            opponent: opponent.map_or_else(Vec::new, |opponent| {
-                vec![
-                    ("OPPONENT", String::new()),
-                    ("SCORE", opponent.score.to_string()),
-                    ("LINES", opponent.lines.to_string()),
-                ]
-            }),
+/// The next queue with space on both sides of it: three lines per piece below a caption.
+pub fn next_area<'a>(queue: &'a Queue, settings: &Settings, left: usize, right: usize) -> Area<'a> {
+    let is_enabled = settings.next_count > 0;
+    Area::new(left + PIECE_WIDTH + right, move |frame, row| {
+        frame.space(left);
+        if row == 0 && is_enabled {
+            draw_caption(frame, "NEXT", PIECE_WIDTH);
         }
-    }
-
-    fn draw_row(&self, frame: &mut Frame, row: usize) {
-        let draw_stat = |frame: &mut Frame, stat: Option<&(&str, String)>| {
-            if let Some((name, value)) = stat {
-                frame.put_colored(&format!("  {name:<5} "), MUTED);
-                frame.put(value);
-            }
-        };
-        match row {
-            0 if self.game.settings.hold_enabled => frame.put_colored("  HOLD", MUTED),
-            2 | 3 => {
-                if let Some(kind) = self.game.hold {
-                    // Grey until the next piece, because it cannot be swapped back in before.
-                    let available = !self.game.hold_used;
-                    let color = if available { piece_color(kind) } else { MUTED };
-                    draw_preview(frame, kind, color, row - 2);
-                }
-            }
-            5..=8 => draw_stat(frame, self.stats.get(row - 5)),
-            10..=15 => {
-                if let Some(line) = self.action.get(row - 10) {
-                    frame.space(2);
-                    frame.put_colored(line, ACCENT);
-                }
-            }
-            17.. => draw_stat(frame, self.opponent.get(row - 17)),
-            _ => {}
+        let piece = row
+            .checked_sub(2)
+            .and_then(|row| Some((*queue.next.get(row / 3)?, row % 3)));
+        if let Some((kind, line)) = piece {
+            draw_piece(frame, kind, piece_color(kind), line);
         }
+    })
+}
+
+/// Draws the first four rows of the piece on hold: it is two lines below a caption.
+pub fn draw_hold(frame: &mut Frame, queue: &Queue, row: usize) {
+    match (row, queue.hold) {
+        (0, _) => draw_caption(frame, "HOLD", PIECE_WIDTH),
+        (2 | 3, Some(kind)) => {
+            // Grey until the next piece, because it cannot be swapped back in before.
+            let color = if queue.hold_used {
+                MUTED
+            } else {
+                piece_color(kind)
+            };
+            draw_piece(frame, kind, color, row - 2);
+        }
+        _ => {}
     }
 }
 
-/// The screen during a game. In versus mode, the opponent's board is on the right. `keys` tells which
-/// keys to press.
-pub fn playfield(frame: &mut Frame, game: &Game, opponent: Option<&BoardSnapshot>, keys: &str) {
-    let stats = Side::new(game, opponent);
-    let side = Box::new(|frame: &mut Frame, row| stats.draw_row(frame, row));
-    draw(frame, game, opponent, &Field::of_player(game), side, keys);
-    frame.captures_mouse = true;
-}
-
-/// The same with a menu in place of the numbers, so that the player does not lose sight of the match.
-pub fn playfield_with_menu<T: Copy + PartialEq>(
-    frame: &mut Frame,
-    game: &Game,
-    opponent: Option<&BoardSnapshot>,
-    menu: &Panel<T>,
-    cursor: T,
-) {
-    let (own, side) = (Field::of_player(game), menu.rows(cursor));
-    draw(frame, game, opponent, &own, side, menu.key_hints());
-}
-
-/// The same with the result of a game. Nothing is going to land or to be cleared any more.
-pub fn playfield_with_result<T: Copy + PartialEq>(
-    frame: &mut Frame,
-    game: &Game,
-    opponent: Option<&BoardSnapshot>,
-    result: &Panel<T>,
-    cursor: T,
-) {
-    let (own, side) = (Field::new(&game.snapshot()), result.rows(cursor));
-    draw(frame, game, opponent, &own, side, result.key_hints());
-}
-
-fn draw(
-    frame: &mut Frame,
-    game: &Game,
-    opponent: Option<&BoardSnapshot>,
-    own: &Field,
-    side: DrawRow,
-    keys: &str,
-) {
-    let is_versus = game.mode == GameMode::Versus;
-    let mut columns = vec![Column {
-        name: if is_versus {
-            "YOU"
-        } else {
-            text::mode(game.mode)
-        },
-        width: FIELD_WIDTH,
-        draw_row: Box::new(|frame, row| own.draw_row(frame, row)),
-    }];
-    let garbage = (game.pending_garbage() as usize).min(VISIBLE_HEIGHT);
-    let other = opponent.map(Field::new);
-    let mut second = None;
-    if is_versus {
-        // A bar as high as the garbage that is on its way.
-        columns.push(Column {
-            name: "",
-            width: 1,
-            draw_row: Box::new(|frame, row| {
-                if row >= VISIBLE_HEIGHT - garbage {
-                    frame.put_colored("█", ALERT);
-                }
-            }),
-        });
-        second = Some(Column {
-            name: "OPPONENT",
-            width: FIELD_WIDTH,
-            draw_row: Box::new(|frame, row| {
-                if let Some(other) = &other {
-                    other.draw_row(frame, row);
-                }
-            }),
-        });
-    }
-    Screen {
-        left: Some(Box::new(|frame, row| draw_next(frame, game, row))),
-        columns,
-        side: Some(side),
-        second,
-        keys,
-    }
-    .draw(frame);
+/// What the latest line clear or T-spin was.
+pub fn action(game: &Game) -> Vec<String> {
+    game.recent_action().map(text::action).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -281,7 +168,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::game::Settings;
+    use crate::game::GameMode;
     use crate::game::tests::clear_first_line;
 
     #[test]
@@ -305,9 +192,9 @@ mod tests {
         for (hold_used, color) in [(false, piece_color(0)), (true, MUTED)] {
             game.hold_used = hold_used;
             let mut expected = Frame::default();
-            draw_preview(&mut expected, 0, color, 0);
+            draw_piece(&mut expected, 0, color, 0);
             let mut frame = Frame::default();
-            Side::new(&game, None).draw_row(&mut frame, 2);
+            draw_hold(&mut frame, &game.queue(), 2);
             for frame in [&mut frame, &mut expected] {
                 frame.end_line();
             }
