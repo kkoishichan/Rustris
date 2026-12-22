@@ -1,408 +1,1121 @@
-#[cfg(test)]
-mod tests {
-    use crate::game::*;
-    use crate::game::garbage::*;
-    use crate::game::piece::*;
-    use crate::game::settings::Settings;
+//! How whole games play out. Time only passes when a test says so.
 
-    fn test_settings() -> Settings {
-        Settings {
-            line_clear_anim: false,
-            ..Settings::default()
+use std::ops::Range;
+
+use rand::rngs::StdRng;
+use rand::seq::SliceRandom;
+use rand::{Rng, SeedableRng};
+
+use super::movement::LastMove;
+use super::piece::*;
+use super::*;
+
+const ENTRY_MS: u64 = 100;
+const FLASH_MS: u64 = 300;
+const FLOOR: usize = BOARD_HEIGHT - 1;
+
+fn ms(millis: u64) -> Duration {
+    Duration::from_millis(millis)
+}
+
+/// Fills the lowest line of an empty board with two I and an O, side by side. Returns the game time
+/// at which it is full.
+pub(crate) fn clear_first_line(game: &mut Game) -> Duration {
+    let mut now = Duration::ZERO;
+    for (kind, col) in [(KIND_I, 1), (KIND_I, 5), (KIND_O, 8)] {
+        now += ms(400);
+        game.update(now);
+        game.current = Piece {
+            col,
+            ..Piece::new(kind)
+        };
+        game.press(Action::HardDrop, now);
+    }
+    assert!(matches!(game.phase, Phase::Clearing { .. }));
+    now
+}
+
+fn no_anim() -> Settings {
+    Settings {
+        line_clear_anim: false,
+        ..Settings::default()
+    }
+}
+
+struct Run {
+    game: Game,
+    now: Duration,
+}
+
+impl Run {
+    fn new(mode: GameMode, settings: Settings) -> Self {
+        Self {
+            game: Game::new(mode, &settings),
+            now: Duration::ZERO,
         }
     }
 
-    fn make_game() -> Game {
-        Game::new(GameMode::Versus, &test_settings())
+    /// Lets time pass, a millisecond at a time.
+    fn wait(&mut self, millis: u64) -> Vec<Event> {
+        let mut events = Vec::new();
+        for _ in 0..millis {
+            self.now += ms(1);
+            events.extend(self.game.update(self.now));
+        }
+        events
     }
 
-    #[test]
-    fn fits_empty_board() {
-        let game = make_game();
-        let piece = Piece::new(0);
-        assert!(game.fits(&piece));
+    /// Lets time pass until something locks the piece in play. Returns how long that took.
+    fn wait_for_lock(&mut self) -> Duration {
+        let start = self.now;
+        while !self.wait(1).iter().any(|e| matches!(e, Event::Locked(_))) {
+            assert!(self.now - start < Duration::from_secs(60), "never locks");
+        }
+        self.now - start
     }
 
-    #[test]
-    fn fits_occupied_cell() {
-        let mut game = make_game();
-        let p = Piece::new(KIND_T);
-        let cells = p.cells();
-        let (r, c) = cells.iter().find(|&&(r, _)| r >= 0).unwrap();
-        game.board[*r as usize][*c as usize] = 1;
-        assert!(!game.fits(&p));
+    fn press(&mut self, action: Action) -> Vec<Event> {
+        self.game.press(action, self.now)
     }
 
-    #[test]
-    fn fits_out_of_bounds_left() {
-        let game = make_game();
-        let mut piece = Piece::new(0);
-        piece.col = -5;
-        assert!(!game.fits(&piece));
+    fn release(&mut self, action: Action) {
+        self.game.release(action, self.now);
     }
 
-    #[test]
-    fn fits_out_of_bounds_right() {
-        let game = make_game();
-        let mut piece = Piece::new(0);
-        piece.col = BOARD_WIDTH as i32;
-        assert!(!game.fits(&piece));
+    fn tap(&mut self, action: Action) -> Vec<Event> {
+        let events = self.press(action);
+        self.release(action);
+        events
     }
 
-    #[test]
-    fn fits_out_of_bounds_bottom() {
-        let game = make_game();
-        let mut piece = Piece::new(0);
-        piece.row = BOARD_HEIGHT as i32;
-        assert!(!game.fits(&piece));
+    /// Puts a piece of the given kind into play.
+    fn give(&mut self, kind: usize) {
+        self.game.spawn(kind);
     }
 
-    #[test]
-    fn receive_garbage_bottom_rows() {
-        let mut game = make_game();
-        game.receive_garbage(2, 3);
-        for r in (BOARD_HEIGHT - 2)..BOARD_HEIGHT {
-            for c in 0..BOARD_WIDTH {
-                if c == 3 {
-                    assert_eq!(game.board[r][c], EMPTY);
-                } else {
-                    assert_eq!(game.board[r][c], GARBAGE_CELL);
+    /// Lowers the piece in play to the ground without locking it.
+    fn land(&mut self) {
+        while self.game.current != self.game.ghost() {
+            self.tap(Action::SoftDrop);
+        }
+    }
+
+    /// Drops the piece in play. Returns what came of it.
+    fn drop(&mut self) -> Lock {
+        let events = self.tap(Action::HardDrop);
+        let lock = events.into_iter().find_map(|event| match event {
+            Event::Locked(lock) => Some(lock),
+            _ => None,
+        });
+        lock.expect("a hard drop locks the piece")
+    }
+
+    /// Fills the lowest rows except for a gap. One block on top of them prevents an all clear.
+    fn fill(&mut self, rows: usize, gap: Range<usize>) {
+        for row in BOARD_HEIGHT - rows..BOARD_HEIGHT {
+            for col in (0..BOARD_WIDTH).filter(|col| !gap.contains(col)) {
+                self.game.board[row][col] = 1;
+            }
+        }
+        self.game.board[FLOOR - rows][0] = 1;
+    }
+
+    /// Clears `lines` lines at once with an upright I. Returns what came of it.
+    fn clear(&mut self, lines: usize) -> ClearAction {
+        self.game.board = Board::new();
+        self.fill(lines, 5..6);
+        self.give(KIND_I);
+        self.tap(Action::RotateCw);
+        self.drop().action.expect("lines were cleared")
+    }
+
+    /// Leaves an I lying somewhere it does not clear anything.
+    fn miss(&mut self) -> Lock {
+        self.game.board = Board::new();
+        self.give(KIND_I);
+        self.drop()
+    }
+
+    fn garbage_rows(&self) -> usize {
+        let rows = self.game.board.visible_rows();
+        rows.iter()
+            .filter(|row| row.contains(&GARBAGE_CELL))
+            .count()
+    }
+}
+
+fn attack(lines: u32) -> GarbageAttack {
+    GarbageAttack {
+        lines,
+        hole_column: 0,
+    }
+}
+
+// ---------- scoring ----------
+
+#[test]
+fn clears_score_by_the_number_of_lines() {
+    for (lines, points) in [(1, 100), (2, 300), (3, 500), (4, 800)] {
+        let mut run = Run::new(GameMode::Marathon, no_anim());
+        let action = run.clear(lines);
+        assert_eq!((action.lines, action.points), (lines as u32, points));
+        assert_eq!(run.game.lines, lines as u32);
+        assert!(run.game.score >= points);
+    }
+}
+
+#[test]
+fn points_grow_with_the_level() {
+    let settings = Settings {
+        level: 5,
+        ..no_anim()
+    };
+    assert_eq!(Run::new(GameMode::Marathon, settings).clear(1).points, 500);
+}
+
+#[test]
+fn back_to_back_needs_difficult_clears_in_a_row() {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    assert!(!run.clear(4).back_to_back);
+    run.miss();
+    let again = run.clear(4);
+    assert!(again.back_to_back);
+    assert_eq!(again.points, 1200);
+    // An ordinary clear ends the chain.
+    assert!(!run.clear(1).back_to_back);
+    assert!(!run.clear(4).back_to_back);
+
+    // A T-spin without lines does not start one.
+    let mut run = turned_on_the_floor(KIND_T);
+    assert_eq!(run.drop().action.unwrap().spin, Spin::Mini);
+    assert!(!run.clear(4).back_to_back);
+}
+
+#[test]
+fn combo_counts_clears_in_a_row() {
+    let mut run = Run::new(GameMode::Endless, no_anim());
+    for combo in 0..4 {
+        let action = run.clear(1);
+        assert_eq!((action.combo, action.points), (combo, 100 + 50 * combo));
+    }
+    assert_eq!(run.miss().action, None);
+    assert_eq!(run.clear(1).combo, 0);
+}
+
+#[test]
+fn an_empty_board_is_an_all_clear() {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    run.fill(1, 3..7);
+    run.game.board[FLOOR - 1][0] = EMPTY;
+    run.give(KIND_I);
+    let action = run.drop().action.unwrap();
+    assert!(action.all_clear);
+    assert_eq!(action.points, 100 + 800);
+}
+
+/// A slot for a T-Spin Double, with an upright T already inside.
+fn t_slot() -> Run {
+    let mut run = Run::new(GameMode::Versus, no_anim());
+    run.fill(2, 4..5);
+    run.game.board[FLOOR - 1][3] = EMPTY;
+    run.game.board[FLOOR - 1][5] = EMPTY;
+    run.game.board[FLOOR - 2][3] = 1;
+    run.give(KIND_T);
+    run.game.current.rotation = 1;
+    run.game.current.row = FLOOR as i32 - 1;
+    run
+}
+
+#[test]
+fn a_t_rotated_into_its_slot_is_a_t_spin() {
+    let mut run = t_slot();
+    assert_eq!(run.tap(Action::RotateCw), [Event::Rotated]);
+    let lock = run.drop();
+    let action = lock.action.unwrap();
+    assert_eq!((action.spin, action.lines), (Spin::Full, 2));
+    assert_eq!(action.points, 1200);
+    assert_eq!(lock.attack.unwrap().lines, 4);
+}
+
+/// A piece that was turned on the floor, right below a block on its left.
+fn turned_on_the_floor(kind: usize) -> Run {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    run.game.board[FLOOR - 1][3] = 1;
+    run.give(kind);
+    run.game.current.row = FLOOR as i32;
+    run.game.last_move = LastMove::Rotate { far_kick: false };
+    run
+}
+
+#[test]
+fn a_t_spin_with_one_front_corner_open_is_a_mini() {
+    let action = turned_on_the_floor(KIND_T).drop().action.unwrap();
+    assert_eq!(
+        (action.spin, action.lines, action.points),
+        (Spin::Mini, 0, 100)
+    );
+}
+
+#[test]
+fn only_a_t_can_do_a_t_spin() {
+    const KIND_L: usize = 5;
+    assert_eq!(turned_on_the_floor(KIND_L).drop().action, None);
+}
+
+#[test]
+fn a_t_that_moved_last_is_no_t_spin() {
+    let mut run = turned_on_the_floor(KIND_T);
+    run.tap(Action::Right);
+    run.tap(Action::Left);
+    assert_eq!(run.drop().action, None);
+
+    // This one falls in between three blocks after it was turned.
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    for (row, col) in [(FLOOR - 2, 3), (FLOOR, 3), (FLOOR, 5)] {
+        run.game.board[row][col] = 1;
+    }
+    run.give(KIND_T);
+    run.tap(Action::RotateCw);
+    assert_eq!(run.drop().action, None);
+    assert_eq!(run.game.current.row, FLOOR as i32 - 1);
+}
+
+/// A "Fin": the T only gets into this hole with the last wall kick.
+#[test]
+fn a_t_spin_with_the_last_kick_is_never_a_mini() {
+    let mut run = Run::new(GameMode::Versus, no_anim());
+    for (row, cells) in [
+        (35, "####......"),
+        (36, "###......."),
+        (37, "###.######"),
+        (38, "###..#####"),
+        (39, "###..#####"),
+    ] {
+        for (col, cell) in cells.bytes().enumerate() {
+            run.game.board[row][col] = u8::from(cell == b'#');
+        }
+    }
+    run.give(KIND_T);
+    run.tap(Action::Right);
+    run.land();
+    run.tap(Action::Left);
+    run.tap(Action::RotateCw);
+    let lock = run.drop();
+    let action = lock.action.unwrap();
+    assert_eq!((action.spin, action.lines), (Spin::Full, 2));
+    assert_eq!(lock.attack.unwrap().lines, 4);
+}
+
+#[test]
+fn levels_rise_every_ten_lines_up_to_the_cap() {
+    let settings = Settings {
+        level_cap: Some(3),
+        ..no_anim()
+    };
+    let mut run = Run::new(GameMode::Endless, settings);
+    let mut levels = Vec::new();
+    for _ in 0..10 {
+        run.clear(4);
+        levels.push(run.game.level);
+    }
+    assert_eq!(levels, [1, 1, 2, 2, 3, 3, 3, 3, 3, 3]);
+
+    // A start above the cap stays where it is.
+    let settings = Settings {
+        level: 7,
+        ..settings
+    };
+    let mut run = Run::new(GameMode::Endless, settings);
+    for _ in 0..4 {
+        run.clear(4);
+    }
+    assert_eq!(run.game.level, 7);
+}
+
+#[test]
+fn only_marathon_and_endless_have_rising_levels() {
+    let settings = Settings {
+        level: 5,
+        ..no_anim()
+    };
+    for (mode, level) in [
+        // Everybody has the same conditions in these two.
+        (GameMode::Sprint, 1),
+        (GameMode::Ultra, 1),
+        (GameMode::Versus, 5),
+    ] {
+        let mut run = Run::new(mode, settings);
+        for _ in 0..4 {
+            run.clear(4);
+        }
+        assert_eq!(run.game.level, level, "{mode:?}");
+    }
+}
+
+// ---------- the end of a game ----------
+
+#[test]
+fn the_clock_stops_when_the_goal_is_reached() {
+    for (mode, goal, line_clear_anim) in [
+        (GameMode::Marathon, 150, true),
+        (GameMode::Sprint, 40, true),
+        (GameMode::Sprint, 40, false),
+    ] {
+        let settings = Settings {
+            line_clear_anim,
+            ..Settings::default()
+        };
+        let mut run = Run::new(mode, settings);
+        run.game.lines = goal - 2;
+        run.clear(1);
+        assert!(!run.game.cleared());
+        run.wait(700);
+        run.clear(1);
+        assert!(run.game.cleared());
+        run.wait(FLASH_MS + ENTRY_MS);
+        assert_eq!(run.game.phase, Phase::Over);
+        assert_eq!(run.game.elapsed(), ms(700));
+    }
+}
+
+#[test]
+fn ultra_ends_on_time() {
+    let settings = Settings {
+        ultra_time: 30,
+        ..no_anim()
+    };
+    let mut run = Run::new(GameMode::Ultra, settings);
+    run.now = ms(29_999);
+    run.game.update(run.now);
+    assert_eq!(run.game.next_deadline(), Some(ms(30_000)));
+    run.give(KIND_I);
+    // The key arrives before anybody has noticed that the time is up.
+    run.now = ms(30_000);
+    let score = run.game.score;
+    assert_eq!(run.press(Action::HardDrop), []);
+    assert_eq!(run.game.score, score);
+    assert_eq!(run.game.phase, Phase::Over);
+    assert_eq!(run.game.time_remaining(), Some(Duration::ZERO));
+}
+
+/// Stacks blocks in the middle of the field, up to and including `top`.
+fn tower(top: usize) -> Run {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    for row in top..BOARD_HEIGHT {
+        run.game.board[row][3..7].fill(1);
+    }
+    run
+}
+
+#[test]
+fn a_piece_that_locks_above_the_field_ends_the_game() {
+    let mut run = tower(BUFFER_HEIGHT);
+    run.give(KIND_I);
+    assert_eq!(run.game.phase, Phase::Falling);
+    run.drop();
+    assert_eq!(run.game.phase, Phase::Over);
+}
+
+#[test]
+fn a_piece_above_the_field_can_still_get_away() {
+    let mut run = tower(BUFFER_HEIGHT);
+    run.give(KIND_O);
+    for _ in 0..3 {
+        run.tap(Action::Right);
+    }
+    run.drop();
+    run.wait(ENTRY_MS);
+    assert_eq!(run.game.phase, Phase::Falling);
+}
+
+/// A board on which only an O can appear, because the others need the column that is full.
+fn no_room_but_for_an_o() -> Run {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    for row in BUFFER_HEIGHT - 2..BOARD_HEIGHT {
+        run.game.board[row][3] = 1;
+    }
+    run
+}
+
+#[test]
+fn the_held_piece_can_save_the_game() {
+    let mut run = no_room_but_for_an_o();
+    run.game.hold = Some(KIND_O);
+    run.game.next_queue[0] = KIND_T;
+    run.give(KIND_O);
+    run.drop();
+    run.tap(Action::Hold);
+    run.wait(ENTRY_MS);
+    assert_eq!(run.game.phase, Phase::Falling);
+    assert_eq!(run.game.current.kind, KIND_O);
+}
+
+#[test]
+fn a_piece_without_room_ends_the_game() {
+    let mut run = tower(BUFFER_HEIGHT - 1);
+    run.give(KIND_I);
+    assert_eq!(run.game.phase, Phase::Over);
+    assert_eq!(run.game.next_deadline(), None);
+    assert_eq!(run.press(Action::HardDrop), []);
+
+    // Turning it in advance does not help, even if there is room for it then.
+    let mut run = no_room_but_for_an_o();
+    run.game.next_queue[0] = KIND_I;
+    run.game.phase = Phase::Entry { since: run.now };
+    run.tap(Action::RotateCw);
+    assert_eq!(run.wait(ENTRY_MS), []);
+    assert_eq!(run.game.phase, Phase::Over);
+}
+
+// ---------- falling and locking ----------
+
+#[test]
+fn pieces_fall_as_fast_as_the_level_says() {
+    for level in 1..=18 {
+        let settings = Settings { level, ..no_anim() };
+        let mut run = Run::new(GameMode::Marathon, settings);
+        run.give(KIND_I);
+        run.game.current.row = 0;
+        while run.game.current != run.game.ghost() {
+            run.wait(1);
+        }
+        let n = f64::from(level - 1);
+        let expected = (0.8 - n * 0.007).powf(n) * FLOOR as f64;
+        let actual = run.now.as_secs_f64();
+        assert!(
+            (actual - expected).abs() < 0.02,
+            "level {level}: {actual} s instead of {expected} s"
+        );
+    }
+}
+
+#[test]
+fn gravity_survives_any_level() {
+    for level in [19, 20, 21, 115, 116, 117, 1000, u32::MAX] {
+        let mut run = Run::new(GameMode::Endless, no_anim());
+        run.game.level = level;
+        run.give(KIND_I);
+        run.wait(17);
+        assert_eq!(run.game.current, run.game.ghost(), "level {level}");
+    }
+}
+
+#[test]
+fn a_suspended_game_does_not_make_up_for_the_lost_time() {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    let row = run.game.current.row;
+    run.now += Duration::from_secs(60);
+    run.game.update(run.now);
+    assert_eq!(run.game.current.row, row + 2);
+}
+
+#[test]
+fn a_piece_locks_when_it_has_rested_for_the_lock_delay() {
+    for (level, lock_delay_ms) in [(1, 100), (1, 500), (1, 2000), (10, 500), (20, 500)] {
+        let settings = Settings {
+            level,
+            lock_delay_ms,
+            ..no_anim()
+        };
+        let mut run = Run::new(GameMode::Marathon, settings);
+        run.give(KIND_O);
+        run.land();
+        assert_eq!(run.wait_for_lock(), ms(lock_delay_ms.into()));
+
+        // Landing by gravity is no different.
+        run.wait(ENTRY_MS);
+        run.give(KIND_O);
+        while run.game.current != run.game.ghost() {
+            run.wait(1);
+        }
+        assert_eq!(run.wait_for_lock(), ms(lock_delay_ms.into()));
+    }
+}
+
+#[test]
+fn without_a_lock_delay_pieces_lock_on_landing() {
+    let settings = Settings {
+        lock_delay_ms: 0,
+        ..no_anim()
+    };
+    let mut run = Run::new(GameMode::Marathon, settings);
+    run.give(KIND_O);
+    run.land();
+    let events = run.game.update(run.now);
+    assert!(matches!(events[..], [Event::Locked(_)]));
+}
+
+#[test]
+fn moving_delays_the_lock_only_so_often() {
+    // Turning a T on the floor kicks it up, so in the end it may have to fall once more.
+    for (move_reset, at_least, at_most) in [(0, 500, 1600), (5, 900, 2100), (15, 1900, 3100)] {
+        let settings = Settings {
+            move_reset: Some(move_reset),
+            ..no_anim()
+        };
+        let mut run = Run::new(GameMode::Marathon, settings);
+        run.give(KIND_T);
+        run.land();
+        let mut events = Vec::new();
+        while !events.iter().any(|e| matches!(e, Event::Locked(_))) {
+            run.tap(Action::RotateCw);
+            events = run.wait(100);
+            assert!(run.now < Duration::from_secs(30), "never locks");
+        }
+        let locked = run.now;
+        assert!(
+            (ms(at_least)..=ms(at_most)).contains(&locked),
+            "{move_reset} resets: {locked:?}"
+        );
+    }
+}
+
+#[test]
+fn turning_a_piece_on_the_ground_grants_no_further_resets() {
+    // An I that stands on the floor and lies down later is no deeper than before.
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    run.give(KIND_I);
+    run.tap(Action::RotateCw);
+    run.land();
+    let mut moves = 0;
+    while !run.wait(480).iter().any(|e| matches!(e, Event::Locked(_))) {
+        moves += 1;
+        match moves {
+            10 => {
+                run.tap(Action::RotateCw);
+                run.land();
+            }
+            n if n % 2 == 0 => _ = run.tap(Action::Left),
+            _ => _ = run.tap(Action::Right),
+        }
+        assert!(moves < 20, "still in play after {:?}", run.now);
+    }
+}
+
+#[test]
+fn unlimited_resets_keep_a_piece_in_play() {
+    let settings = Settings {
+        move_reset: None,
+        ..no_anim()
+    };
+    let mut run = Run::new(GameMode::Marathon, settings);
+    run.give(KIND_T);
+    for _ in 0..200 {
+        run.tap(Action::RotateCw);
+        assert!(!run.wait(100).iter().any(|e| matches!(e, Event::Locked(_))));
+    }
+}
+
+#[test]
+fn hold_swaps_once_per_piece() {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    run.give(KIND_T);
+    let next = run.game.next_queue[0];
+    assert_eq!(run.tap(Action::Hold), [Event::Held]);
+    assert_eq!((run.game.hold, run.game.current.kind), (Some(KIND_T), next));
+    assert_eq!(run.tap(Action::Hold), []);
+    run.drop();
+    run.wait(ENTRY_MS);
+    assert_eq!(run.tap(Action::Hold), [Event::Held]);
+    assert_eq!(run.game.current.kind, KIND_T);
+    assert_eq!(run.game.next_queue.len(), MAX_NEXT_COUNT);
+
+    let settings = Settings {
+        hold_enabled: false,
+        ..no_anim()
+    };
+    let mut run = Run::new(GameMode::Marathon, settings);
+    assert_eq!(run.tap(Action::Hold), []);
+    assert_eq!(run.game.hold, None);
+}
+
+#[test]
+fn the_length_of_the_preview_does_not_change_what_comes() {
+    let deal = |next_count| {
+        let settings = Settings {
+            next_count,
+            ..no_anim()
+        };
+        let mut run = Run::new(GameMode::Endless, settings);
+        run.game = Game::seeded(GameMode::Endless, &settings, 20);
+        let mut kinds = Vec::new();
+        for _ in 0..15 {
+            kinds.push(run.game.current.kind);
+            run.game.board = Board::new();
+            run.drop();
+            run.wait(ENTRY_MS);
+        }
+        kinds
+    };
+    assert_eq!(deal(0), deal(MAX_NEXT_COUNT));
+}
+
+#[test]
+fn drops_score_per_row() {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    run.give(KIND_I);
+    run.tap(Action::SoftDrop);
+    assert_eq!(run.game.score, 1);
+    let rows = (run.game.ghost().row - run.game.current.row) as u32;
+    run.drop();
+    assert_eq!(run.game.score, 1 + 2 * rows);
+}
+
+// ---------- keys ----------
+
+#[test]
+fn every_tap_moves_one_column() {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    run.give(KIND_O);
+    let col = run.game.current.col;
+    for taps in 1..=4 {
+        assert_eq!(run.tap(Action::Left), [Event::Moved]);
+        assert_eq!(run.game.current.col, col - taps);
+        run.wait(20);
+    }
+}
+
+#[test]
+fn a_held_direction_slides_after_a_delay() {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    run.give(KIND_O);
+    let col = run.game.current.col;
+    run.press(Action::Right);
+    assert_eq!(run.game.current.col, col + 1);
+    run.wait(166);
+    assert_eq!(run.game.current.col, col + 1);
+    run.wait(1);
+    assert_eq!(run.game.current.col, col + 2);
+    run.wait(32);
+    assert_eq!(run.game.current.col, col + 2);
+    run.wait(1);
+    assert_eq!(run.game.current.col, col + 3);
+    run.release(Action::Right);
+    run.wait(300);
+    assert_eq!(run.game.current.col, col + 3);
+}
+
+#[test]
+fn only_keys_that_repeat_can_be_missed() {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    for action in [Action::Left, Action::Right, Action::SoftDrop] {
+        assert!(run.game.misses(action));
+        run.press(action);
+        assert!(!run.game.misses(action));
+        run.release(action);
+        assert!(run.game.misses(action));
+    }
+    assert!(!run.game.misses(Action::HardDrop));
+}
+
+#[test]
+fn the_direction_pressed_last_wins() {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    run.give(KIND_O);
+    run.press(Action::Left);
+    run.wait(200);
+    run.press(Action::Right);
+    run.wait(400);
+    assert_eq!(run.game.current.col, 8);
+    // Left is still down and takes over again.
+    run.release(Action::Right);
+    run.wait(300);
+    assert_eq!(run.game.current.col, 0);
+}
+
+#[test]
+fn a_direction_does_not_catch_up_when_it_takes_over() {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    run.give(KIND_O);
+    for _ in 0..4 {
+        run.tap(Action::Right);
+    }
+    run.press(Action::Left);
+    run.wait(170);
+    run.press(Action::Right);
+    let col = run.game.current.col;
+    // As long as nothing is due, nobody calls `update`.
+    run.now += ms(120);
+    run.release(Action::Right);
+    run.game.update(run.now);
+    assert_eq!(run.game.current.col, col - 1);
+}
+
+#[test]
+fn a_held_soft_drop_goes_on() {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    run.give(KIND_O);
+    run.press(Action::SoftDrop);
+    run.wait(330);
+    assert_eq!(run.game.score, 11);
+    run.release(Action::SoftDrop);
+    run.wait(330);
+    assert_eq!(run.game.score, 11);
+}
+
+#[test]
+fn a_direction_held_across_pieces_keeps_sliding() {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    run.press(Action::Left);
+    run.wait(200);
+    run.drop();
+    run.wait(ENTRY_MS + 40);
+    assert_eq!(run.game.phase, Phase::Falling);
+    let leftmost = run.game.current.cells().map(|(_, col)| col);
+    assert_eq!(leftmost.into_iter().min(), Some(0));
+}
+
+#[test]
+fn a_soft_drop_held_across_pieces_starts_at_the_top() {
+    for line_clear_anim in [false, true] {
+        let settings = Settings {
+            line_clear_anim,
+            ..Settings::default()
+        };
+        let mut run = Run::new(GameMode::Marathon, settings);
+        run.fill(1, 3..7);
+        run.give(KIND_I);
+        run.press(Action::SoftDrop);
+        run.wait_for_lock();
+        let score = run.game.score;
+        while run.game.phase != Phase::Falling {
+            run.wait(1);
+        }
+        assert_eq!(run.game.current, Piece::new(run.game.current.kind));
+        assert_eq!(run.game.score, score);
+        run.wait(34);
+        assert_eq!(run.game.score, score + 1);
+    }
+}
+
+#[test]
+fn keys_pressed_between_pieces_apply_to_the_next_one() {
+    for (line_clear_anim, sideways, columns) in
+        [(false, Action::Left, -2), (true, Action::Right, 2)]
+    {
+        let settings = Settings {
+            line_clear_anim,
+            ..Settings::default()
+        };
+        let mut run = Run::new(GameMode::Marathon, settings);
+        run.clear(1);
+        run.wait(10);
+        run.game.next_queue = [KIND_O, KIND_T, KIND_T, KIND_T, KIND_T, KIND_T].into();
+        for action in [
+            sideways,
+            sideways,
+            Action::RotateCw,
+            Action::Hold,
+            Action::HardDrop,
+        ] {
+            assert_eq!(run.tap(action), []);
+        }
+        let events = run.wait(FLASH_MS + ENTRY_MS);
+        assert_eq!(events, [Event::Held, Event::Rotated, Event::Moved]);
+        let spawn = Piece::new(KIND_T);
+        assert_eq!(run.game.hold, Some(KIND_O));
+        assert_eq!(run.game.current.kind, KIND_T);
+        assert_eq!(run.game.current.rotation, 1);
+        assert_eq!(run.game.current.col, spawn.col + columns);
+    }
+}
+
+// ---------- line clears and garbage ----------
+
+#[test]
+fn full_rows_flash_before_they_go() {
+    let mut run = Run::new(GameMode::Marathon, Settings::default());
+    run.clear(2);
+    for step in 0..3 {
+        assert_eq!(
+            run.game.flashing_rows(),
+            Some((&[FLOOR - 1, FLOOR][..], step))
+        );
+        run.wait(100);
+    }
+    assert_eq!(run.game.flashing_rows(), None);
+    assert!(matches!(run.game.phase, Phase::Entry { .. }));
+    run.wait(ENTRY_MS);
+    assert_eq!(run.game.phase, Phase::Falling);
+}
+
+#[test]
+fn an_attack_is_sent_once() {
+    let mut run = Run::new(GameMode::Versus, no_anim());
+    run.fill(2, 4..6);
+    run.give(KIND_O);
+    assert_eq!(run.drop().attack.unwrap().lines, 1);
+    run.wait(ENTRY_MS);
+    // Pieces that clear nothing neither attack again nor cancel anything.
+    run.game.receive_attack(attack(3));
+    for _ in 0..3 {
+        run.give(KIND_O);
+        assert_eq!(run.drop().attack, None);
+        run.wait(500);
+    }
+    assert_eq!(run.garbage_rows(), 3);
+}
+
+#[test]
+fn clears_cancel_pending_garbage_first() {
+    let mut run = Run::new(GameMode::Versus, no_anim());
+    run.game.receive_attack(attack(3));
+    run.fill(4, 5..6);
+    run.give(KIND_I);
+    run.tap(Action::RotateCw);
+    assert_eq!(run.drop().attack.unwrap().lines, 1);
+    assert_eq!(run.game.pending_garbage(), 0);
+    run.wait(500);
+    assert_eq!(run.garbage_rows(), 0);
+}
+
+#[test]
+fn garbage_rises_row_by_row() {
+    let mut run = Run::new(GameMode::Versus, no_anim());
+    run.game.receive_attack(attack(4));
+    run.give(KIND_O);
+    let events = run.tap(Action::HardDrop);
+    assert_eq!(events.last(), Some(&Event::GarbageRising));
+    for rows in 0..4 {
+        assert_eq!(run.garbage_rows(), rows);
+        assert_eq!(run.game.pending_garbage() as usize, 4 - rows);
+        run.wait(40);
+    }
+    assert_eq!((run.garbage_rows(), run.game.pending_garbage()), (4, 0));
+    // The entry delay has long passed by then, so the next piece does not have to wait.
+    assert_eq!(run.game.phase, Phase::Falling);
+}
+
+#[test]
+fn garbage_that_pushes_the_stack_out_ends_the_game() {
+    let mut run = Run::new(GameMode::Versus, no_anim());
+    run.game.board[BUFFER_HEIGHT + 2][0] = 1;
+    run.game.receive_attack(attack(3));
+    run.give(KIND_O);
+    run.drop();
+    run.wait(3 * 40);
+    assert_eq!(run.game.phase, Phase::Over);
+}
+
+#[test]
+fn no_attack_can_bury_the_game_itself() {
+    let mut run = Run::new(GameMode::Versus, no_anim());
+    for _ in 0..3 {
+        run.game.receive_attack(attack(u32::MAX));
+    }
+    assert_eq!(run.game.pending_garbage() as usize, BOARD_HEIGHT);
+    run.drop();
+    run.wait(40 * BOARD_HEIGHT as u64);
+    assert_eq!(run.game.phase, Phase::Over);
+}
+
+// ---------- the loop around it ----------
+
+fn random_settings(rng: &mut StdRng) -> Settings {
+    Settings {
+        level: rng.gen_range(1..=20),
+        marathon_goal: rng.gen_range(1..=30) * 10,
+        sprint_goal: rng.gen_range(1..=10) * 10,
+        ultra_time: rng.gen_range(3..=30) * 10,
+        level_cap: rng.gen_bool(0.5).then(|| rng.gen_range(1..=20)),
+        ghost: rng.r#gen(),
+        line_clear_anim: rng.r#gen(),
+        next_count: rng.gen_range(0..=MAX_NEXT_COUNT),
+        bag_randomizer: rng.r#gen(),
+        srs_enabled: rng.r#gen(),
+        hold_enabled: rng.r#gen(),
+        lock_delay_ms: rng.gen_range(0..=20) * 100,
+        move_reset: rng.gen_bool(0.7).then(|| rng.gen_range(0..=30)),
+    }
+}
+
+/// Whatever the player and the clock do, the game stays consistent, and it never asks to be
+/// updated again right away, which would keep the processor busy for nothing.
+#[test]
+fn random_games_stay_consistent() {
+    const ACTIONS: [Action; 7] = [
+        Action::Left,
+        Action::Right,
+        Action::SoftDrop,
+        Action::HardDrop,
+        Action::RotateCw,
+        Action::RotateCcw,
+        Action::Hold,
+    ];
+    let mut rng = StdRng::seed_from_u64(20);
+    for round in 0..150 {
+        let mode = GameMode::ALL[round % GameMode::ALL.len()];
+        let settings = random_settings(&mut rng);
+        let mut run = Run::new(mode, settings);
+        run.game = Game::seeded(mode, &settings, rng.r#gen());
+        for _ in 0..600 {
+            let step = [0, 1, 7, 16, 33, 100, 400, 5000];
+            run.now += ms(*step.choose(&mut rng).unwrap());
+            let action = *ACTIONS.choose(&mut rng).unwrap();
+            match rng.gen_range(0..10) {
+                0..=5 => drop(run.press(action)),
+                6..=8 => run.release(action),
+                _ => run.game.receive_attack(attack(rng.gen_range(0..6))),
+            }
+            let game = &mut run.game;
+            game.update(run.now);
+            match (&game.phase, game.next_deadline()) {
+                (Phase::Over, deadline) => assert_eq!(deadline, None),
+                (phase, deadline) => {
+                    let deadline = deadline.expect("a running game goes on");
+                    assert!(deadline > run.now, "busy loop in {phase:?}, {settings:?}");
                 }
             }
-        }
-        for c in 0..BOARD_WIDTH {
-            assert_eq!(game.board[0][c], EMPTY);
-        }
-    }
-
-    #[test]
-    fn receive_garbage_shifts_up() {
-        let mut game = make_game();
-        game.board[BOARD_HEIGHT - 1][0] = 5;
-        game.receive_garbage(1, 0);
-        assert_eq!(game.board[BOARD_HEIGHT - 2][0], 5);
-        assert_eq!(game.board[BOARD_HEIGHT - 1][0], EMPTY);
-        assert_eq!(game.board[BOARD_HEIGHT - 1][1], GARBAGE_CELL);
-    }
-
-    #[test]
-    fn receive_garbage_zero_noop() {
-        let mut game = make_game();
-        let board_before = game.board;
-        game.receive_garbage(0, 0);
-        assert_eq!(game.board, board_before);
-    }
-
-    fn setup_full_rows(game: &mut Game, count: usize) {
-        for r in (BOARD_HEIGHT - count)..BOARD_HEIGHT {
-            for c in 0..BOARD_WIDTH {
-                game.board[r][c] = 1;
+            if game.phase == Phase::Falling {
+                assert!(game.board.fits(&game.current));
+                assert!(game.board.fits(&game.ghost()));
+                assert!(game.board.full_rows().is_empty());
+            }
+            assert_eq!(game.next_queue.len(), settings.next_count);
+            assert_eq!(game.snapshot().board.len(), BOARD_WIDTH * VISIBLE_HEIGHT);
+            if game.phase == Phase::Over {
+                break;
             }
         }
     }
+}
 
-    #[test]
-    fn scoring_single() {
-        let mut game = make_game();
-        setup_full_rows(&mut game, 1);
-        game.current = Piece::new(0);
-        game.current.row = (BOARD_HEIGHT as i32) - 2;
-        game.current.col = 0;
-        game.lock_and_begin_clear();
-        assert!(game.score >= 100);
+#[test]
+fn every_mode_goes_on_after_a_line_clear() {
+    for mode in GameMode::ALL {
+        let mut run = Run::new(mode, no_anim());
+        run.clear(4);
+        assert_eq!(run.game.recent_action().map(|action| action.lines), Some(4));
+        run.wait(ENTRY_MS);
+        // A new piece takes a full second for its first row.
+        let spawn = Piece::new(run.game.current.kind);
+        run.wait(999);
+        assert_eq!(
+            (&run.game.phase, run.game.current),
+            (&Phase::Falling, spawn)
+        );
+        run.wait(1);
+        assert_eq!(run.game.current.row, spawn.row + 1, "{mode:?}");
+        run.wait(2000);
+        assert_eq!(run.game.recent_action(), None);
     }
+}
 
-    #[test]
-    fn scoring_tetris() {
-        let mut game = make_game();
-        setup_full_rows(&mut game, 4);
-        game.current = Piece::new(0);
-        game.current.row = (BOARD_HEIGHT as i32) - 5;
-        game.lock_and_begin_clear();
-        assert!(game.score >= 800);
-        assert_eq!(game.lines, 4);
-    }
-
-    #[test]
-    fn scoring_b2b_tetris() {
-        let mut game = make_game();
-        game.back_to_back = true;
-        setup_full_rows(&mut game, 4);
-        game.current = Piece::new(0);
-        game.current.row = (BOARD_HEIGHT as i32) - 5;
-        game.lock_and_begin_clear();
-        assert!(game.score >= 1200);
-    }
-
-    #[test]
-    fn scoring_combo() {
-        let mut game = make_game();
-        game.combo = 1;
-        setup_full_rows(&mut game, 1);
-        game.current = Piece::new(0);
-        game.current.row = (BOARD_HEIGHT as i32) - 2;
-        game.lock_and_begin_clear();
-        assert!(game.score >= 200);
-        assert_eq!(game.combo, 2);
-    }
-
-    #[test]
-    fn scoring_tspin_detection() {
-        let mut game = make_game();
-
-        let t_row = (BOARD_HEIGHT as i32) - 1;
-        let t_col = 4;
-        game.current = Piece::new(KIND_T);
-        game.current.row = t_row;
-        game.current.col = t_col;
-        game.current.rotation = 0;
-        game.last_move = LastMove::Rotate;
-
-        // Back corners are out of bounds (below board), front-left occupied -> 3 corners
-        let fr = (t_row - 1) as usize;
-        game.board[fr][t_col as usize - 1] = 1;
-
-        for c in 0..BOARD_WIDTH {
-            if c != (t_col - 1) as usize && c != t_col as usize && c != (t_col + 1) as usize {
-                game.board[t_row as usize][c] = 1;
+#[test]
+fn pieces_turn_both_ways() {
+    for srs_enabled in [true, false] {
+        let settings = Settings {
+            srs_enabled,
+            ..no_anim()
+        };
+        let mut run = Run::new(GameMode::Marathon, settings);
+        for kind in (0..KIND_COUNT).filter(|&kind| kind != KIND_O) {
+            run.give(kind);
+            for (action, rotation) in [
+                (Action::RotateCw, 1),
+                (Action::RotateCcw, 0),
+                (Action::RotateCcw, 3),
+            ] {
+                run.tap(action);
+                let turned = Piece {
+                    rotation,
+                    ..Piece::new(kind)
+                };
+                assert_eq!(run.game.current, turned);
             }
         }
-
-        game.lock_and_begin_clear();
-        if let Some(action) = &game.last_action {
-            assert!(action.is_tspin);
-        }
+        run.give(KIND_O);
+        assert_eq!(run.tap(Action::RotateCw), []);
+        // An I that stands at the wall only gets away from it with a kick of its own.
+        run.give(KIND_I);
+        run.tap(Action::RotateCcw);
+        while run.tap(Action::Left) == [Event::Moved] {}
+        let col = run.game.current.col;
+        run.tap(Action::RotateCw);
+        let kicked = run.game.current.col - col;
+        assert_eq!(kicked, if srs_enabled { 1 } else { 0 });
     }
+}
 
-    #[test]
-    fn no_clear_resets_combo() {
-        let mut game = make_game();
-        game.combo = 5;
-        game.current = Piece::new(0);
-        game.current.row = 0;
-        game.lock_and_begin_clear();
-        assert_eq!(game.combo, -1);
+#[test]
+fn shifting_on_the_ground_delays_the_lock_only_so_often() {
+    let settings = Settings {
+        move_reset: Some(3),
+        ..no_anim()
+    };
+    let mut run = Run::new(GameMode::Marathon, settings);
+    // The way through the air to this ledge does not count.
+    run.game.board[BUFFER_HEIGHT + 1][8..].fill(1);
+    run.give(KIND_O);
+    for _ in 0..3 {
+        run.tap(Action::Right);
     }
-
-    // --- Piece tests ---
-
-    #[test]
-    fn kick_index_all_transitions() {
-        assert_eq!(kick_index(0, 1), 0);
-        assert_eq!(kick_index(1, 0), 1);
-        assert_eq!(kick_index(1, 2), 2);
-        assert_eq!(kick_index(2, 1), 3);
-        assert_eq!(kick_index(2, 3), 4);
-        assert_eq!(kick_index(3, 2), 5);
-        assert_eq!(kick_index(3, 0), 6);
-        assert_eq!(kick_index(0, 3), 7);
+    for action in [Action::Right, Action::Left, Action::Right] {
+        run.wait(400);
+        run.tap(action);
     }
+    run.wait(400);
+    run.tap(Action::Left);
+    assert_eq!(run.wait_for_lock(), ms(100));
+}
 
-    #[test]
-    fn piece_new_i_spawn() {
-        let p = Piece::new(0);
-        assert_eq!(p.kind, 0);
-        assert_eq!(p.rotation, 0);
-        assert_eq!(p.row, (BOARD_HEIGHT - VISIBLE_HEIGHT) as i32);
-        assert_eq!(p.col, (BOARD_WIDTH as i32) / 2 - 1);
+#[test]
+fn a_piece_does_not_lock_in_the_air() {
+    let settings = Settings {
+        move_reset: Some(0),
+        ..no_anim()
+    };
+    let mut run = Run::new(GameMode::Marathon, settings);
+    run.game.board[BUFFER_HEIGHT + 1][4] = 1;
+    run.give(KIND_O);
+    run.wait(400);
+    run.tap(Action::Right);
+    assert_eq!(run.wait(500), []);
+    while run.game.current != run.game.ghost() {
+        assert_eq!(run.wait(1), []);
     }
+    assert_eq!(run.wait_for_lock(), ms(500));
+}
 
-    #[test]
-    fn piece_new_o_spawn() {
-        let p = Piece::new(KIND_O);
-        assert_eq!(p.row, (BOARD_HEIGHT - VISIBLE_HEIGHT) as i32 - 1);
-        assert_eq!(p.col, (BOARD_WIDTH as i32) / 2 - 1);
+#[test]
+fn a_piece_that_appears_on_top_of_the_stack_locks_there() {
+    let mut run = tower(BUFFER_HEIGHT);
+    run.give(KIND_I);
+    assert_eq!(run.wait_for_lock(), ms(500));
+}
+
+#[test]
+fn a_piece_may_stick_out_of_the_field() {
+    let mut run = Run::new(GameMode::Marathon, no_anim());
+    run.game.board[BUFFER_HEIGHT + 3][9] = 1;
+    run.give(KIND_I);
+    run.tap(Action::RotateCw);
+    while run.tap(Action::Right) == [Event::Moved] {}
+    run.drop();
+    run.wait(ENTRY_MS);
+    assert_eq!(run.game.phase, Phase::Falling);
+}
+
+/// Both players' screens, and the network protocol, tell the pieces apart by these numbers.
+#[test]
+fn a_locked_piece_leaves_its_number_on_the_board() {
+    for kind in 0..KIND_COUNT {
+        let mut run = Run::new(GameMode::Marathon, no_anim());
+        run.give(kind);
+        assert_eq!(run.game.snapshot().current_kind, kind);
+        assert!(run.tap(Action::HardDrop).contains(&Event::HardDropped));
+        let board = run.game.snapshot().board;
+        let mut cells = board.into_iter().filter(|&cell| cell != EMPTY);
+        assert!(cells.by_ref().take(4).eq([kind as u8 + 1; 4]) && cells.next().is_none());
     }
+}
 
-    #[test]
-    fn piece_new_t_spawn() {
-        let p = Piece::new(KIND_T);
-        assert_eq!(p.row, (BOARD_HEIGHT - VISIBLE_HEIGHT) as i32);
-        assert_eq!(p.col, (BOARD_WIDTH as i32) / 2 - 1);
-    }
-
-    #[test]
-    fn bag_7bag_completeness() {
-        let mut bag = Bag::new(true);
-        let mut counts = [0u32; 7];
-        for _ in 0..7 {
-            let kind = bag.next();
-            assert!(kind < 7);
-            counts[kind] += 1;
-        }
-        for count in counts {
-            assert_eq!(count, 1);
-        }
-    }
-
-    #[test]
-    fn bag_7bag_two_cycles() {
-        let mut bag = Bag::new(true);
-        let mut counts = [0u32; 7];
-        for _ in 0..14 {
-            let kind = bag.next();
-            counts[kind] += 1;
-        }
-        for count in counts {
-            assert_eq!(count, 2);
-        }
-    }
-
-    #[test]
-    fn bag_random_mode() {
-        let mut bag = Bag::new(false);
-        for _ in 0..100 {
-            let kind = bag.next();
-            assert!(kind < 7);
-        }
-    }
-
-    // --- Garbage queue tests ---
-
-    fn make_action(
-        cleared_lines: u32,
-        is_tspin: bool,
-        is_mini: bool,
-        is_back_to_back: bool,
-        combo: i32,
-        is_all_clear: bool,
-    ) -> ClearAction {
-        ClearAction {
-            label: String::new(),
-            points: 0,
-            cleared_lines,
-            is_tspin,
-            is_mini,
-            is_back_to_back,
-            combo,
-            is_all_clear,
-        }
-    }
-
-    #[test]
-    fn cancel_exact_match() {
-        let mut q = GarbageQueue::new();
-        q.push(GarbageEvent { lines: 3, hole_column: 0 });
-        let remaining = q.cancel(3);
-        assert_eq!(remaining, 0);
-        assert!(q.pending.is_empty());
-    }
-
-    #[test]
-    fn cancel_partial() {
-        let mut q = GarbageQueue::new();
-        q.push(GarbageEvent { lines: 5, hole_column: 0 });
-        let remaining = q.cancel(3);
-        assert_eq!(remaining, 0);
-        assert_eq!(q.pending.len(), 1);
-        assert_eq!(q.pending[0].lines, 2);
-    }
-
-    #[test]
-    fn cancel_overflow() {
-        let mut q = GarbageQueue::new();
-        q.push(GarbageEvent { lines: 2, hole_column: 0 });
-        let remaining = q.cancel(5);
-        assert_eq!(remaining, 3);
-        assert!(q.pending.is_empty());
-    }
-
-    #[test]
-    fn cancel_multi_event() {
-        let mut q = GarbageQueue::new();
-        q.push(GarbageEvent { lines: 2, hole_column: 0 });
-        q.push(GarbageEvent { lines: 3, hole_column: 1 });
-        let remaining = q.cancel(4);
-        assert_eq!(remaining, 0);
-        assert_eq!(q.pending.len(), 1);
-        assert_eq!(q.pending[0].lines, 1);
-        assert_eq!(q.pending[0].hole_column, 1);
-    }
-
-    #[test]
-    fn cancel_zero_attack() {
-        let mut q = GarbageQueue::new();
-        q.push(GarbageEvent { lines: 3, hole_column: 0 });
-        let remaining = q.cancel(0);
-        assert_eq!(remaining, 0);
-        assert_eq!(q.total_pending(), 3);
-    }
-
-    #[test]
-    fn attack_single() {
-        let a = make_action(1, false, false, false, 0, false);
-        assert_eq!(calculate_attack(&a), 0);
-    }
-
-    #[test]
-    fn attack_double() {
-        let a = make_action(2, false, false, false, 0, false);
-        assert_eq!(calculate_attack(&a), 1);
-    }
-
-    #[test]
-    fn attack_triple() {
-        let a = make_action(3, false, false, false, 0, false);
-        assert_eq!(calculate_attack(&a), 2);
-    }
-
-    #[test]
-    fn attack_tetris() {
-        let a = make_action(4, false, false, false, 0, false);
-        assert_eq!(calculate_attack(&a), 4);
-    }
-
-    #[test]
-    fn attack_tspin_single() {
-        let a = make_action(1, true, false, false, 0, false);
-        assert_eq!(calculate_attack(&a), 2);
-    }
-
-    #[test]
-    fn attack_tspin_double() {
-        let a = make_action(2, true, false, false, 0, false);
-        assert_eq!(calculate_attack(&a), 4);
-    }
-
-    #[test]
-    fn attack_tspin_triple() {
-        let a = make_action(3, true, false, false, 0, false);
-        assert_eq!(calculate_attack(&a), 6);
-    }
-
-    #[test]
-    fn attack_mini_tspin_single() {
-        let a = make_action(1, true, true, false, 0, false);
-        assert_eq!(calculate_attack(&a), 0);
-    }
-
-    #[test]
-    fn attack_mini_tspin_double() {
-        let a = make_action(2, true, true, false, 0, false);
-        assert_eq!(calculate_attack(&a), 1);
-    }
-
-    #[test]
-    fn attack_b2b_bonus() {
-        let a = make_action(4, false, false, true, 0, false);
-        assert_eq!(calculate_attack(&a), 5);
-    }
-
-    #[test]
-    fn attack_combo_bonus() {
-        let a = make_action(2, false, false, false, 2, false);
-        assert_eq!(calculate_attack(&a), 2);
-    }
-
-    #[test]
-    fn attack_all_clear() {
-        let a = make_action(1, false, false, false, 0, true);
-        assert_eq!(calculate_attack(&a), 10);
-    }
-
-    #[test]
-    fn attack_zero_lines() {
-        let a = make_action(0, false, false, false, 0, false);
-        assert_eq!(calculate_attack(&a), 0);
-    }
+#[test]
+fn a_new_level_is_announced_once() {
+    let mut run = Run::new(GameMode::Endless, no_anim());
+    run.game.lines = 9;
+    run.fill(1, 3..7);
+    run.give(KIND_I);
+    assert!(run.drop().level_up);
+    assert!(!run.miss().level_up);
 }

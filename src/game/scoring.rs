@@ -1,213 +1,243 @@
-use std::time::Instant;
+use super::garbage::{GarbageAttack, calculate_attack};
+use super::movement::LastMove;
+use super::piece::{BUFFER_HEIGHT, KIND_T, T_FRONT_CORNERS};
+use super::{Event, Game, GameMode, Lock, Phase};
 
-use crate::game::piece::*;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spin {
+    None,
+    Mini,
+    Full,
+}
 
-use super::{ClearAction, Game, GameMode, LineClearAnimation};
+/// A line clear or T-spin: what it was and what it earned.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClearAction {
+    pub lines: u32,
+    pub spin: Spin,
+    pub back_to_back: bool,
+    /// Clears in a row before this one.
+    pub combo: u32,
+    pub all_clear: bool,
+    pub points: u32,
+    /// Lines of garbage for the opponent.
+    pub sent: u32,
+}
+
+fn base_points(spin: Spin, lines: u32) -> u32 {
+    match (spin, lines) {
+        (Spin::None, 1) => 100,
+        (Spin::None, 2) => 300,
+        (Spin::None, 3) => 500,
+        (Spin::None, 4) => 800,
+        (Spin::Mini, 0) => 100,
+        (Spin::Mini, 1) => 200,
+        (Spin::Mini, 2) => 400,
+        (Spin::Full, 0) => 400,
+        (Spin::Full, 1) => 800,
+        (Spin::Full, 2) => 1200,
+        (Spin::Full, 3) => 1600,
+        _ => 0,
+    }
+}
+
+fn all_clear_points(lines: u32, back_to_back: bool) -> u32 {
+    match lines {
+        1 => 800,
+        2 => 1200,
+        3 => 1800,
+        4 if back_to_back => 3200,
+        4 => 2000,
+        _ => 0,
+    }
+}
 
 impl Game {
-    fn detect_tspin(&self) -> (bool, bool) {
-        if self.current.kind != KIND_T || self.last_move != super::LastMove::Rotate {
-            return (false, false);
+    /// Three-corner rule: a T that was rotated into place with three corners around its centre
+    /// filled. It is a mini unless both corners it points at are among them, or the T has come a
+    /// long way.
+    fn detect_spin(&self) -> Spin {
+        let piece = &self.current;
+        let LastMove::Rotate { far_kick } = self.last_move else {
+            return Spin::None;
+        };
+        if piece.kind != KIND_T {
+            return Spin::None;
         }
-
-        let rot = self.current.rotation as usize;
-        let cr = self.current.row;
-        let cc = self.current.col;
-
-        let front = &T_FRONT_CORNERS[rot];
-        let back = &T_BACK_CORNERS[rot];
-
-        let front_occupied = front
-            .iter()
-            .filter(|&&[dr, dc]| self.is_occupied(cr + dr, cc + dc))
-            .count();
-        let back_occupied = back
-            .iter()
-            .filter(|&&[dr, dc]| self.is_occupied(cr + dr, cc + dc))
-            .count();
-
-        let total = front_occupied + back_occupied;
-        if total < 3 {
-            return (false, false);
-        }
-
-        if front_occupied == 2 {
-            (true, false)
-        } else {
-            (true, true)
+        let filled = |corners: &[[i32; 2]; 2]| {
+            corners
+                .iter()
+                .filter(|&&[dr, dc]| self.board.is_solid(piece.row + dr, piece.col + dc))
+                .count()
+        };
+        let rotation = usize::from(piece.rotation);
+        let front = filled(&T_FRONT_CORNERS[rotation]);
+        let back = filled(&T_FRONT_CORNERS[(rotation + 2) % 4]);
+        match (front, back) {
+            (2, 1..) => Spin::Full,
+            (1, 2) if far_kick => Spin::Full,
+            (1, 2) => Spin::Mini,
+            _ => Spin::None,
         }
     }
 
-    fn lock_current(&mut self) {
-        let color_id = (self.current.kind + 1) as u8;
-        for (r, c) in self.current.cells() {
-            if r >= 0 && r < BOARD_HEIGHT as i32 && c >= 0 && c < BOARD_WIDTH as i32 {
-                self.board[r as usize][c as usize] = color_id;
+    /// Fixes the current piece in place, scores it and starts whatever comes next.
+    pub(super) fn lock_piece(&mut self, events: &mut Vec<Event>) {
+        let spin = self.detect_spin();
+        let cells = self.current.cells();
+        let out_of_sight = cells.iter().all(|&(row, _)| row < BUFFER_HEIGHT as i32);
+        self.board.place(&self.current);
+        let rows = self.board.full_rows();
+        let lines = rows.len() as u32;
+        let all_clear = lines > 0 && self.board.is_empty_without(&rows);
+
+        let mut action = self.score(spin, lines, all_clear);
+        let level_up = self.update_level();
+        let mut attack = None;
+        let since = self.time;
+
+        if lines > 0 {
+            if self.goal().is_some_and(|goal| self.lines >= goal) {
+                self.finished_at = Some(self.time);
             }
+            if let Some(action) = action.as_mut().filter(|_| self.mode == GameMode::Versus) {
+                action.sent = self.incoming.cancel(calculate_attack(action));
+                attack = GarbageAttack::new(action.sent);
+            }
+            self.phase = if self.settings.line_clear_anim {
+                Phase::Clearing { rows, since }
+            } else {
+                self.board.remove_rows(&rows);
+                Phase::Entry { since }
+            };
+        } else if out_of_sight {
+            self.phase = Phase::Over;
+        } else {
+            let holes = self.incoming.take_holes();
+            self.phase = if holes.is_empty() {
+                Phase::Entry { since }
+            } else {
+                Phase::Rising {
+                    holes,
+                    risen: 0,
+                    since,
+                }
+            };
+        }
+
+        if let Some(action) = &action {
+            self.last_action = Some((action.clone(), self.time));
+        }
+        events.push(Event::Locked(Lock {
+            action,
+            level_up,
+            attack,
+        }));
+        if matches!(self.phase, Phase::Rising { .. }) {
+            events.push(Event::GarbageRising);
         }
     }
 
-    pub fn lock_and_begin_clear(&mut self) -> bool {
-        let (is_tspin, is_mini) = self.detect_tspin();
-
-        self.lock_current();
-        let full_rows = self.find_full_rows();
-        let cleared = full_rows.len() as u32;
-
-        if cleared > 0 {
-            self.lines += cleared;
-            self.combo += 1;
-
-            let is_difficult = cleared == 4 || is_tspin;
-
-            let base = if is_tspin {
-                if is_mini {
-                    match cleared {
-                        1 => 200,
-                        2 => 400,
-                        _ => 100,
-                    }
-                } else {
-                    match cleared {
-                        1 => 800,
-                        2 => 1200,
-                        3 => 1600,
-                        _ => 400,
-                    }
-                }
-            } else {
-                match cleared {
-                    1 => 100,
-                    2 => 300,
-                    3 => 500,
-                    4 => 800,
-                    _ => 0,
-                }
-            };
-
-            let b2b_bonus = if is_difficult && self.back_to_back {
-                base / 2
-            } else {
-                0
-            };
-
-            let line_points = (base + b2b_bonus) * self.level;
-
-            let combo_points = if self.combo > 0 {
-                50 * self.combo as u32 * self.level
-            } else {
-                0
-            };
-
-            let total = line_points + combo_points;
-            self.score += total;
-
-            let is_all_clear = (0..BOARD_HEIGHT).all(|r| {
-                full_rows.contains(&r) || self.board[r].iter().all(|&c| c == EMPTY)
-            });
-            let pc_bonus = if is_all_clear {
-                let pc_base = match cleared {
-                    1 => 800,
-                    2 => 1200,
-                    3 => 1800,
-                    4 if is_difficult && self.back_to_back => 3200,
-                    4 => 2000,
-                    _ => 0,
-                };
-                pc_base * self.level
-            } else {
-                0
-            };
-            self.score += pc_bonus;
-
-            let mut label = String::new();
-            if is_tspin {
-                if is_mini {
-                    label.push_str("Mini T-Spin ");
-                } else {
-                    label.push_str("T-Spin ");
-                }
-            }
-            if is_difficult && self.back_to_back {
-                label.insert_str(0, "B2B ");
-            }
-            label.push_str(match cleared {
-                1 => "Single",
-                2 => "Double",
-                3 => "Triple",
-                4 => "Tetris",
-                _ => "",
-            });
-            if is_all_clear {
-                label.push_str(" ALL CLEAR");
-            }
-            if self.combo > 0 {
-                label.push_str(&format!(" Combo x{}", self.combo));
-            }
-
-            self.last_action = Some(ClearAction {
-                label,
-                points: total + pc_bonus,
-                cleared_lines: cleared,
-                is_tspin,
-                is_mini,
-                is_back_to_back: is_difficult && self.back_to_back,
-                combo: self.combo,
-                is_all_clear,
-            });
-            self.last_action_time = Instant::now();
-
-            self.back_to_back = is_difficult;
-
-            if self.mode == GameMode::Marathon || self.mode == GameMode::Endless {
-                let new_level = self.start_level + self.lines / 10;
-                self.level = match self.level_cap {
-                    Some(cap) if self.start_level > cap => self.start_level,
-                    Some(cap) => new_level.min(cap),
-                    None => new_level,
-                };
-            }
-
-            if (self.mode == GameMode::Marathon && self.lines >= self.marathon_goal)
-                || (self.mode == GameMode::Sprint && self.lines >= self.sprint_goal)
-            {
-                self.cleared = true;
-            }
-
-            if self.line_clear_anim_enabled {
-                self.line_clear_anim = Some(LineClearAnimation::new(full_rows));
-            } else {
-                self.remove_rows(&full_rows);
-                self.are_timer = Some(Instant::now());
-            }
-            return true;
+    fn score(&mut self, spin: Spin, lines: u32, all_clear: bool) -> Option<ClearAction> {
+        let mut back_to_back = false;
+        if lines > 0 {
+            let difficult = lines == 4 || spin != Spin::None;
+            back_to_back = difficult && self.back_to_back;
+            self.back_to_back = difficult;
+            self.streak += 1;
+            self.lines += lines;
         } else {
-            self.combo = -1;
-
-            if is_tspin {
-                let base = if is_mini { 100 } else { 400 };
-                let points = base * self.level;
-                self.score += points;
-                let label = if is_mini {
-                    "Mini T-Spin"
-                } else {
-                    "T-Spin"
-                };
-                self.last_action = Some(ClearAction {
-                    label: label.to_string(),
-                    points,
-                    cleared_lines: 0,
-                    is_tspin: true,
-                    is_mini,
-                    is_back_to_back: false,
-                    combo: -1,
-                    is_all_clear: false,
-                });
-                self.last_action_time = Instant::now();
+            self.streak = 0;
+            if spin == Spin::None {
+                return None;
             }
         }
+        let combo = self.streak.saturating_sub(1);
 
-        self.are_timer = Some(Instant::now());
-        false
+        let base = base_points(spin, lines);
+        let mut points = base + 50 * combo;
+        if back_to_back {
+            points += base / 2;
+        }
+        if all_clear {
+            points += all_clear_points(lines, back_to_back);
+        }
+        points *= self.level;
+        self.score = self.score.saturating_add(points);
+
+        Some(ClearAction {
+            lines,
+            spin,
+            back_to_back,
+            combo,
+            all_clear,
+            points,
+            sent: 0,
+        })
+    }
+
+    /// Returns whether the level went up.
+    fn update_level(&mut self) -> bool {
+        if !matches!(self.mode, GameMode::Marathon | GameMode::Endless) {
+            return false;
+        }
+        let start = self.settings.level;
+        let mut level = start + self.lines / 10;
+        if let Some(cap) = self.settings.level_cap {
+            level = level.min(cap.max(start));
+        }
+        std::mem::replace(&mut self.level, level) < level
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::board::Board;
+    use crate::game::piece::Piece;
+    use crate::game::{GameMode, Settings};
+
+    #[test]
+    fn points_follow_the_guideline() {
+        for (spin, by_lines) in [
+            (Spin::None, &[0, 100, 300, 500, 800][..]),
+            (Spin::Mini, &[100, 200, 400]),
+            (Spin::Full, &[400, 800, 1200, 1600]),
+        ] {
+            for (lines, &points) in by_lines.iter().enumerate() {
+                assert_eq!(base_points(spin, lines as u32), points);
+            }
+        }
+        let all_clear = [1, 2, 3, 4].map(|lines| all_clear_points(lines, false));
+        assert_eq!(all_clear, [800, 1200, 1800, 2000]);
+        assert_eq!(all_clear_points(4, true), 3200);
+    }
+
+    #[test]
+    fn a_t_spin_is_full_if_both_corners_it_points_at_are_filled() {
+        const CORNERS: [(i32, i32); 4] = [(-1, -1), (-1, 1), (1, -1), (1, 1)];
+        let mut game = Game::new(GameMode::Marathon, &Settings::default());
+        for (rotation, (down, right)) in [(-1, 0), (0, 1), (1, 0), (0, -1)].into_iter().enumerate()
+        {
+            for free in CORNERS {
+                game.current = Piece {
+                    rotation: rotation as u8,
+                    row: 30,
+                    ..Piece::new(KIND_T)
+                };
+                game.last_move = LastMove::Rotate { far_kick: false };
+                game.board = Board::new();
+                for (dr, dc) in CORNERS.into_iter().filter(|&corner| corner != free) {
+                    game.board[(30 + dr) as usize][(game.current.col + dc) as usize] = 1;
+                }
+                let points_at_free = free.0 * down + free.1 * right > 0;
+                let expected = if points_at_free {
+                    Spin::Mini
+                } else {
+                    Spin::Full
+                };
+                assert_eq!(game.detect_spin(), expected, "{rotation} {free:?}");
+            }
+        }
     }
 }

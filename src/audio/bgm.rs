@@ -247,11 +247,13 @@ const SECTION_C: &[(f32, f32, f32)] = &[
 ];
 
 const CYCLE: &[&[(f32, f32, f32)]] = &[SECTION_AB, SECTION_AB, SECTION_C, SECTION_AB];
+const SECTION_BEATS: f32 = 32.0;
+pub(super) const TOTAL_BEATS: f32 = CYCLE.len() as f32 * SECTION_BEATS;
 
 pub(super) fn build_notes() -> Vec<(f32, f32, f32)> {
     let mut notes = Vec::with_capacity(530);
     for (i, section) in CYCLE.iter().enumerate() {
-        let offset = i as f32 * 32.0;
+        let offset = i as f32 * SECTION_BEATS;
         for &(t, dur, freq) in *section {
             notes.push((t + offset, dur, freq));
         }

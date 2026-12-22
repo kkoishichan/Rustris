@@ -1,30 +1,26 @@
+//! The layers, from the bottom up. Each one uses only those before it:
+//!
+//! 1. `game`: the rules, free of I/O.
+//! 2. `terminal`, `audio`, `net`, `records`: one part of the outside world each.
+//! 3. `render`: what the state of the game looks like on screen.
+//! 4. `ui`: the screens, which connect all of the above.
+
 mod audio;
 mod game;
 mod net;
+mod records;
 mod render;
+mod terminal;
 mod ui;
 
-use crossterm::{cursor, execute, terminal};
 use std::io;
 
+use terminal::Terminal;
+
 fn main() -> io::Result<()> {
-    let mut stdout = io::stdout();
-
-    terminal::enable_raw_mode()?;
-    execute!(
-        stdout,
-        terminal::EnterAlternateScreen,
-        cursor::Hide,
-        terminal::Clear(terminal::ClearType::All)
-    )?;
-
-    let result = ui::run_app(&mut stdout);
-
-    execute!(stdout, cursor::Show, terminal::LeaveAlternateScreen)?;
-    terminal::disable_raw_mode()?;
-
-    match &result {
-        Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(()),
-        _ => result,
+    // The terminal is back to normal before an error gets printed.
+    match Terminal::enter().and_then(ui::run) {
+        Err(e) if terminal::is_quit(&e) => Ok(()),
+        result => result,
     }
 }

@@ -1,284 +1,334 @@
-use crossterm::{
-    event::{self, KeyCode},
-    execute,
-    terminal,
-};
-use std::io;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use crate::audio::{self, Sfx};
-use crate::game::{Game, GameMode};
-use crate::game::records;
-use crate::render;
-use crate::game::settings::Settings;
+use crossterm::event::KeyCode;
 
-use super::input::{self, InputState};
-use super::menus::run_settings;
-use super::{menu_nav, play_menu_sfx, read_key};
+use super::console::Console;
+use crate::audio::Sfx;
+use crate::game::{Action, Event, Game, Lock, Settings, Spin};
+use crate::terminal::{Key, MAX_REPEAT_INTERVAL, MAX_REPEAT_INTERVAL_WITH_RELEASES};
 
-fn iso8601_now() -> String {
-    let dur = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = dur.as_secs();
-    let days = secs / 86400;
-    let time_of_day = secs % 86400;
-    let hours = time_of_day / 3600;
-    let minutes = (time_of_day % 3600) / 60;
-    let seconds = time_of_day % 60;
+/// How long the game waits for the player after a pause, during which the board was out of sight.
+const READY_TIME: Duration = Duration::from_secs(1);
 
-    let mut y = 1970i64;
-    let mut remaining = days as i64;
-    loop {
-        let days_in_year = if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) {
-            366
-        } else {
-            365
-        };
-        if remaining < days_in_year {
-            break;
-        }
-        remaining -= days_in_year;
-        y += 1;
-    }
-    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-    let month_days: [i64; 12] = [
-        31,
-        if leap { 29 } else { 28 },
-        31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
-    ];
-    let mut m = 0;
-    for (i, &md) in month_days.iter().enumerate() {
-        if remaining < md {
-            m = i;
-            break;
-        }
-        remaining -= md;
-    }
-    let d = remaining + 1;
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        y,
-        m + 1,
-        d,
-        hours,
-        minutes,
-        seconds
-    )
+/// The most important keys during a game, where Esc does what `esc` says.
+pub fn key_hints(settings: &Settings, esc: &str) -> String {
+    let hold = if settings.hold_enabled {
+        "C Hold  "
+    } else {
+        ""
+    };
+    format!("←→↓ Move  ↑ Turn  Space Drop  {hold}Esc {esc}")
 }
 
-pub fn run_game(
-    stdout: &mut io::Stdout,
-    mode: GameMode,
-    music: &mut Option<audio::MusicPlayer>,
-    settings: &mut Settings,
-    records: &mut records::Records,
-) -> io::Result<bool> {
-    let mut game = Game::new(mode, settings);
-    let mut inp = InputState::new();
-    if let Some(m) = music.as_mut() {
-        m.play();
+/// Opens and closes the menu during a game.
+pub fn is_menu_key(key: KeyCode) -> bool {
+    matches!(key, KeyCode::Esc | KeyCode::Char('p'))
+}
+
+/// A game being played: the rules, driven by the clock and the keyboard, with sound effects.
+pub struct Session {
+    pub game: Game,
+    /// When the game would have started if there had been no pauses.
+    started: Instant,
+    /// Game time of the current pause.
+    paused: Option<Duration>,
+    /// Game time of the last one. Time stands still until the clock gets past it.
+    resumed: Duration,
+    /// When the key for hard drops was pressed last.
+    last_drop: Option<Instant>,
+}
+
+impl Session {
+    pub fn start(game: Game) -> Self {
+        Self {
+            game,
+            started: Instant::now(),
+            paused: None,
+            resumed: Duration::ZERO,
+            last_drop: None,
+        }
     }
-    execute!(stdout, terminal::Clear(terminal::ClearType::All))?;
 
-    loop {
-        if game.game_over {
-            if let Some(m) = music.as_mut() {
-                m.stop();
-                if game.cleared {
-                    m.play_sfx(Sfx::Clear);
-                } else {
-                    m.play_sfx(Sfx::GameOver);
-                }
+    /// Game time, which stands still during a pause.
+    fn now(&self) -> Duration {
+        self.paused
+            .unwrap_or_else(|| self.started.elapsed().max(self.resumed))
+    }
+
+    pub fn pause(&mut self) {
+        self.paused = Some(self.now());
+    }
+
+    /// Lets the game go on with the next key, or after a moment.
+    pub fn resume(&mut self) {
+        // In a race, each pause would give time to think for free. Pieces fall slowly there anyway.
+        let wait = if self.game.mode.is_race() {
+            Duration::ZERO
+        } else {
+            READY_TIME
+        };
+        if let Some(now) = self.paused.take() {
+            self.resumed = now;
+            self.started = Instant::now() + wait - now;
+        }
+    }
+
+    /// Lets the game run up to the present.
+    pub fn advance(&mut self, console: &mut Console) -> Vec<Event> {
+        let now = self.now();
+        // Asking what is down, rather than waiting for releases, also works after a pause, and in
+        // terminals that do not report them: there, every key press is a short one.
+        for key in [KeyCode::Left, KeyCode::Right, KeyCode::Down] {
+            if let Some(action) = action_for(key).filter(|_| !console.terminal.is_down(key)) {
+                self.game.release(action, now);
             }
+        }
+        let events = self.game.update(now);
+        console.audio.play_all(&sounds_for(&events));
+        events
+    }
 
-            let time_ms = Some(game.elapsed.as_millis() as u64);
-            let now = iso8601_now();
-            let record = records::ScoreRecord {
-                score: game.score,
-                lines: game.lines,
-                level: game.level,
-                time: time_ms,
-                date: now,
-            };
-            let valid_for_record = match mode {
-                GameMode::Marathon => settings.marathon_goal == 150,
-                GameMode::Sprint => game.cleared && settings.sprint_goal == 40,
-                GameMode::Ultra => settings.ultra_time == 120,
-                GameMode::Endless => true,
-                GameMode::Versus => false,
-            };
-            let rank = if valid_for_record {
-                let r = records.add(mode, record);
-                records.save();
-                r
+    /// Passes a key on to the game, if it has a meaning there. The game does its own repeating.
+    pub fn press(&mut self, key: Key, console: &mut Console) -> Vec<Event> {
+        let events = self.react(key, console.terminal.is_down(key.code));
+        console.audio.play_all(&sounds_for(&events));
+        events
+    }
+
+    /// Terminals that do not report releases never say that a key `is_down`.
+    fn react(&mut self, key: Key, is_down: bool) -> Vec<Event> {
+        // A key that has been held since before the game started or went on counts as soon as it is
+        // repeated.
+        let is_news = |action: &Action| !key.repeated || self.game.misses(*action);
+        let Some(action) = action_for(key.code).filter(is_news) else {
+            return Vec::new();
+        };
+        // The player is ready.
+        self.started = self.started.min(Instant::now() - self.resumed);
+        if action == Action::HardDrop {
+            // Holding the key a moment too long must not drop the next pieces as well. Nobody presses
+            // it again that fast, because the next piece only just appears.
+            let now = Instant::now();
+            let last = self.last_drop.replace(now);
+            let interval = if is_down {
+                MAX_REPEAT_INTERVAL_WITH_RELEASES
             } else {
-                None
+                MAX_REPEAT_INTERVAL
             };
+            if last.is_some_and(|last| now - last < interval) {
+                return Vec::new();
+            }
+        }
+        self.game.press(action, self.now())
+    }
 
-            let mut sel: usize = 0;
-            let count: usize = 2;
-            loop {
-                render::draw_game_over(stdout, &game, sel, rank)?;
-                if let Some(code) = read_key()? {
-                    match code {
-                        KeyCode::Up | KeyCode::Down => {
-                            sel = menu_nav(sel, count, code);
-                            play_menu_sfx(music, Sfx::MenuMove);
-                        }
-                        KeyCode::Enter => match sel {
-                            0 => {
-                                play_menu_sfx(music, Sfx::MenuSelect);
-                                break;
-                            }
-                            _ => {
-                                play_menu_sfx(music, Sfx::MenuSelect);
-                                return Ok(false);
-                            }
-                        },
-                        _ => {}
-                    }
+    /// How long nothing happens unless a key is pressed. `None` once the game is over.
+    pub fn idle_time(&self) -> Option<Duration> {
+        let due = self.started + self.game.next_deadline()?;
+        Some(due.saturating_duration_since(Instant::now()))
+    }
+}
+
+fn action_for(key: KeyCode) -> Option<Action> {
+    match key {
+        KeyCode::Left => Some(Action::Left),
+        KeyCode::Right => Some(Action::Right),
+        KeyCode::Down => Some(Action::SoftDrop),
+        KeyCode::Char(' ') => Some(Action::HardDrop),
+        KeyCode::Up | KeyCode::Char('x') => Some(Action::RotateCw),
+        KeyCode::Char('z') => Some(Action::RotateCcw),
+        KeyCode::Char('c') => Some(Action::Hold),
+        _ => None,
+    }
+}
+
+/// The sound effects for what has just happened, in playing order.
+fn sounds_for(events: &[Event]) -> Vec<Sfx> {
+    let mut sounds = Vec::new();
+    for event in events {
+        match event {
+            // Several steps at once sound like one.
+            Event::Moved if sounds.last() == Some(&Sfx::Move) => {}
+            Event::Moved => sounds.push(Sfx::Move),
+            Event::Rotated => sounds.push(Sfx::Rotate),
+            Event::Held => sounds.push(Sfx::Hold),
+            Event::HardDropped => sounds.push(Sfx::HardDrop),
+            Event::Locked(lock) => {
+                // A hard drop has already made the sound of the piece landing.
+                if !events.contains(&Event::HardDropped) {
+                    sounds.push(Sfx::Lock);
                 }
+                sounds.extend(sounds_for_lock(lock));
             }
-            game = Game::new(mode, settings);
-            inp.reset();
-            if let Some(m) = music.as_mut() {
-                m.play();
-            }
-            execute!(stdout, terminal::Clear(terminal::ClearType::All))?;
-            continue;
+            Event::GarbageRising => sounds.push(Sfx::GarbageReceived),
         }
+    }
+    sounds
+}
 
-        game.update_elapsed();
-        if game.mode == GameMode::Ultra && game.elapsed >= Duration::from_secs(game.ultra_time as u64) {
-            game.game_over = true;
+fn sounds_for_lock(lock: &Lock) -> Vec<Sfx> {
+    let mut sounds = Vec::new();
+    if let Some(action) = &lock.action {
+        sounds.push(match (action.spin, action.lines) {
+            (Spin::None, lines) => Sfx::LineClear(lines),
+            (Spin::Mini, 0) => Sfx::TSpinMini,
+            (Spin::Full, 0) => Sfx::TSpin,
+            (_, lines) => Sfx::TSpinClear(lines),
+        });
+        if action.combo > 0 {
+            sounds.push(Sfx::Combo(action.combo));
         }
-
-        render::draw(stdout, &game)?;
-
-        if game.is_animating() {
-            if game.update_animation() {
-                if event::poll(Duration::from_millis(16))? {
-                    let _ = read_key()?;
-                }
-                continue;
-            } else {
-                game.finish_clear();
-                inp.last_tick = Instant::now();
-                continue;
-            }
+        if action.back_to_back {
+            sounds.push(Sfx::BackToBack);
         }
-
-        let mut timeout = input::compute_timeout(&game, &inp);
-
-        if let Some(remaining) = game.time_remaining() {
-            timeout = timeout.min(remaining);
+        if action.all_clear {
+            sounds.push(Sfx::AllClear);
         }
+    }
+    if lock.level_up {
+        sounds.push(Sfx::LevelUp);
+    }
+    sounds
+}
 
-        if game.mode == GameMode::Sprint || game.mode == GameMode::Ultra {
-            timeout = timeout.min(Duration::from_millis(32));
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::{ClearAction, GameMode};
+
+    fn lock(action: Option<ClearAction>, level_up: bool) -> Event {
+        Event::Locked(Lock {
+            action,
+            level_up,
+            attack: None,
+        })
+    }
+
+    #[test]
+    fn nothing_that_happens_at_once_goes_unheard() {
+        let tetris = ClearAction {
+            lines: 4,
+            spin: Spin::None,
+            back_to_back: true,
+            combo: 2,
+            all_clear: true,
+            points: 0,
+            sent: 0,
+        };
+        assert_eq!(
+            sounds_for(&[Event::HardDropped, lock(Some(tetris), true)]),
+            [
+                Sfx::HardDrop,
+                Sfx::LineClear(4),
+                Sfx::Combo(2),
+                Sfx::BackToBack,
+                Sfx::AllClear,
+                Sfx::LevelUp
+            ]
+        );
+    }
+
+    #[test]
+    fn the_game_stands_still_during_a_pause() {
+        let moment = Duration::from_millis(20);
+        let mut session = session();
+        session.started -= 30 * moment;
+        session.pause();
+        let at = session.now();
+        std::thread::sleep(moment);
+        assert_eq!(session.now(), at);
+        // Then it waits for the player. The next row is due 400 ms later.
+        session.resume();
+        std::thread::sleep(moment);
+        assert_eq!(session.now(), at);
+        let idle = session.idle_time().unwrap();
+        assert!(
+            (READY_TIME..READY_TIME + 20 * moment).contains(&idle),
+            "{idle:?}"
+        );
+        session.started -= READY_TIME;
+        assert!(session.now() > at);
+    }
+
+    fn session() -> Session {
+        Session::start(Game::new(GameMode::Marathon, &Settings::default()))
+    }
+
+    #[test]
+    fn races_go_on_at_once() {
+        for mode in [GameMode::Sprint, GameMode::Ultra] {
+            let mut session = Session::start(Game::new(mode, &Settings::default()));
+            session.pause();
+            let at = session.now();
+            session.resume();
+            std::thread::sleep(Duration::from_millis(5));
+            assert!(session.now() > at, "{mode:?}");
         }
+    }
 
-        if event::poll(timeout)? {
-            if let Some(code) = read_key()? {
-                match code {
-                    KeyCode::Esc | KeyCode::Char('p') | KeyCode::Char('P') => {
-                        if let Some(m) = music.as_mut() {
-                            m.play_sfx(Sfx::Pause);
-                            m.pause();
-                        }
-                        let mut sel: usize = 0;
-                        let count: usize = 5;
-                        let mut retry = false;
-                        loop {
-                            render::draw_pause(stdout, sel)?;
-                            if let Some(code) = read_key()? {
-                                match code {
-                                    KeyCode::Up | KeyCode::Down => {
-                                        sel = menu_nav(sel, count, code);
-                                        play_menu_sfx(music, Sfx::MenuMove);
-                                    }
-                                    KeyCode::Enter => match sel {
-                                        0 => {
-                                            if let Some(m) = music.as_ref() {
-                                                m.play_sfx(Sfx::Resume);
-                                            }
-                                            break;
-                                        }
-                                        1 => {
-                                            play_menu_sfx(music, Sfx::MenuSelect);
-                                            run_settings(stdout, music, settings, mode, true)?;
-                                        }
-                                        2 => {
-                                            play_menu_sfx(music, Sfx::MenuSelect);
-                                            render::draw_help(stdout, 0)?;
-                                            loop {
-                                                if let Some(code) = read_key()? {
-                                                    if code == KeyCode::Enter || code == KeyCode::Esc {
-                                                        play_menu_sfx(music, Sfx::MenuBack);
-                                                        break;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        3 => {
-                                            retry = true;
-                                            break;
-                                        }
-                                        4 => {
-                                            if let Some(m) = music.as_mut() {
-                                                m.play_sfx(Sfx::MenuBack);
-                                                m.stop();
-                                            }
-                                            return Ok(false);
-                                        }
-                                        _ => {}
-                                    },
-                                    KeyCode::Esc | KeyCode::Char('p') | KeyCode::Char('P') => {
-                                        if let Some(m) = music.as_ref() {
-                                            m.play_sfx(Sfx::Resume);
-                                        }
-                                        break;
-                                    }
-                                    _ => {}
-                                }
-                            }
-                        }
-                        if retry {
-                            play_menu_sfx(music, Sfx::MenuSelect);
-                            game = Game::new(mode, settings);
-                            inp.reset();
-                            if let Some(m) = music.as_mut() {
-                                m.play();
-                            }
-                            execute!(stdout, terminal::Clear(terminal::ClearType::All))?;
-                            continue;
-                        }
-                        if let Some(m) = music.as_mut() {
-                            m.resume();
-                        }
-                        game.reset_game_start();
-                        inp.last_tick = Instant::now();
-                        if game.lock_delay.is_some() {
-                            game.lock_delay = Some(Instant::now());
-                        }
-                        if let Some(d) = &mut inp.das {
-                            d.reset_timers();
-                        }
-                        continue;
-                    }
-                    other => {
-                        input::handle_game_key(other, &mut game, &mut inp, music);
-                    }
-                }
-            }
-        }
+    fn key(code: KeyCode, repeated: bool) -> Key {
+        Key { code, repeated }
+    }
 
-        if game.in_are() {
-            input::update_game_timers(&mut game, &mut inp, music);
-            continue;
-        }
+    #[test]
+    fn a_key_ends_the_moment_after_a_pause() {
+        let mut session = session();
+        session.pause();
+        session.resume();
+        // This one has no meaning.
+        assert_eq!(session.react(key(KeyCode::Char('q'), false), false), []);
+        assert!(session.idle_time().unwrap() > Duration::from_millis(1500));
+        assert_eq!(
+            session.react(key(KeyCode::Left, false), false),
+            [Event::Moved]
+        );
+        assert!(session.idle_time().unwrap() <= Duration::from_secs(1));
+    }
 
-        input::update_game_timers(&mut game, &mut inp, music);
+    #[test]
+    fn a_held_space_bar_drops_one_piece() {
+        let mut session = session();
+        let mut drops = |after_ms, repeated, is_down| {
+            // The next piece is there.
+            session.started -= Duration::from_secs(1);
+            session.game.update(session.now());
+            let earlier = |at| at - Duration::from_millis(after_ms);
+            session.last_drop = session.last_drop.map(earlier);
+            let events = session.react(key(KeyCode::Char(' '), repeated), is_down);
+            events.contains(&Event::HardDropped)
+        };
+        assert!(drops(0, false, false));
+        // The terminal does not say that these are repetitions.
+        assert!(!drops(60, false, false));
+        assert!(!drops(60, false, false));
+        assert!(drops(120, false, false));
+        // It claims that the key has been released in between.
+        assert!(!drops(20, false, true));
+        assert!(drops(70, false, true));
+        // It tells the truth.
+        assert!(!drops(500, true, true));
+    }
+
+    #[test]
+    fn a_key_held_since_before_the_game_counts() {
+        let mut session = session();
+        let repetition = key(KeyCode::Left, true);
+        assert_eq!(session.react(repetition, true), [Event::Moved]);
+        // From now on, the game does the repeating.
+        assert_eq!(session.react(repetition, true), []);
+    }
+
+    #[test]
+    fn a_landing_makes_one_sound() {
+        assert_eq!(sounds_for(&[lock(None, false)]), [Sfx::Lock]);
+        assert_eq!(
+            sounds_for(&[Event::HardDropped, lock(None, false)]),
+            [Sfx::HardDrop]
+        );
+        assert_eq!(
+            sounds_for(&[Event::Moved, Event::Moved, Event::Rotated]),
+            [Sfx::Move, Sfx::Rotate]
+        );
+        assert_eq!(sounds_for(&[]), []);
     }
 }

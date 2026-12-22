@@ -1,14 +1,15 @@
-use std::io;
-use std::net::{Ipv4Addr, TcpListener, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, TcpListener, UdpSocket};
 
-use super::transport::Connection;
+use super::{Connection, NetError};
 
 #[cfg(target_os = "linux")]
 fn default_gateway() -> Option<Ipv4Addr> {
     let content = std::fs::read_to_string("/proc/net/route").ok()?;
     for line in content.lines().skip(1) {
+        // Interface, destination, gateway, flags, three counters, mask. VPNs like to add a route to
+        // half of the internet, which has the same destination but another mask.
         let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() >= 3 && fields[1] == "00000000" {
+        if fields.len() >= 8 && fields[1] == "00000000" && fields[7] == "00000000" {
             let gw = u32::from_str_radix(fields[2], 16).ok()?;
             if gw != 0 {
                 let b = gw.to_ne_bytes();
@@ -55,33 +56,66 @@ fn default_gateway() -> Option<Ipv4Addr> {
     None
 }
 
-pub fn local_ip() -> Option<std::net::IpAddr> {
-    if let Some(gw) = default_gateway() {
-        let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
-        if socket.connect((gw, 80)).is_ok() {
-            if let Ok(addr) = socket.local_addr() {
-                return Some(addr.ip());
-            }
-        }
+/// The address of this machine that other players on the LAN can most likely reach. On macOS and
+/// Windows this waits for a system command.
+pub fn local_ip() -> Option<IpAddr> {
+    // "Connecting" a UDP socket sends nothing, it only makes the system pick a route.
+    let route_to = |target: Ipv4Addr| -> Option<IpAddr> {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+        socket.connect((target, 80)).ok()?;
+        Some(socket.local_addr().ok()?.ip())
+    };
+    default_gateway()
+        .and_then(route_to)
+        .or_else(|| route_to(Ipv4Addr::new(8, 8, 8, 8)))
+}
+
+/// Waits for an opponent without blocking.
+pub struct Listener(TcpListener);
+
+impl Listener {
+    pub fn bind(port: u16) -> Result<Self, NetError> {
+        let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?;
+        listener.set_nonblocking(true)?;
+        Ok(Self(listener))
     }
-    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.connect("8.8.8.8:80").ok()?;
-    Some(socket.local_addr().ok()?.ip())
+
+    /// A connection that has come in since the last call. One that already broke again is nothing
+    /// to worry the host about.
+    pub fn accept(&self) -> Option<Connection> {
+        let (stream, _) = self.0.accept().ok()?;
+        Connection::new(stream).ok()
+    }
 }
 
-pub fn listen_nonblocking(port: u16) -> io::Result<TcpListener> {
-    let listener = TcpListener::bind(("0.0.0.0", port))?;
-    listener.set_nonblocking(true)?;
-    Ok(listener)
-}
+#[cfg(test)]
+mod tests {
+    use std::io;
 
-pub fn try_accept(listener: &TcpListener) -> io::Result<Option<Connection>> {
-    match listener.accept() {
-        Ok((stream, _addr)) => {
-            let conn = Connection::new(stream)?;
-            Ok(Some(conn))
-        }
-        Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
-        Err(e) => Err(e),
+    use super::super::transport::tests::eventually;
+    use super::super::{Connecting, NetMessage};
+    use super::*;
+
+    #[test]
+    fn players_meet_at_the_port_of_the_host() {
+        let listener = Listener::bind(0).unwrap();
+        let address = listener.0.local_addr().unwrap();
+        // Not only programs on the same computer can reach it.
+        assert!(address.ip().is_unspecified());
+        assert!(listener.accept().is_none());
+
+        let connect = || Connecting::to((Ipv4Addr::LOCALHOST, address.port()).into());
+        let mut connecting = connect();
+        let mut client = eventually(|| connecting.poll().unwrap());
+        let mut host = eventually(|| listener.accept());
+        client.send(&NetMessage::Ready);
+        assert_eq!(eventually(|| host.try_recv().unwrap()), NetMessage::Ready);
+
+        let in_use = Listener::bind(address.port()).err();
+        assert_eq!(in_use, Some(NetError::Io(io::ErrorKind::AddrInUse)));
+        drop(listener);
+        let mut connecting = connect();
+        let refused = eventually(|| connecting.poll().err());
+        assert_eq!(refused, NetError::Io(io::ErrorKind::ConnectionRefused));
     }
 }

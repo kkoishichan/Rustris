@@ -38,6 +38,12 @@ The game renders blocks as `██` (two full-block characters). For correct app
 | Windows Terminal | Settings > Profile > Appearance |
 | iTerm2 | Profiles > Text > Character/Line spacing: 100% |
 
+The window should have at least 80 columns and 30 rows. In a lower one, down to 23 rows, the title is left out. In a narrower one, down to 34 columns, whatever does not fit on the right is cut off.
+
+All colors are taken from the fixed part of the 256-color palette, so they look the same with every color theme, dark or light.
+
+Holding a key works best where the terminal reports when it is released: on Windows, and in terminals with the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) such as kitty, foot, Ghostty and Alacritty. In all others, a held key repeats as fast as set in the keyboard settings of your system.
+
 ## Game Modes
 
 <p align="center">
@@ -49,7 +55,7 @@ The game renders blocks as `██` (two full-block characters). For correct app
 | Marathon | Clear a target number of lines (default 150)                 |
 | Sprint   | Clear lines (default 40) as fast as possible                 |
 | Ultra    | Score as high as possible within a time limit (default 120s) |
-| Endless  | Play with no goal until game over                            |
+| Endless  | Play with no goal, until game over or until you end the game |
 | Versus   | LAN 1v1 - send garbage lines to your opponent                |
 
 ## Versus Mode (LAN Multiplayer)
@@ -62,7 +68,9 @@ Play 1v1 over a local network. One player hosts, the other joins.
 
 ### Quick Start
 
-Start the game and select **Versus** mode from the menu. One player selects **Host** (enter a port), the other selects **Join** (enter `<host-ip>:<port>`). The host's LAN IP is displayed on the lobby screen.
+Start the game and select **Versus** mode from the menu. One player selects **Host Game** and confirms the port. The lobby screen then shows the host's LAN IP (if not, look it up in the network settings of your system). The other player selects **Join Game** and enters this IP; the port only needs to be changed if the host has done so. The terminal bell calls players back from another window when somebody joins or wants a rematch.
+
+Both players should use the same version; it is shown at the top of the main menu. Versions from 0.6.2 on can play with each other, but up to 0.6.4 a player who has cleared a line is not hit by garbage any more.
 
 ### Garbage System
 
@@ -82,19 +90,22 @@ Clearing lines sends garbage to your opponent:
 | Back-to-Back       | +1     |
 | Perfect Clear      | 10     |
 
-Combo bonus (added on top): 0-1 combo = +0, 2-3 = +1, 4-5 = +2, 6-7 = +3, 8-10 = +4, 11+ = +5.
+Combo bonus (added on top): 0-1 combo = +0, 2-3 = +1, 4-5 = +2, 6-7 = +3, 8-10 = +4, 11+ = +5. A Perfect Clear always sends 10 lines, without any bonus.
 
-Pending garbage is absorbed when you clear lines (cancel before send). Uncleared garbage is applied to your board on lock. A red bar between the two boards shows the amount of pending garbage.
+Pending garbage is absorbed when you clear lines (cancel before send). Uncleared garbage is applied to your board on lock. A red bar at the right edge of your board shows the amount of pending garbage.
 
 ### Versus Rules
 
+- Every match uses the default settings; only BGM and SFX can be changed
 - Level is fixed (no level-up during a match)
-- Game does not pause; Esc opens a non-blocking Forfeit menu (gravity and network continue)
+- Game does not pause; Esc opens a non-blocking Options menu between the boards (gravity and network continue)
+- A match ends if the opponent leaves or has not been heard of for 10 seconds
+- The score of all matches since the players met is kept until one of them leaves
 - No records are saved for Versus games
 
 ## Menu Navigation
 
-All menus use **Up/Down** to navigate, **Enter** to select, and **Left/Right** to change mode or toggle values.
+All menus use **Up/Down** (or **Tab**) to navigate, **Enter** to select, **Left/Right** to change mode or toggle values, and **Esc** to go back. The bottom line of the screen shows the keys.
 
 ```
 Main Menu
@@ -110,57 +121,56 @@ Versus Menu
 │   ├── Confirm       → Host Lobby
 │   ├── Back          → Versus Menu
 │   └── Menu          → Main Menu
-├── Join Game         → IP Input → Port Input
-│   ├── Confirm       → Client Lobby
-│   ├── Back          → Previous step (Port→IP, IP→Versus Menu)
+├── Join Game         → IP and Port Input
+│   ├── Confirm       → Connect (Esc cancels)
+│   ├── Back          → Versus Menu
 │   └── Menu          → Main Menu
 └── Back              → Main Menu
 
-Host Lobby (waiting for connection)
-├── Back              → Versus Menu
-└── Menu              → Main Menu
+Host Lobby (waiting for player, Esc leads back to the port input)
 
-Client Lobby (connection failed)
+Cannot Join (connection failed)
 ├── Retry             → Retry connection
-├── Back              → Versus Menu
-└── Menu              → Main Menu
+└── Back              → IP and Port Input
 
-Pause (single-player, Esc/P to open)
-├── Resume            → Resume game (Esc also resumes)
+Pause (single-player, Esc/P to open, also opens when you switch to another window)
+├── Resume            → Resume game (Esc/P also resumes)
 ├── Settings          → BGM/SFX toggles
 ├── Help              → Controls reference
-├── Retry             → Restart game
+├── Retry             → Restart game (in Sprint and Ultra also R)
+└── Menu              → Main Menu (in Endless: End Game → Result)
+
+Result (single-player, beside the final board)
+├── Retry             → Restart game (or R)
 └── Menu              → Main Menu
 
-Game Over (single-player)
-├── Retry             → Restart game
-└── Menu              → Main Menu
-
-Forfeit (versus, Esc to open, non-blocking)
-├── Continue          → Resume (Esc also resumes)
+Options (versus, Esc/P to open, non-blocking)
+├── Continue          → Resume (Esc/P also resumes)
 ├── Forfeit           → Lose and end match
 ├── BGM               ← Left/Right/Enter to toggle
 └── SFX               ← Left/Right/Enter to toggle
 
-Versus Result
-├── Rematch           → Request rematch (waiting screen)
-│   ├── Back          → Result screen
-│   └── Menu          → Disconnect, Main Menu
+Versus Result (between the final boards)
+├── Rematch           → Request rematch, starts once both players want one
 └── Menu              → Disconnect, Main Menu
 ```
 
 ## Controls
 
-| Key          | Action                   |
-| ------------ | ------------------------ |
-| Left / Right | Move piece               |
-| Down         | Soft drop (+1 per cell)  |
-| Space        | Hard drop (+2 per cell)  |
-| Up / X       | Rotate clockwise         |
-| Z            | Rotate counter-clockwise |
-| C            | Hold piece               |
-| Esc / P      | Pause (Forfeit in Versus)|
-| Ctrl+C       | Force quit               |
+| Key          | Action                                                     |
+| ------------ | ---------------------------------------------------------- |
+| Left / Right | Move piece                                                 |
+| Down         | Soft drop (+1 per cell)                                    |
+| Space        | Hard drop (+2 per cell)                                    |
+| Up / X       | Rotate clockwise                                           |
+| Z            | Rotate counter-clockwise                                   |
+| C            | Hold piece                                                 |
+| Esc / P      | Pause (Options in Versus)                                  |
+| R            | Retry (after a game, in Sprint and Ultra also when paused) |
+| Ctrl+C       | Force quit                                                 |
+| Ctrl+L       | Redraw the screen                                          |
+
+Rotating, holding and moving already work while the next piece is on its way.
 
 ## Features
 
@@ -170,37 +180,39 @@ Versus Result
 - **Next queue** preview (0-6 pieces, configurable)
 - **Ghost piece** (toggleable)
 - **Lock delay** (0-2s, configurable) with move/rotate reset (0-30 or unlimited)
-- **DAS/ARR** input handling
+- **DAS/ARR** input handling (167 ms / 33 ms)
+- **IRS/IHS** - rotate or hold the next piece before it appears
 - **Line clear animation** (toggleable)
 - **Guideline scoring** - T-Spin (Mini/Full), Back-to-Back, Combo, All Clear
 - **Guideline gravity** with level cap setting
 - **BGM & SFX** with polyphonic playback
-- **Leaderboard** - top 10 per mode, recorded only under default settings
+- **Leaderboard** - top 10 per mode, recorded only with the default goal (150 lines, 40 lines, 120s). Kept in `rustris/records.json` in the data directory of your system, on Linux `~/.local/share`; a damaged file is set aside as `records.json.bak1`
+- **Automatic pause** when you switch to another window or make this one too small. After a pause, the game goes on after a second or with the next key, in Sprint and Ultra at once
 - **LAN Versus** - P2P TCP multiplayer with protocol handshake, garbage system, dual-board rendering, rematch support
 
 ## Settings
 
 | Setting   | Modes             | Range              | Default | Description                          |
 | --------- | ----------------- | ------------------ | ------- | ------------------------------------ |
-| Level     | Marathon, Endless, Versus | 1-20       | 1       | Starting level                       |
+| Level     | Marathon, Endless | 1-20               | 1       | Starting level                       |
 | Goal      | Marathon          | 10-300 (step 10)   | 150     | Lines to clear                       |
 | Goal      | Sprint            | 10-100 (step 10)   | 40      | Lines to clear                       |
 | Time      | Ultra             | 30-300s (step 10)  | 120s    | Time limit                           |
 | Cap       | Marathon, Endless | 1-20 / INF         | 15      | Maximum level                        |
-| Next      | All               | 0-6                | 6       | Next queue preview count             |
-| Lock      | All               | 0.0-2.0s (step 0.1)| 0.5s   | Lock delay before piece locks        |
-| Reset     | All               | 0-30 / INF         | 15      | Move reset limit during lock delay   |
-| Ghost     | All               | ON / OFF           | ON      | Ghost piece visibility               |
-| Anim      | All               | ON / OFF           | ON      | Line clear animation                 |
-| Bag       | All               | ON / OFF           | ON      | 7-bag randomizer (OFF = pure random) |
-| SRS       | All               | ON / OFF           | ON      | Super Rotation System with wall kicks |
-| Hold      | All               | ON / OFF           | ON      | Hold piece                           |
+| Next      | All but Versus    | 0-6                | 6       | Next queue preview count             |
+| Lock      | All but Versus    | 0.0-2.0s (step 0.1)| 0.5s   | Lock delay before piece locks        |
+| Reset     | All but Versus    | 0-30 / INF         | 15      | Move reset limit during lock delay   |
+| Ghost     | All but Versus    | ON / OFF           | ON      | Ghost piece visibility               |
+| Anim      | All but Versus    | ON / OFF           | ON      | Line clear animation                 |
+| Bag       | All but Versus    | ON / OFF           | ON      | 7-bag randomizer (OFF = pure random) |
+| SRS       | All but Versus    | ON / OFF           | ON      | Super Rotation System with wall kicks |
+| Hold      | All but Versus    | ON / OFF           | ON      | Hold piece                           |
 | BGM       | All               | ON / OFF           | ON      | Background music                     |
 | SFX       | All               | ON / OFF           | ON      | Sound effects                        |
 
 ### Troubleshooting
 
-If the client gets `TimedOut` when joining, the host's firewall is likely blocking incoming TCP connections.
+If joining ends with "No answer" or "Host unreachable", the host's firewall is likely blocking incoming TCP connections.
 
 **Linux**
 
@@ -238,50 +250,63 @@ Replace `21711` with the actual port if you changed it.
 
 ## Project Structure
 
+The code is layered. Each layer only uses the ones above it in this list:
+
 ```
 src/
-├── main.rs              Entry point, terminal init/cleanup
+├── game/                The rules, free of I/O. Callers pass in the time and get back events
+│   ├── mod.rs           Game: state, phases (falling, clearing, garbage, entry delay), deadlines
+│   ├── control.rs       Player actions, DAS/ARR, input during the entry delay
+│   ├── movement.rs      Spawning, hold, movement, rotation (SRS), gravity, lock delay
+│   ├── scoring.rs       T-Spin detection, line clears, points, levels
+│   ├── garbage.rs       Attack table, garbage queue, cancelling
+│   ├── board.rs         Board queries, removing and inserting rows
+│   ├── piece.rs         Pieces, SRS data (rotation states, kick tables), 7-bag
+│   ├── settings.rs      Settings with their ranges, shared by menu and network
+│   ├── snapshot.rs      What the opponent gets to see of a board
+│   ├── types.rs         GameMode, Phase, Event
+│   └── tests.rs         Tests of whole games
+│
+├── terminal/            Raw mode, restoring the terminal, drawing only lines that changed
+│   ├── events.rs        Reads the input on a thread of its own
+│   ├── frame.rs         A screen as coloured lines
+│   ├── keyboard.rs      Which keys are down, as far as the terminal tells
+│   ├── signals.rs       Restores the terminal if the game gets killed
+│   └── stderr.rs        Keeps messages of sound libraries off the screen
 ├── audio/
-│   ├── mod.rs           Audio constants, module exports
-│   ├── bgm.rs           BGM note/melody data, cycle assembly
-│   ├── sfx.rs           Sfx enum, note sequences per sound effect
+│   ├── player.rs        BGM/SFX playback via rodio, never waits for the sound device
+│   ├── output.rs        Opens the sound device
 │   ├── synth.rs         Polyphonic synthesis (PolySource, SfxSource)
-│   └── player.rs        MusicPlayer: BGM/SFX playback via rodio
-├── game/
-│   ├── mod.rs           Game struct definition
-│   ├── board.rs         Construction, board queries, hold, ghost, timing
-│   ├── movement.rs      Piece movement, rotation (SRS), gravity, drop
-│   ├── scoring.rs       T-Spin detection, line clear, scoring
-│   ├── animation.rs     Line clear animation, ARE, garbage rise animation
-│   ├── types.rs         GameMode, LastMove, ClearAction, timing constants
-│   ├── piece.rs         Piece/Bag structs, SRS data (rotation states, kick tables)
-│   ├── settings.rs      Settings struct (shared by solo and versus)
-│   ├── records.rs       Leaderboard persistence (JSON via serde)
-│   ├── garbage.rs       Attack calculation, garbage queue, cancel logic
-│   └── tests.rs         Unit tests (board, piece, garbage, scoring)
-├── net/
-│   ├── mod.rs           Network module exports
-│   ├── protocol.rs      NetMessage enum, protocol version, BoardSnapshot, GarbageAttack
-│   ├── transport.rs     Connection: frame encoding/decoding, non-blocking TCP I/O, timeout/length guard
-│   ├── host.rs          LAN IP detection, TCP listener (non-blocking accept)
-│   └── client.rs        TCP connect with timeout
-├── render/
-│   ├── mod.rs           Render module exports
-│   ├── common.rs        Shared render utilities, title, piece preview
-│   ├── board.rs         Single-player board rendering
-│   ├── menus.rs         Menu/overlay rendering (pause, game over, settings, etc.)
-│   └── versus.rs        Dual-board rendering, lobby/countdown/result screens
-└── ui/
-    ├── mod.rs           UI module exports
-    ├── app.rs           Application loop, versus flow dispatch
-    ├── input.rs         Key handling, DAS/ARR, gravity, lock delay, menu helpers
-    ├── session.rs       Single-player game loop, pause, game over, records
-    ├── versus.rs        Versus game loop, lobby, handshake, countdown, garbage, rematch
-    └── menus/
-        ├── mod.rs       Menu module exports
-        ├── modes.rs     Mode select screen, records viewer
-        ├── settings.rs  Settings menu (in-game and full)
-        └── versus.rs    Versus Host/Join sub-menus with port/address input
+│   ├── bgm.rs           BGM note/melody data, cycle assembly
+│   └── sfx.rs           Sfx enum, note sequences per sound effect
+├── net/                 Never waits for the network, whatever takes time is polled
+│   ├── protocol.rs      NetMessage, protocol version, checks of received values
+│   ├── transport.rs     Connection: message framing, buffers, limits
+│   ├── handshake.rs     Exchange of version and settings
+│   ├── host.rs          Listener, LAN IP detection
+│   ├── client.rs        Connecting with a timeout
+│   └── error.rs         What can go wrong
+├── records.rs           Leaderboard file (JSON)
+│
+├── render/              Turns state into frames
+│   ├── layout.rs        What all screens share: title, boxes, key hints
+│   ├── panel.rs         Messages and menus
+│   ├── playfield.rs     Boards, next queue, hold, score, results
+│   ├── text.rs          How modes, settings, times, errors, ... are written
+│   └── palette.rs       Colours
+│
+├── ui/                  The screens
+│   ├── console.rs       Shows menus and reads the answers
+│   ├── session.rs       A running game: clock, keys and sounds around the rules
+│   ├── main_menu.rs     Main menu, leaderboard
+│   ├── settings.rs      Settings menu
+│   ├── help.rs          Controls reference
+│   ├── solo.rs          Single-player game, pause, result
+│   └── versus/
+│       ├── prompt.rs    IP and port input
+│       ├── lobby.rs     Hosting and joining
+│       └── duel.rs      Countdown, match, options, result, rematch
+└── main.rs              Entry point
 ```
 
 ## Dependencies

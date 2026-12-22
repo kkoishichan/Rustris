@@ -1,192 +1,160 @@
-use std::time::{Duration, Instant};
+#[cfg(test)]
+use std::ops::{Index, IndexMut};
 
-use crate::game::piece::*;
-use crate::game::settings::Settings;
+use super::piece::{BOARD_HEIGHT, BOARD_WIDTH, BUFFER_HEIGHT, EMPTY, GARBAGE_CELL, Piece};
 
-use super::{Game, GameMode, LastMove};
+type Row = [u8; BOARD_WIDTH];
 
-impl Game {
-    pub fn new(mode: GameMode, settings: &Settings) -> Self {
-        let start_level = match mode {
-            GameMode::Marathon | GameMode::Endless => settings.level,
-            GameMode::Sprint | GameMode::Ultra => 1,
-            GameMode::Versus => settings.level,
-        };
-        let mut bag = Bag::new(settings.bag_randomizer);
-        let current_kind = bag.next();
-        let mut next_queue = Vec::with_capacity(settings.next_count);
-        for _ in 0..settings.next_count {
-            next_queue.push(bag.next());
-        }
-        Self {
-            board: [[EMPTY; BOARD_WIDTH]; BOARD_HEIGHT],
-            current: Piece::new(current_kind),
-            next_queue,
-            hold: None,
-            hold_used: false,
-            bag,
-            score: 0,
-            lines: 0,
-            level: start_level,
-            start_level,
-            game_over: false,
-            last_move: LastMove::None,
-            combo: -1,
-            back_to_back: false,
-            last_action: None,
-            last_action_time: Instant::now(),
-            lock_delay: None,
-            line_clear_anim: None,
-            are_timer: None,
-            mode,
-            game_start: Instant::now(),
-            elapsed: Duration::ZERO,
-            cleared: false,
-            marathon_goal: settings.marathon_goal,
-            sprint_goal: settings.sprint_goal,
-            ultra_time: settings.ultra_time,
-            level_cap: settings.level_cap,
-            ghost_enabled: settings.ghost,
-            line_clear_anim_enabled: settings.line_clear_anim,
-            next_count: settings.next_count,
-            srs_enabled: settings.srs_enabled,
-            hold_enabled: settings.hold_enabled,
-            lock_delay_ms: settings.lock_delay_ms,
-            move_reset: settings.move_reset,
-            move_reset_count: 0,
-            garbage_rise_anim: None,
-        }
+/// The well. Row 0 is the top; the first `BUFFER_HEIGHT` rows are hidden above the visible field.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Board([Row; BOARD_HEIGHT]);
+
+impl Board {
+    pub fn new() -> Self {
+        Self([[EMPTY; BOARD_WIDTH]; BOARD_HEIGHT])
     }
 
-    pub(super) fn pop_next(&mut self) -> Piece {
-        if self.next_queue.is_empty() {
-            return Piece::new(self.bag.next());
-        }
-        let kind = self.next_queue.remove(0);
-        self.next_queue.push(self.bag.next());
-        Piece::new(kind)
+    fn get(&self, row: i32, col: i32) -> Option<u8> {
+        let row = self.0.get(usize::try_from(row).ok()?)?;
+        row.get(usize::try_from(col).ok()?).copied()
     }
 
-    pub(super) fn is_occupied(&self, r: i32, c: i32) -> bool {
-        if r < 0 || r >= BOARD_HEIGHT as i32 || c < 0 || c >= BOARD_WIDTH as i32 {
-            return true;
-        }
-        self.board[r as usize][c as usize] != EMPTY
+    /// Whether the cell is filled, counting everything outside the well as filled.
+    pub fn is_solid(&self, row: i32, col: i32) -> bool {
+        self.get(row, col) != Some(EMPTY)
     }
 
     pub fn fits(&self, piece: &Piece) -> bool {
-        for (r, c) in piece.cells() {
-            if c < 0 || c >= BOARD_WIDTH as i32 || r >= BOARD_HEIGHT as i32 {
-                return false;
-            }
-            if r >= 0 && self.board[r as usize][c as usize] != EMPTY {
-                return false;
-            }
-        }
-        true
+        piece
+            .cells()
+            .iter()
+            .all(|&(row, col)| match self.get(row, col) {
+                Some(cell) => cell == EMPTY,
+                // Above the well is open space; beside and below it are walls and floor.
+                None => row < 0 && (0..BOARD_WIDTH as i32).contains(&col),
+            })
     }
 
-    pub(super) fn find_full_rows(&self) -> Vec<usize> {
-        let mut rows = Vec::new();
-        for r in 0..BOARD_HEIGHT {
-            if self.board[r].iter().all(|&c| c != EMPTY) {
-                rows.push(r);
-            }
-        }
-        rows
-    }
-
-    pub(super) fn remove_rows(&mut self, rows: &[usize]) {
-        let mut new_board = [[EMPTY; BOARD_WIDTH]; BOARD_HEIGHT];
-        let mut dest = BOARD_HEIGHT - 1;
-        for src in (0..BOARD_HEIGHT).rev() {
-            if rows.contains(&src) {
-                continue;
-            }
-            new_board[dest] = self.board[src];
-            dest = dest.saturating_sub(1);
-        }
-        self.board = new_board;
-    }
-
-    pub(super) fn spawn_next(&mut self) {
-        self.current = self.pop_next();
-        self.hold_used = false;
-        self.last_move = LastMove::None;
-        self.lock_delay = None;
-        self.move_reset_count = 0;
-        if !self.fits(&self.current) {
-            self.game_over = true;
-        }
-    }
-
-    pub(super) fn is_on_ground(&self) -> bool {
-        let mut test = self.current;
-        test.row += 1;
-        !self.fits(&test)
-    }
-
-    pub fn hold_piece(&mut self) {
-        if !self.hold_enabled || self.hold_used {
-            return;
-        }
-        self.hold_used = true;
-        self.lock_delay = None;
-        let cur_kind = self.current.kind;
-        match self.hold {
-            Some(held_kind) => {
-                self.hold = Some(cur_kind);
-                self.current = Piece::new(held_kind);
-                if !self.fits(&self.current) {
-                    self.game_over = true;
-                }
-            }
-            None => {
-                self.hold = Some(cur_kind);
-                self.current = self.pop_next();
-                if !self.fits(&self.current) {
-                    self.game_over = true;
-                }
-            }
-        }
-        self.last_move = LastMove::None;
-        self.move_reset_count = 0;
-    }
-
-    pub fn ghost_row(&self) -> i32 {
-        let mut ghost = self.current;
-        loop {
-            ghost.row += 1;
-            if !self.fits(&ghost) {
-                return ghost.row - 1;
+    pub fn place(&mut self, piece: &Piece) {
+        for (row, col) in piece.cells() {
+            // A piece may stick out above the well, those cells are lost.
+            if let Ok(row) = usize::try_from(row) {
+                self.0[row][col as usize] = piece.kind as u8 + 1;
             }
         }
     }
 
-    pub fn has_blocks_in_buffer(&self) -> bool {
-        for r in 0..BUFFER_HEIGHT {
-            for c in 0..BOARD_WIDTH {
-                if self.board[r][c] != EMPTY {
-                    return true;
-                }
-            }
+    /// Indices of all complete rows, top to bottom.
+    pub fn full_rows(&self) -> Vec<usize> {
+        (0..BOARD_HEIGHT)
+            .filter(|&row| !self.0[row].contains(&EMPTY))
+            .collect()
+    }
+
+    /// Removes `rows` (top to bottom) and lets everything above them drop.
+    pub fn remove_rows(&mut self, rows: &[usize]) {
+        for &row in rows {
+            self.0.copy_within(0..row, 1);
+            self.0[0] = [EMPTY; BOARD_WIDTH];
         }
-        false
     }
 
-    pub fn update_elapsed(&mut self) {
-        self.elapsed = self.game_start.elapsed();
+    /// Whether nothing remains once `rows` are gone.
+    pub fn is_empty_without(&self, rows: &[usize]) -> bool {
+        (0..BOARD_HEIGHT).all(|row| rows.contains(&row) || self.0[row] == [EMPTY; BOARD_WIDTH])
     }
 
-    pub fn reset_game_start(&mut self) {
-        self.game_start = Instant::now() - self.elapsed;
+    /// Pushes the stack up by one garbage row with a gap at column `hole`.
+    pub fn push_garbage(&mut self, hole: usize) {
+        self.0.copy_within(1.., 0);
+        let bottom = &mut self.0[BOARD_HEIGHT - 1];
+        *bottom = [GARBAGE_CELL; BOARD_WIDTH];
+        bottom[hole] = EMPTY;
     }
 
-    pub fn time_remaining(&self) -> Option<Duration> {
-        if self.mode == GameMode::Ultra {
-            Some(Duration::from_secs(self.ultra_time as u64).saturating_sub(self.elapsed))
-        } else {
-            None
+    pub fn visible_rows(&self) -> &[Row] {
+        &self.0[BUFFER_HEIGHT..]
+    }
+
+    /// Whether anything is stacked above the visible field.
+    pub fn reaches_buffer(&self) -> bool {
+        self.0[..BUFFER_HEIGHT]
+            .iter()
+            .flatten()
+            .any(|&cell| cell != EMPTY)
+    }
+}
+
+#[cfg(test)]
+impl Index<usize> for Board {
+    type Output = Row;
+
+    fn index(&self, row: usize) -> &Row {
+        &self.0[row]
+    }
+}
+
+#[cfg(test)]
+impl IndexMut<usize> for Board {
+    fn index_mut(&mut self, row: usize) -> &mut Row {
+        &mut self.0[row]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::piece::{KIND_COUNT, KIND_I};
+
+    #[test]
+    fn pieces_fit_where_they_spawn() {
+        for kind in 0..KIND_COUNT {
+            assert!(Board::new().fits(&Piece::new(kind)));
         }
+    }
+
+    #[test]
+    fn pieces_do_not_fit_on_blocks_or_outside() {
+        let board = Board::new();
+        let piece = Piece::new(KIND_I);
+        for (row, col) in piece.cells() {
+            let mut blocked = board.clone();
+            blocked[row as usize][col as usize] = 1;
+            assert!(!blocked.fits(&piece));
+        }
+        for (row, col) in [(20, -1), (20, BOARD_WIDTH as i32), (BOARD_HEIGHT as i32, 4)] {
+            assert!(!board.fits(&Piece { row, col, ..piece }));
+        }
+        // There is no ceiling.
+        assert!(board.fits(&Piece { row: -3, ..piece }));
+    }
+
+    #[test]
+    fn garbage_pushes_the_stack_up() {
+        let mut board = Board::new();
+        board[BOARD_HEIGHT - 1][0] = 5;
+        board.push_garbage(3);
+        board.push_garbage(3);
+        assert_eq!(board[BOARD_HEIGHT - 3][0], 5);
+        let mut garbage = [GARBAGE_CELL; BOARD_WIDTH];
+        garbage[3] = EMPTY;
+        for row in [BOARD_HEIGHT - 2, BOARD_HEIGHT - 1] {
+            assert_eq!(board[row], garbage);
+        }
+    }
+
+    #[test]
+    fn removing_rows_drops_what_is_above() {
+        let mut board = Board::new();
+        for (row, cell) in [(36, 1), (37, 2), (38, 3), (39, 4)] {
+            board[row] = [cell; BOARD_WIDTH];
+        }
+        board[36][0] = EMPTY;
+        board[38][0] = EMPTY;
+        assert_eq!(board.full_rows(), [37, 39]);
+        assert!(!board.is_empty_without(&[37, 39]));
+        board.remove_rows(&[37, 39]);
+        assert_eq!((board[38][1], board[39][1]), (1, 3));
+        assert!(board.is_empty_without(&[38, 39]));
     }
 }

@@ -1,0 +1,121 @@
+//! Versus mode: finding an opponent and playing matches.
+
+mod duel;
+mod lobby;
+mod prompt;
+
+use std::io;
+use std::time::{Duration, Instant};
+
+use crossterm::event::KeyCode;
+
+pub use prompt::Address;
+
+use super::console::Console;
+use crate::audio::Sfx;
+use crate::net::NetError;
+use crate::render::{Panel, text};
+use crate::terminal::Terminal;
+
+/// How long to wait for a key before looking at the network again.
+const POLL_INTERVAL: Duration = Duration::from_millis(16);
+
+/// Where the player goes when leaving a versus screen.
+#[derive(Clone, Copy, PartialEq)]
+enum Exit {
+    VersusMenu,
+    MainMenu,
+}
+
+/// `address` is what the player has entered so far.
+pub fn run(console: &mut Console, address: &mut Address) -> io::Result<()> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Item {
+        Host,
+        Join,
+        Back,
+    }
+
+    let menu = Panel::new("VERSUS")
+        .item(Item::Host, "Host Game")
+        .item(Item::Join, "Join Game")
+        .blank()
+        .item(Item::Back, "Back")
+        .menu_keys("Esc Back");
+    let mut cursor = Item::Host;
+    loop {
+        let item = console.choose(&menu, &mut cursor, Item::Back)?;
+        if item == Item::Back {
+            console.audio.play(Sfx::MenuBack);
+            return Ok(());
+        }
+        console.audio.play(Sfx::MenuSelect);
+        let exit = match item {
+            Item::Host => lobby::host(console, address)?,
+            _ => lobby::join(console, address)?,
+        };
+        if exit == Exit::MainMenu {
+            return Ok(());
+        }
+    }
+}
+
+/// What can get in the way of finding an opponent or finishing a match.
+enum Failure {
+    /// Ends the program, like everywhere else.
+    Terminal(io::Error),
+    Peer(NetError),
+    /// The player did not want to wait any longer.
+    Cancelled,
+}
+
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        Self::Terminal(error)
+    }
+}
+
+impl From<NetError> for Failure {
+    fn from(error: NetError) -> Self {
+        Self::Peer(error)
+    }
+}
+
+/// Polls `attempt` until it returns something, `timeout` has passed or the player presses Esc.
+fn wait_for<T>(
+    terminal: &mut Terminal,
+    timeout: Duration,
+    mut attempt: impl FnMut() -> Result<Option<T>, NetError>,
+) -> Result<T, Failure> {
+    let start = Instant::now();
+    loop {
+        // This comes first, or a peer that never stops talking could lock the player in.
+        if let Some(key) = terminal.poll_key(POLL_INTERVAL)? {
+            if key.code == KeyCode::Esc {
+                return Err(Failure::Cancelled);
+            }
+        }
+        if let Some(value) = attempt()? {
+            return Ok(value);
+        }
+        if start.elapsed() >= timeout {
+            return Err(NetError::Unresponsive.into());
+        }
+    }
+}
+
+/// A titled message, with the reason if something went wrong.
+fn message<T: Copy + PartialEq>(
+    title: &str,
+    lines: &[impl AsRef<str>],
+    error: Option<NetError>,
+) -> Panel<T> {
+    let mut panel = Panel::new(title);
+    for line in lines {
+        panel = panel.text(line.as_ref());
+    }
+    match error {
+        Some(error) => panel.blank().alert(&text::net_error(error)),
+        None => panel,
+    }
+}

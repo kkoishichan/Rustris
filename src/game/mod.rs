@@ -1,57 +1,254 @@
-mod animation;
-mod board;
-mod movement;
-mod scoring;
+//! The rules of the game. Nothing in here reads a clock or does I/O: callers pass in the current
+//! game time and get back the events to react to.
 
-pub mod garbage;
-pub mod piece;
-pub mod records;
-pub mod settings;
-pub mod types;
-pub use types::*;
+mod board;
+mod control;
+mod garbage;
+mod movement;
+mod piece;
+mod scoring;
+mod settings;
+mod snapshot;
+mod types;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
-use std::time::{Duration, Instant};
+use std::collections::VecDeque;
+use std::time::Duration;
 
-use crate::game::piece::*;
+use board::Board;
+use control::{Buffered, HeldKeys};
+use garbage::GarbageQueue;
+use movement::{LastMove, LockTimer};
+use piece::{Bag, Piece};
+
+pub use control::Action;
+pub use garbage::GarbageAttack;
+pub use piece::{
+    BOARD_WIDTH, BUFFER_HEIGHT, EMPTY, GARBAGE_CELL, KIND_COUNT, PIECE_STATES, VISIBLE_HEIGHT,
+};
+pub use scoring::{ClearAction, Spin};
+pub use settings::{Setting, Settings};
+pub use snapshot::BoardSnapshot;
+pub use types::{Event, GameMode, Lock, Phase};
+
+/// Each of the three steps of the line clear animation lasts this long.
+const FLASH_STEP: Duration = Duration::from_millis(100);
+const FLASH_STEPS: u32 = 3;
+const ENTRY_DELAY: Duration = Duration::from_millis(100);
+const GARBAGE_ROW_TIME: Duration = Duration::from_millis(40);
 
 pub struct Game {
-    pub board: [[u8; BOARD_WIDTH]; BOARD_HEIGHT],
+    pub mode: GameMode,
+    pub settings: Settings,
+    pub phase: Phase,
+    board: Board,
     pub current: Piece,
-    pub next_queue: Vec<usize>,
+    pub next_queue: VecDeque<usize>,
     pub hold: Option<usize>,
     pub hold_used: bool,
-    bag: Bag,
     pub score: u32,
     pub lines: u32,
     pub level: u32,
-    pub start_level: u32,
-    pub game_over: bool,
-    pub last_move: LastMove,
-    pub combo: i32,
-    pub back_to_back: bool,
-    pub last_action: Option<ClearAction>,
-    pub last_action_time: Instant,
-    pub lock_delay: Option<Instant>,
-    pub line_clear_anim: Option<LineClearAnimation>,
-    pub are_timer: Option<Instant>,
-    pub mode: GameMode,
-    pub game_start: Instant,
-    pub elapsed: Duration,
-    pub cleared: bool,
-    pub marathon_goal: u32,
-    pub sprint_goal: u32,
-    pub ultra_time: u32,
-    pub level_cap: Option<u32>,
-    pub ghost_enabled: bool,
-    pub line_clear_anim_enabled: bool,
-    pub next_count: usize,
-    pub srs_enabled: bool,
-    pub hold_enabled: bool,
-    pub lock_delay_ms: u32,
-    pub move_reset: Option<u32>,
-    pub move_reset_count: u32,
-    pub garbage_rise_anim: Option<GarbageRiseAnimation>,
+    /// Game time as of the last `press` or `update`.
+    time: Duration,
+    /// When the line goal was reached. The clock shown to the player stops there.
+    finished_at: Option<Duration>,
+    bag: Bag,
+    last_move: LastMove,
+    lock: LockTimer,
+    last_fall: Duration,
+    held: HeldKeys,
+    buffered: Buffered,
+    /// Consecutive pieces that cleared lines.
+    streak: u32,
+    back_to_back: bool,
+    /// The latest line clear or T-spin and when it happened.
+    last_action: Option<(ClearAction, Duration)>,
+    /// Garbage waiting for the next piece that locks without clearing a line.
+    incoming: GarbageQueue,
+}
+
+impl Game {
+    pub fn new(mode: GameMode, settings: &Settings) -> Self {
+        Self::seeded(mode, settings, rand::random())
+    }
+
+    /// Games with the same seed deal the same pieces.
+    pub fn seeded(mode: GameMode, settings: &Settings, seed: u64) -> Self {
+        // Sprint and Ultra always run at level 1.
+        let level = match mode {
+            GameMode::Sprint | GameMode::Ultra => 1,
+            GameMode::Marathon | GameMode::Endless | GameMode::Versus => settings.level,
+        };
+        let mut bag = Bag::new(settings.bag_randomizer, seed);
+        let current = Piece::new(bag.next());
+        let next_queue = (0..settings.next_count).map(|_| bag.next()).collect();
+        Self {
+            mode,
+            settings: *settings,
+            phase: Phase::Falling,
+            board: Board::new(),
+            current,
+            next_queue,
+            hold: None,
+            hold_used: false,
+            score: 0,
+            lines: 0,
+            level,
+            time: Duration::ZERO,
+            finished_at: None,
+            bag,
+            last_move: LastMove::Fall,
+            lock: LockTimer::new(&current),
+            last_fall: Duration::ZERO,
+            held: HeldKeys::default(),
+            buffered: Buffered::default(),
+            streak: 0,
+            back_to_back: false,
+            last_action: None,
+            incoming: GarbageQueue::default(),
+        }
+    }
+
+    /// Advances the game to `now`.
+    pub fn update(&mut self, now: Duration) -> Vec<Event> {
+        let mut events = Vec::new();
+        self.set_time(now);
+        // One thing can lead straight to the next, like landing and locking without a lock delay.
+        while self.next_deadline().is_some_and(|due| due <= now) {
+            self.step(&mut events);
+        }
+        events
+    }
+
+    /// Does what is due in the current phase.
+    fn step(&mut self, events: &mut Vec<Event>) {
+        let now = self.time;
+        match &mut self.phase {
+            Phase::Falling => {
+                self.repeat_held_key(events);
+                if self.lock_deadline().is_some_and(|deadline| now >= deadline) {
+                    self.lock_piece(events);
+                } else {
+                    self.apply_gravity();
+                }
+            }
+            Phase::Clearing { rows, .. } => {
+                self.board.remove_rows(rows);
+                self.phase = Phase::Entry { since: now };
+            }
+            Phase::Rising {
+                holes,
+                risen,
+                since,
+            } => {
+                self.board.push_garbage(holes[*risen]);
+                *risen += 1;
+                if *risen == holes.len() {
+                    // The entry delay runs while the garbage rises.
+                    let since = *since;
+                    self.phase = if self.board.reaches_buffer() {
+                        Phase::Over
+                    } else {
+                        Phase::Entry { since }
+                    };
+                }
+            }
+            Phase::Entry { .. } => {
+                if self.cleared() {
+                    self.phase = Phase::Over;
+                } else {
+                    self.enter_next_piece(events);
+                }
+            }
+            Phase::Over => {}
+        }
+    }
+
+    /// Game time at which `update` next has something to do. Always in the future right after an
+    /// `update`, so waiting for it never turns into a busy loop.
+    pub fn next_deadline(&self) -> Option<Duration> {
+        let phase = match &self.phase {
+            Phase::Falling => [self.lock_deadline(), self.held.next_repeat()]
+                .into_iter()
+                .flatten()
+                .fold(self.next_fall(), Duration::min),
+            // Every flash is a reason to draw. `step` only gets to run after the last one.
+            Phase::Clearing { since, .. } => {
+                *since + FLASH_STEP * (self.flash_step(*since) + 1).min(FLASH_STEPS)
+            }
+            Phase::Rising { risen, since, .. } => *since + GARBAGE_ROW_TIME * (*risen as u32 + 1),
+            Phase::Entry { since } => *since + ENTRY_DELAY,
+            Phase::Over => return None,
+        };
+        Some(self.time_limit().map_or(phase, |limit| phase.min(limit)))
+    }
+
+    fn set_time(&mut self, now: Duration) {
+        self.time = now;
+        if self.time_limit().is_some_and(|limit| now >= limit) {
+            self.phase = Phase::Over;
+        }
+    }
+
+    fn flash_step(&self, since: Duration) -> u32 {
+        (self.time.saturating_sub(since).as_millis() / FLASH_STEP.as_millis()) as u32
+    }
+
+    /// Rows being cleared and the animation step (0-2) they are in.
+    pub fn flashing_rows(&self) -> Option<(&[usize], u32)> {
+        match &self.phase {
+            Phase::Clearing { rows, since } => Some((rows, self.flash_step(*since))),
+            _ => None,
+        }
+    }
+
+    pub fn receive_attack(&mut self, attack: GarbageAttack) {
+        self.incoming.push(attack);
+    }
+
+    /// Garbage that will still hit this board: queued plus not yet risen.
+    pub fn pending_garbage(&self) -> u32 {
+        let rising = match &self.phase {
+            Phase::Rising { holes, risen, .. } => holes.len() - risen,
+            _ => 0,
+        };
+        self.incoming.total_pending() + rising as u32
+    }
+
+    /// Whether the line goal of Marathon or Sprint was reached.
+    pub fn cleared(&self) -> bool {
+        self.finished_at.is_some()
+    }
+
+    /// Lines to clear in modes that end after a number of them.
+    pub fn goal(&self) -> Option<u32> {
+        match self.mode {
+            GameMode::Marathon => Some(self.settings.marathon_goal),
+            GameMode::Sprint => Some(self.settings.sprint_goal),
+            GameMode::Ultra | GameMode::Endless | GameMode::Versus => None,
+        }
+    }
+
+    fn time_limit(&self) -> Option<Duration> {
+        (self.mode == GameMode::Ultra).then(|| Duration::from_secs(self.settings.ultra_time.into()))
+    }
+
+    /// Play time. Stands still once the line goal is reached.
+    pub fn elapsed(&self) -> Duration {
+        self.finished_at.unwrap_or(self.time)
+    }
+
+    pub fn time_remaining(&self) -> Option<Duration> {
+        Some(self.time_limit()?.saturating_sub(self.time))
+    }
+
+    /// The last action, for as long as it is worth showing.
+    pub fn recent_action(&self) -> Option<&ClearAction> {
+        const SHOWN_FOR: Duration = Duration::from_secs(3);
+        let (action, at) = self.last_action.as_ref()?;
+        (self.time.saturating_sub(*at) < SHOWN_FOR).then_some(action)
+    }
 }

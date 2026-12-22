@@ -1,150 +1,214 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use crate::game::piece::*;
+use super::piece::{BOARD_HEIGHT, KICK_I, KICK_JLTSZ, KIND_I, KIND_O, Piece, kick_index};
+use super::{Game, Phase};
 
-use super::Game;
+/// Gravity acts at most 60 times a second; faster levels fall several rows at a time.
+const MIN_FALL_STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
+/// Pieces this fast (20 rows per step) reach the floor at once.
+const INSTANT_ROW_TIME: Duration = Duration::from_nanos(1_000_000_000 / 60 / 20);
+/// Gravity has peaked by this level. Far above it the guideline formula turns negative.
+const MAX_GRAVITY_LEVEL: u32 = 20;
+/// Rotation tries five positions, the last one two rows and a column away.
+const LAST_KICK: usize = 4;
+
+/// How a piece got to where it is. This decides about T-spins.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum LastMove {
+    Fall,
+    Shift,
+    Rotate {
+        /// Only the last and longest of the wall kicks made the piece fit.
+        far_kick: bool,
+    },
+}
+
+/// Countdown until a landed piece locks.
+pub(super) struct LockTimer {
+    /// Whether the piece has touched the ground.
+    landed: bool,
+    /// When the countdown started. It does not run while a kick has lifted the piece up again.
+    since: Option<Duration>,
+    /// How often shifting or rotating has restarted the countdown.
+    resets: u32,
+    /// Deepest row that any part of the piece has reached. Below it, there is a fresh countdown.
+    lowest_row: i32,
+}
+
+impl LockTimer {
+    pub fn new(piece: &Piece) -> Self {
+        Self {
+            landed: false,
+            since: None,
+            resets: 0,
+            lowest_row: piece.bottom(),
+        }
+    }
+}
 
 impl Game {
-    fn refresh_lock_delay(&mut self) {
-        if self.lock_delay.is_some() {
-            if self.is_on_ground() {
-                if self.move_reset.is_none_or(|limit| self.move_reset_count < limit) {
-                    self.lock_delay = Some(Instant::now());
-                    self.move_reset_count += 1;
-                }
-            } else {
-                self.lock_delay = None;
+    fn take_next(&mut self) -> usize {
+        let fresh = self.bag.next();
+        match self.next_queue.pop_front() {
+            Some(kind) => {
+                self.next_queue.push_back(fresh);
+                kind
             }
+            None => fresh,
         }
     }
 
-    pub fn move_piece(&mut self, dr: i32, dc: i32) -> bool {
-        let mut moved = self.current;
-        moved.row += dr;
-        moved.col += dc;
-        if self.fits(&moved) {
-            self.current = moved;
-            self.last_move = super::LastMove::Move;
-            self.refresh_lock_delay();
-            true
+    /// Puts a new piece at the top. The game is over if there is no room for it.
+    pub(super) fn spawn(&mut self, kind: usize) {
+        self.current = Piece::new(kind);
+        if !self.board.fits(&self.current) {
+            // The stack has reached the top of the visible field, but there is space above it.
+            self.current.row -= 1;
+        }
+        self.phase = if self.board.fits(&self.current) {
+            Phase::Falling
         } else {
-            false
+            Phase::Over
+        };
+        self.last_move = LastMove::Fall;
+        self.last_fall = self.time;
+        self.lock = LockTimer::new(&self.current);
+        self.notice_landing();
+    }
+
+    pub(super) fn spawn_next(&mut self) {
+        let kind = self.take_next();
+        self.hold_used = false;
+        self.spawn(kind);
+    }
+
+    pub(super) fn hold_piece(&mut self) -> bool {
+        if !self.settings.hold_enabled || self.hold_used {
+            return false;
+        }
+        let kind = match self.hold.replace(self.current.kind) {
+            Some(held) => held,
+            None => self.take_next(),
+        };
+        self.hold_used = true;
+        self.spawn(kind);
+        true
+    }
+
+    fn try_move(&mut self, target: Piece, by: LastMove) -> bool {
+        if !self.board.fits(&target) {
+            return false;
+        }
+        self.current = target;
+        self.last_move = by;
+        if target.bottom() > self.lock.lowest_row {
+            self.lock = LockTimer::new(&target);
+        } else if by != LastMove::Fall {
+            self.restart_lock_timer();
+        }
+        self.notice_landing();
+        true
+    }
+
+    /// Moving a piece that has landed restarts the countdown, as often as the settings allow. After
+    /// that it keeps running, even if a wall kick lifts the piece off the ground.
+    fn restart_lock_timer(&mut self) {
+        let resets = self.lock.resets;
+        if self.lock.landed && self.settings.move_reset.is_none_or(|limit| resets < limit) {
+            self.lock.resets += 1;
+            self.lock.since = None;
         }
     }
 
-    fn try_rotate(&mut self, new_rotation: u8) {
-        if self.current.kind == 1 {
+    /// Starts the countdown if the piece is on the ground.
+    fn notice_landing(&mut self) {
+        if self.on_ground() {
+            self.lock.landed = true;
+            self.lock.since.get_or_insert(self.time);
+        }
+    }
+
+    pub(super) fn shift(&mut self, direction: i32) -> bool {
+        self.try_move(self.current.moved(0, direction), LastMove::Shift)
+    }
+
+    pub(super) fn descend(&mut self) -> bool {
+        self.try_move(self.current.moved(1, 0), LastMove::Fall)
+    }
+
+    pub(super) fn rotate(&mut self, clockwise: bool) -> bool {
+        let piece = self.current;
+        if piece.kind == KIND_O {
+            return false;
+        }
+        let to = (piece.rotation + if clockwise { 1 } else { 3 }) % 4;
+        let kicks: &[[i32; 2]] = if !self.settings.srs_enabled {
+            &[[0, 0]]
+        } else if piece.kind == KIND_I {
+            &KICK_I[kick_index(piece.rotation, to)]
+        } else {
+            &KICK_JLTSZ[kick_index(piece.rotation, to)]
+        };
+        let turned = Piece {
+            rotation: to,
+            ..piece
+        };
+        kicks.iter().enumerate().any(|(kick, &[dc, dr])| {
+            let far_kick = kick == LAST_KICK;
+            self.try_move(turned.moved(dr, dc), LastMove::Rotate { far_kick })
+        })
+    }
+
+    fn on_ground(&self) -> bool {
+        !self.board.fits(&self.current.moved(1, 0))
+    }
+
+    /// Where the falling piece would land.
+    pub fn ghost(&self) -> Piece {
+        let mut ghost = self.current;
+        while self.board.fits(&ghost.moved(1, 0)) {
+            ghost.row += 1;
+        }
+        ghost
+    }
+
+    /// Time a piece takes to fall one row (guideline formula).
+    fn row_time(&self) -> Duration {
+        let n = f64::from(self.level.clamp(1, MAX_GRAVITY_LEVEL) - 1);
+        Duration::from_secs_f64((0.8 - n * 0.007).powf(n))
+    }
+
+    pub(super) fn next_fall(&self) -> Duration {
+        self.last_fall + self.row_time().max(MIN_FALL_STEP)
+    }
+
+    pub(super) fn apply_gravity(&mut self) {
+        if self.time < self.next_fall() {
             return;
         }
-
-        if self.srs_enabled {
-            let from = self.current.rotation;
-            let to = new_rotation;
-            let kick_table = if self.current.kind == 0 {
-                &KICK_I
-            } else {
-                &KICK_JLTSZ
-            };
-            let idx = kick_index(from, to);
-            let kicks = &kick_table[idx];
-
-            for &[dc, dr] in kicks {
-                let mut test = self.current;
-                test.rotation = to;
-                test.col += dc;
-                test.row += dr;
-                if self.fits(&test) {
-                    self.current = test;
-                    self.last_move = super::LastMove::Rotate;
-                    self.refresh_lock_delay();
-                    return;
-                }
-            }
+        let row_time = self.row_time();
+        // A program that was suspended does not make up for all of the lost time.
+        let waited = (self.time - self.last_fall).min(2 * row_time.max(MIN_FALL_STEP));
+        let rows = if row_time <= INSTANT_ROW_TIME {
+            BOARD_HEIGHT as u128
         } else {
-            let mut test = self.current;
-            test.rotation = new_rotation;
-            if self.fits(&test) {
-                self.current = test;
-                self.last_move = super::LastMove::Rotate;
-                self.refresh_lock_delay();
+            waited.as_nanos() / row_time.as_nanos()
+        };
+        self.last_fall = self.time;
+        for _ in 0..rows {
+            if !self.descend() {
+                return;
             }
         }
+        // Keep the fraction of a row that is left over, or levels above 13 fall too slowly.
+        let leftover = waited.as_nanos() % row_time.as_nanos();
+        self.last_fall -= Duration::from_nanos(leftover as u64);
     }
 
-    pub fn rotate_cw(&mut self) {
-        let new_rot = (self.current.rotation + 1) % 4;
-        self.try_rotate(new_rot);
-    }
-
-    pub fn rotate_ccw(&mut self) {
-        let new_rot = (self.current.rotation + 3) % 4;
-        self.try_rotate(new_rot);
-    }
-
-    pub fn hard_drop(&mut self) -> u32 {
-        let mut cells_dropped = 0u32;
-        while self.move_piece(1, 0) {
-            cells_dropped += 1;
-        }
-        let points = cells_dropped * 2;
-        self.score += points;
-        self.lock_delay = None;
-        self.lock_and_begin_clear();
-        points
-    }
-
-    pub fn soft_drop(&mut self) -> bool {
-        if self.move_piece(1, 0) {
-            self.score += 1;
-            true
-        } else {
-            false
-        }
-    }
-
-    pub fn tick(&mut self) {
-        let g = self.gravity();
-        if g >= 20.0 {
-            while self.move_piece(1, 0) {}
-            if self.lock_delay.is_none() {
-                self.lock_delay = Some(Instant::now());
-            }
-        } else if g >= 1.0 {
-            let rows = g.floor() as i32;
-            for _ in 0..rows {
-                if !self.move_piece(1, 0) {
-                    if self.lock_delay.is_none() {
-                        self.lock_delay = Some(Instant::now());
-                    }
-                    return;
-                }
-            }
-        } else if !self.move_piece(1, 0)
-            && self.lock_delay.is_none()
-        {
-            self.lock_delay = Some(Instant::now());
-        }
-    }
-
-    pub fn gravity(&self) -> f64 {
-        let lvl = self.level as f64;
-        let time_per_row = (0.8 - (lvl - 1.0) * 0.007).powf(lvl - 1.0);
-        let g = 1.0 / (time_per_row * 60.0);
-        g.min(20.0)
-    }
-
-    pub fn drop_interval(&self) -> Duration {
-        let g = self.gravity();
-        if g >= 1.0 {
-            Duration::from_micros(16_667)
-        } else {
-            let lvl = self.level as f64;
-            let time_per_row = (0.8 - (lvl - 1.0) * 0.007).powf(lvl - 1.0);
-            Duration::from_secs_f64(time_per_row)
-        }
-    }
-
-    pub fn lock_delay_duration(&self) -> Duration {
-        Duration::from_millis(self.lock_delay_ms as u64)
+    /// When the piece locks if nothing moves it. `None` while it is in the air.
+    pub(super) fn lock_deadline(&self) -> Option<Duration> {
+        let since = self.lock.since?;
+        let delay = Duration::from_millis(self.settings.lock_delay_ms.into());
+        self.on_ground().then_some(since + delay)
     }
 }

@@ -1,66 +1,23 @@
 use serde::{Deserialize, Serialize};
 
-use crate::game::piece::{BOARD_WIDTH, BUFFER_HEIGHT, VISIBLE_HEIGHT};
-use crate::game::settings::Settings;
-use crate::game::Game;
+use crate::game::{BOARD_WIDTH, BoardSnapshot, GarbageAttack, Settings};
 
-pub const PROTOCOL_VERSION: u8 = 1;
+pub(super) const PROTOCOL_VERSION: u8 = 1;
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct GarbageAttack {
-    pub lines: u32,
-    pub hole_column: usize,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct BoardSnapshot {
-    pub board: Vec<u8>,
-    pub current_cells: Vec<(i32, i32)>,
-    pub current_kind: usize,
-    pub score: u32,
-    pub lines: u32,
-    pub pending_garbage: u32,
-}
-
-impl BoardSnapshot {
-    pub fn from_game(game: &Game, pending_garbage: u32) -> Self {
-        let mut board = Vec::with_capacity(BOARD_WIDTH * VISIBLE_HEIGHT);
-        for row in BUFFER_HEIGHT..(BUFFER_HEIGHT + VISIBLE_HEIGHT) {
-            for col in 0..BOARD_WIDTH {
-                board.push(game.board[row][col]);
-            }
-        }
-
-        let current_cells = if game.is_animating() || game.in_are() {
-            vec![]
-        } else {
-            game.current
-                .cells()
-                .iter()
-                .map(|&(r, c)| (r - BUFFER_HEIGHT as i32, c))
-                .collect()
-        };
-
-        let current_kind = game.current.kind;
-
-        Self {
-            board,
-            current_cells,
-            current_kind,
-            score: game.score,
-            lines: game.lines,
-            pending_garbage,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+/// How the match ended for the host, who has the last word on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MatchOutcome {
     Win,
     Lose,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+impl MatchOutcome {
+    pub fn from_win(won: bool) -> Self {
+        if won { Self::Win } else { Self::Lose }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum NetMessage {
     Hello { version: u8 },
     LobbySettings(Settings),
@@ -74,4 +31,107 @@ pub enum NetMessage {
     RematchRequest,
     RematchAccept,
     Disconnect,
+}
+
+impl NetMessage {
+    /// Forces the numbers that get into the player's own game into the ranges it works with. A peer
+    /// can send anything. `BoardState` is only drawn and passed on as it is, so do not trust it.
+    pub(super) fn sanitized(self) -> Self {
+        match self {
+            Self::LobbySettings(settings) => Self::LobbySettings(settings.clamped()),
+            Self::GarbageAttack(attack) => Self::GarbageAttack(GarbageAttack {
+                hole_column: attack.hole_column.min(BOARD_WIDTH - 1),
+                ..attack
+            }),
+            other => other,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Exactly what version 1 of the protocol looks like. Changing any of this locks out players
+    /// with other releases, and calls for a new `PROTOCOL_VERSION`.
+    #[test]
+    fn the_wire_format_is_that_of_version_1() {
+        let limits = Settings {
+            level_cap: None,
+            move_reset: None,
+            ..Settings::default()
+        };
+        let snapshot = BoardSnapshot {
+            board: vec![0, 1, 8],
+            current_cells: vec![(-1, 4), (0, 5)],
+            current_kind: 2,
+            score: 1200,
+            lines: 7,
+            pending_garbage: 3,
+        };
+        let attack = GarbageAttack {
+            lines: 4,
+            hole_column: 2,
+        };
+        for (message, json) in [
+            (
+                NetMessage::Hello { version: 1 },
+                r#"{"Hello":{"version":1}}"#,
+            ),
+            (
+                NetMessage::LobbySettings(Settings::default()),
+                r#"{"LobbySettings":{"level":1,"marathon_goal":150,"sprint_goal":40,"ultra_time":120,"level_cap":15,"ghost":true,"line_clear_anim":true,"next_count":6,"bag_randomizer":true,"srs_enabled":true,"hold_enabled":true,"lock_delay_ms":500,"move_reset":15}}"#,
+            ),
+            (
+                NetMessage::LobbySettings(limits),
+                r#"{"LobbySettings":{"level":1,"marathon_goal":150,"sprint_goal":40,"ultra_time":120,"level_cap":null,"ghost":true,"line_clear_anim":true,"next_count":6,"bag_randomizer":true,"srs_enabled":true,"hold_enabled":true,"lock_delay_ms":500,"move_reset":null}}"#,
+            ),
+            (NetMessage::Ready, r#""Ready""#),
+            (NetMessage::Countdown(3), r#"{"Countdown":3}"#),
+            (NetMessage::GameStart, r#""GameStart""#),
+            (
+                NetMessage::GarbageAttack(attack),
+                r#"{"GarbageAttack":{"lines":4,"hole_column":2}}"#,
+            ),
+            (
+                NetMessage::BoardState(snapshot),
+                r#"{"BoardState":{"board":[0,1,8],"current_cells":[[-1,4],[0,5]],"current_kind":2,"score":1200,"lines":7,"pending_garbage":3}}"#,
+            ),
+            (NetMessage::PlayerDead, r#""PlayerDead""#),
+            (
+                NetMessage::MatchResult(MatchOutcome::Win),
+                r#"{"MatchResult":"Win"}"#,
+            ),
+            (
+                NetMessage::MatchResult(MatchOutcome::Lose),
+                r#"{"MatchResult":"Lose"}"#,
+            ),
+            (NetMessage::RematchRequest, r#""RematchRequest""#),
+            (NetMessage::RematchAccept, r#""RematchAccept""#),
+            (NetMessage::Disconnect, r#""Disconnect""#),
+        ] {
+            assert_eq!(serde_json::to_string(&message).unwrap(), json);
+            assert_eq!(serde_json::from_str::<NetMessage>(json).unwrap(), message);
+        }
+    }
+
+    #[test]
+    fn wild_values_are_forced_into_range() {
+        let attack = NetMessage::GarbageAttack(GarbageAttack {
+            lines: u32::MAX,
+            hole_column: usize::MAX,
+        });
+        let NetMessage::GarbageAttack(attack) = attack.sanitized() else {
+            unreachable!()
+        };
+        assert_eq!(attack.hole_column, 9);
+        let settings = NetMessage::LobbySettings(Settings {
+            next_count: usize::MAX,
+            ..Settings::default()
+        });
+        assert_eq!(
+            settings.sanitized(),
+            NetMessage::LobbySettings(Settings::default())
+        );
+    }
 }

@@ -1,6 +1,6 @@
-use crossterm::style::Color;
+use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
-use rand::Rng;
+use rand::{Rng, SeedableRng};
 
 pub const BOARD_WIDTH: usize = 10;
 pub const VISIBLE_HEIGHT: usize = 20;
@@ -9,10 +9,13 @@ pub const BUFFER_HEIGHT: usize = BOARD_HEIGHT - VISIBLE_HEIGHT;
 pub const EMPTY: u8 = 0;
 pub const GARBAGE_CELL: u8 = 8;
 pub const MAX_NEXT_COUNT: usize = 6;
+pub const KIND_COUNT: usize = 7;
+pub const KIND_I: usize = 0;
 pub const KIND_O: usize = 1;
 pub const KIND_T: usize = 2;
 
-pub const PIECE_STATES: [[[[i32; 2]; 4]; 4]; 7] = [
+/// Cells of each piece in each rotation state, as (row, column) offsets from its centre.
+pub const PIECE_STATES: [[[[i32; 2]; 4]; 4]; KIND_COUNT] = [
     // I
     [
         [[0, -1], [0, 0], [0, 1], [0, 2]],
@@ -64,19 +67,15 @@ pub const PIECE_STATES: [[[[i32; 2]; 4]; 4]; 7] = [
     ],
 ];
 
+/// Corners on the side a T points to, per rotation state.
 pub const T_FRONT_CORNERS: [[[i32; 2]; 2]; 4] = [
-    [[-1, -1], [-1, 1]],  // 0
-    [[-1, 1], [1, 1]],    // R
-    [[1, -1], [1, 1]],    // 2
-    [[-1, -1], [1, -1]],  // L
-];
-pub const T_BACK_CORNERS: [[[i32; 2]; 2]; 4] = [
-    [[1, -1], [1, 1]],    // 0
-    [[-1, -1], [1, -1]],  // R
-    [[-1, -1], [-1, 1]],  // 2
-    [[-1, 1], [1, 1]],    // L
+    [[-1, -1], [-1, 1]], // 0
+    [[-1, 1], [1, 1]],   // R
+    [[1, -1], [1, 1]],   // 2
+    [[-1, -1], [1, -1]], // L
 ];
 
+/// SRS wall kicks as (column, row) offsets, indexed by `kick_index`. Rows grow downwards.
 pub const KICK_JLTSZ: [[[i32; 2]; 5]; 8] = [
     [[0, 0], [-1, 0], [-1, -1], [0, 2], [-1, 2]],
     [[0, 0], [1, 0], [1, 1], [0, -2], [1, -2]],
@@ -113,17 +112,7 @@ pub fn kick_index(from: u8, to: u8) -> usize {
     }
 }
 
-pub const PIECE_COLORS: [Color; 7] = [
-    Color::Cyan,
-    Color::Yellow,
-    Color::Magenta,
-    Color::Green,
-    Color::Red,
-    Color::DarkYellow,
-    Color::Blue,
-];
-
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Piece {
     pub kind: usize,
     pub rotation: u8,
@@ -146,38 +135,157 @@ impl Piece {
         }
     }
 
-    pub fn blocks(&self) -> &[[i32; 2]; 4] {
-        &PIECE_STATES[self.kind][self.rotation as usize]
+    pub fn moved(self, rows: i32, cols: i32) -> Self {
+        Self {
+            row: self.row + rows,
+            col: self.col + cols,
+            ..self
+        }
     }
 
+    /// Board coordinates (row, column) of the four cells.
     pub fn cells(&self) -> [(i32, i32); 4] {
-        let mut out = [(0i32, 0i32); 4];
-        for (i, b) in self.blocks().iter().enumerate() {
-            out[i] = (self.row + b[0], self.col + b[1]);
-        }
-        out
+        PIECE_STATES[self.kind][self.rotation as usize]
+            .map(|[dr, dc]| (self.row + dr, self.col + dc))
+    }
+
+    /// Row of the lowest cell.
+    pub fn bottom(&self) -> i32 {
+        self.cells()
+            .iter()
+            .fold(self.row, |bottom, &(row, _)| bottom.max(row))
+    }
+
+    /// Like `cells`, but with rows counted from the top of the visible field.
+    pub fn visible_cells(&self) -> [(i32, i32); 4] {
+        self.cells()
+            .map(|(row, col)| (row - BUFFER_HEIGHT as i32, col))
     }
 }
 
 pub struct Bag {
     queue: Vec<usize>,
     use_bag: bool,
+    rng: StdRng,
 }
 
 impl Bag {
-    pub fn new(use_bag: bool) -> Self {
-        Self { queue: Vec::new(), use_bag }
+    pub fn new(use_bag: bool, seed: u64) -> Self {
+        Self {
+            queue: Vec::with_capacity(KIND_COUNT),
+            use_bag,
+            rng: StdRng::seed_from_u64(seed),
+        }
     }
 
     pub fn next(&mut self) -> usize {
         if !self.use_bag {
-            return rand::thread_rng().gen_range(0..7);
+            return self.rng.gen_range(0..KIND_COUNT);
         }
         if self.queue.is_empty() {
-            let mut bag = vec![0, 1, 2, 3, 4, 5, 6];
-            bag.shuffle(&mut rand::thread_rng());
-            self.queue = bag;
+            self.queue.extend(0..KIND_COUNT);
+            self.queue.shuffle(&mut self.rng);
         }
-        self.queue.pop().unwrap()
+        self.queue.pop().expect("the bag was just refilled")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tables of version 1 follow from two rules of the SRS: a state is the one before it turned
+    /// clockwise within its box, and a kick is the difference of two offsets, here (right, up).
+    #[test]
+    fn shapes_and_kicks_follow_the_srs() {
+        const JLTSZ: [[[i32; 2]; 5]; 4] = [
+            [[0, 0]; 5],
+            [[0, 0], [1, 0], [1, -1], [0, 2], [1, 2]],
+            [[0, 0]; 5],
+            [[0, 0], [-1, 0], [-1, -1], [0, 2], [-1, 2]],
+        ];
+        const I: [[[i32; 2]; 5]; 4] = [
+            [[0, 0], [-1, 0], [2, 0], [-1, 0], [2, 0]],
+            [[-1, 0], [0, 0], [0, 0], [0, 1], [0, -2]],
+            [[-1, 1], [1, 1], [-2, 1], [1, 0], [-2, 0]],
+            [[0, 1], [0, 1], [0, 1], [0, -1], [0, 2]],
+        ];
+        let sorted = |mut cells: [[i32; 2]; 4]| {
+            cells.sort_unstable();
+            cells
+        };
+        for from in 0..4 {
+            for to in [(from + 1) % 4, (from + 3) % 4] {
+                let kicks = kick_index(from as u8, to as u8);
+                for (table, offsets) in [(&KICK_JLTSZ, JLTSZ), (&KICK_I, I)] {
+                    let kick =
+                        |i: usize| [0, 1].map(|axis| offsets[from][i][axis] - offsets[to][i][axis]);
+                    let [right, up] = kick(0);
+                    let expected = [0, 1, 2, 3, 4].map(|i| [kick(i)[0] - right, up - kick(i)[1]]);
+                    assert_eq!(table[kicks], expected);
+                }
+            }
+            for (kind, states) in PIECE_STATES.iter().enumerate() {
+                let turned = states[from].map(|[row, col]| match kind {
+                    KIND_O => [row, col],
+                    KIND_I => [col, 1 - row],
+                    _ => [col, -row],
+                });
+                assert_eq!(sorted(states[(from + 1) % 4]), sorted(turned));
+            }
+        }
+        let spawn_shapes = [
+            "....####", ".##..##.", ".#..###.", ".##.##..", "##...##.", "..#.###.", "#...###.",
+        ];
+        for (kind, shape) in spawn_shapes.into_iter().enumerate() {
+            let top = if [KIND_I, KIND_O].contains(&kind) {
+                -1 + (kind == KIND_O) as i32
+            } else {
+                -1
+            };
+            let cells =
+                PIECE_STATES[kind][0].map(|[row, col]| ((row - top) * 4 + col + 1) as usize);
+            assert!(
+                (0..8).all(|i| (shape.as_bytes()[i] == b'#') == cells.contains(&i)),
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn pieces_spawn_centred_at_the_top_of_the_visible_field() {
+        for kind in 0..KIND_COUNT {
+            let piece = Piece::new(kind);
+            assert_eq!(piece.rotation, 0);
+            assert_eq!(piece.col, BOARD_WIDTH as i32 / 2 - 1);
+            let lowest = piece.cells().map(|(row, _)| row).into_iter().max();
+            assert_eq!(lowest, Some(BUFFER_HEIGHT as i32));
+        }
+    }
+
+    #[test]
+    fn a_bag_deals_every_piece_once() {
+        let mut bag = Bag::new(true, 1);
+        for _ in 0..3 {
+            let mut dealt: Vec<_> = (0..KIND_COUNT).map(|_| bag.next()).collect();
+            dealt.sort_unstable();
+            assert_eq!(dealt, (0..KIND_COUNT).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn without_the_bag_pieces_are_random() {
+        let mut bag = Bag::new(false, 1);
+        let dealt: Vec<_> = (0..500).map(|_| bag.next()).collect();
+        assert!((0..KIND_COUNT).all(|kind| dealt.contains(&kind)));
+        assert!(dealt.iter().all(|&kind| kind < KIND_COUNT));
+    }
+
+    #[test]
+    fn bags_differ_from_each_other() {
+        let mut bag = Bag::new(true, 1);
+        let mut deal = || [0; KIND_COUNT].map(|_| bag.next());
+        let first = deal();
+        assert!((0..10).any(|_| deal() != first));
     }
 }
