@@ -18,8 +18,8 @@ const BLUE: Color = Color::AnsiValue(33);
 
 /// The colours of the pieces I, O, T, S, Z, L and J.
 pub const PIECES: [Color; KIND_COUNT] = [CYAN, YELLOW, PURPLE, GREEN, RED, ORANGE, BLUE];
-/// The colours of the letters in the title.
-pub const TITLE: [Color; 6] = [RED, ORANGE, YELLOW, GREEN, BLUE, PURPLE];
+/// The colours of the letters in the title: one for each kind of piece, as in a rainbow.
+pub const TITLE: [Color; KIND_COUNT] = [RED, ORANGE, YELLOW, GREEN, CYAN, BLUE, PURPLE];
 
 /// Where the player should look: the cursor, and good news.
 pub const ACCENT: Color = Color::AnsiValue(172);
@@ -27,3 +27,13 @@ pub const ACCENT: Color = Color::AnsiValue(172);
 pub const ALERT: Color = Color::AnsiValue(196);
 /// Whatever is good to know but should not stand out.
 pub const MUTED: Color = Color::AnsiValue(244);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_kind_of_piece_has_its_colour_in_the_title() {
+        assert!(PIECES.iter().all(|color| TITLE.contains(color)));
+    }
+}

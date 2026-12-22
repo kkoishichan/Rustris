@@ -19,5 +19,7 @@ pub fn run(console: &mut Console) -> io::Result<()> {
     for (key, action) in KEYS {
         page = page.pair(key, action);
     }
-    console.read(page)
+    // Players who want to meet should have the same one.
+    let version = concat!("Rustris ", env!("CARGO_PKG_VERSION"));
+    console.read(page.blank().muted(version))
 }

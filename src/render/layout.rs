@@ -11,50 +11,42 @@ const LEFT_WIDTH: usize = 12;
 /// Width of the area right of the box. There is room for a panel.
 const SIDE_WIDTH: usize = PANEL_WIDTH;
 
-const TITLE_WIDTH: usize = 38;
-const TITLE: [[&str; 6]; 6] = [
-    [
-        "██████╗",
-        "╚═██╔═╝",
-        "  ██║  ",
-        "  ██║  ",
-        "  ██║  ",
-        "  ╚═╝  ",
-    ],
-    [
-        "██████╗",
-        "██╔═══╝",
-        "█████╗ ",
-        "██╔══╝ ",
-        "██████╗",
-        "╚═════╝",
-    ],
-    [
-        "██████╗",
-        "╚═██╔═╝",
-        "  ██║  ",
-        "  ██║  ",
-        "  ██║  ",
-        "  ╚═╝  ",
-    ],
-    [
+const TITLE: [[&str; 6]; 7] = {
+    let r = [
         "█████╗ ",
         "██╔═██╗",
         "█████╔╝",
         "██╔═██╗",
         "██║ ██║",
         "╚═╝ ╚═╝",
-    ],
-    ["██╗", "██║", "██║", "██║", "██║", "╚═╝"],
-    [
+    ];
+    let u = [
+        "██╗ ██╗",
+        "██║ ██║",
+        "██║ ██║",
+        "██║ ██║",
+        "╚████╔╝",
+        " ╚═══╝ ",
+    ];
+    let s = [
         " █████╗",
         "██╔═══╝",
         "╚████╗ ",
         " ╚══██╗",
         "█████╔╝",
         "╚════╝ ",
-    ],
-];
+    ];
+    let t = [
+        "██████╗",
+        "╚═██╔═╝",
+        "  ██║  ",
+        "  ██║  ",
+        "  ██║  ",
+        "  ╚═╝  ",
+    ];
+    let i = ["██╗", "██║", "██║", "██║", "██║", "╚═╝"];
+    [r, u, s, t, r, i, s]
+};
 
 /// Draws one row of an area. Whatever it leaves out stays blank.
 pub type DrawRow<'a> = Box<dyn Fn(&mut Frame, usize) + 'a>;
@@ -99,7 +91,7 @@ impl Screen<'_> {
             None => LEFT_WIDTH + first / 2,
         };
 
-        draw_title(frame, frame.center - TITLE_WIDTH / 2);
+        draw_title(frame);
         frame.header = frame.line_count();
         self.draw_line(frame, Line::Top);
         for row in 0..VISIBLE_HEIGHT {
@@ -127,9 +119,10 @@ impl Screen<'_> {
     }
 }
 
-fn draw_title(frame: &mut Frame, indent: usize) {
+fn draw_title(frame: &mut Frame) {
+    let width: usize = TITLE.iter().map(|letter| letter[0].chars().count()).sum();
     for row in 0..6 {
-        frame.space(indent);
+        frame.space(frame.center - width / 2);
         for (letter, color) in TITLE.iter().zip(palette::TITLE) {
             frame.put_colored(letter[row], color);
         }

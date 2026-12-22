@@ -70,7 +70,7 @@ Play 1v1 over a local network. One player hosts, the other joins.
 
 Start the game and select **Versus** mode from the menu. One player selects **Host Game** and confirms the port. The lobby screen then shows the host's LAN IP (if not, look it up in the network settings of your system). The other player selects **Join Game** and enters this IP; the port only needs to be changed if the host has done so. The terminal bell calls players back from another window when somebody joins or wants a rematch.
 
-Both players should use the same version; it is shown at the top of the main menu. Versions from 0.6.2 on can play with each other, but up to 0.6.4 a player who has cleared a line is not hit by garbage any more.
+Both players should use the same version; it is shown on the Help page. Versions from 0.6.2 on can play with each other, but up to 0.6.4 a player who has cleared a line is not hit by garbage any more.
 
 ### Garbage System
 
@@ -114,7 +114,7 @@ Main Menu
 ├── Settings          → Settings (mode-specific + audio), Restore defaults
 │   └── Advanced      → Timing, randomizer, rotation, held keys
 ├── Records           → Leaderboard (Left/Right to switch mode)
-├── Help              → Controls reference
+├── Help              → Controls reference, version
 └── Quit              → Exit
 
 Versus Menu

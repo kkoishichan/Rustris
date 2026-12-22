@@ -27,7 +27,7 @@ pub fn run(console: &mut Console) -> io::Result<()> {
     let mut cursor = Item::Start;
     let mut address = None;
     loop {
-        let menu = Panel::new(concat!("RUSTRIS ", env!("CARGO_PKG_VERSION")))
+        let menu = Panel::new("MAIN MENU")
             .text(&text::mode_choice(mode))
             .muted(&text::objective(mode, &console.settings))
             .blank()
