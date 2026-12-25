@@ -9,11 +9,12 @@ use crate::game::{Game, GameMode, Setting, Settings};
 
 pub const MAX_RECORDS: usize = 10;
 /// The modes that have a leaderboard.
-pub const RANKED_MODES: [GameMode; 4] = [
+pub const RANKED_MODES: [GameMode; 5] = [
     GameMode::Marathon,
     GameMode::Sprint,
     GameMode::Ultra,
     GameMode::Endless,
+    GameMode::Challenge,
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -34,6 +35,8 @@ pub struct Records {
     ultra: Vec<ScoreRecord>,
     #[serde(default)]
     endless: Vec<ScoreRecord>,
+    #[serde(default)]
+    challenge: Vec<ScoreRecord>,
 }
 
 /// How a game that made it into the leaderboard did.
@@ -84,6 +87,7 @@ impl Records {
             GameMode::Sprint => &self.sprint,
             GameMode::Ultra => &self.ultra,
             GameMode::Endless => &self.endless,
+            GameMode::Challenge => &self.challenge,
             GameMode::Zen | GameMode::Versus => &[],
         }
     }
@@ -125,6 +129,7 @@ impl Records {
             GameMode::Sprint => &mut self.sprint,
             GameMode::Ultra => &mut self.ultra,
             GameMode::Endless => &mut self.endless,
+            GameMode::Challenge => &mut self.challenge,
             GameMode::Zen | GameMode::Versus => return None,
         };
         let beats = |other: &ScoreRecord| {
@@ -234,6 +239,7 @@ mod tests {
                 GameMode::Sprint => &[Level, LevelCap, MarathonGoal, UltraTime],
                 GameMode::Ultra => &[Level, LevelCap, MarathonGoal, SprintGoal],
                 GameMode::Endless => &[MarathonGoal, SprintGoal, UltraTime],
+                GameMode::Challenge => &[LevelCap, MarathonGoal, SprintGoal, UltraTime],
                 GameMode::Zen | GameMode::Versus => {
                     assert!(!is_ranked(mode, &Settings::default()));
                     continue;
@@ -314,6 +320,9 @@ mod tests {
         .unwrap();
         let records: Records = load(&dir.file());
         assert_eq!(scores(&records, GameMode::Marathon), [7]);
+        for new in [GameMode::Endless, GameMode::Challenge] {
+            assert!(records.list(new).is_empty());
+        }
     }
 
     #[test]

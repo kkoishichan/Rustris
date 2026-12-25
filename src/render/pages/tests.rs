@@ -9,7 +9,9 @@ use crate::game::{BoardSnapshot, ClearAction, Game, GameMode, GarbageAttack, Set
 use crate::render::board::{Cell, blocks_of, columns_of};
 use crate::render::news;
 use crate::render::surface::Board;
-use crate::render::tests::{IN_A_MATCH, duel, playing, quiet_game, resting, show_all};
+use crate::render::tests::{
+    IN_A_MATCH, after_play, duel, in_play, playing, quiet_game, resting, show_all,
+};
 use crate::render::{Duel, Ending, MainMenu, Panel, Tone, Value, text};
 use crate::storage::ScoreRecord;
 
@@ -312,11 +314,6 @@ pub fn assert_tidy(screen: &Screen) {
 /// Large and small letters, and a window for each of them.
 const FONTS: [(Font, (usize, usize)); 2] = [(Font::Plain, (80, 30)), (Font::Small, (251, 63))];
 
-const WAITING: SoloState = SoloState::Playing {
-    is_waiting: true,
-    keys: "",
-};
-
 #[test]
 fn every_page_is_tidy() {
     show_all(&[1], assert_tidy);
@@ -344,17 +341,14 @@ fn whatever_is_called_out_can_be_read() {
                 combo: 12,
                 all_clear,
                 points: 123_456,
-                sent: if mode == GameMode::Versus { 12 } else { 0 },
+                sent: if mode.is_match() { 12 } else { 0 },
             };
             let mut game = after(mode, action);
             game.hold = Some(0);
             game.update(Duration::from_millis(800));
             let opponent = game.snapshot();
             let duel = duel(&game, &opponent);
-            let screen = match mode {
-                GameMode::Versus => Screen::Duel(&duel, IN_A_MATCH),
-                _ => playing(&game),
-            };
+            let screen = in_play(&duel, false, "");
             assert_tidy(&screen);
             for size in [(80, 24), (100, 34), (120, 30), (160, 50), (200, 60)] {
                 let sketch = Sketch::of(&screen, size);
@@ -376,6 +370,29 @@ fn whatever_is_called_out_can_be_read() {
 }
 
 /// It goes with nothing else on the screen.
+#[test]
+fn a_new_opponent_is_called_out() {
+    let mut game = quiet_game(GameMode::Challenge);
+    game.beat_opponent();
+    let now = game.elapsed() + Duration::from_millis(800);
+    game.update(now);
+    let opponent = game.snapshot();
+    let duel = duel(&game, &opponent);
+    for size in [
+        (34, 23),
+        (70, 30),
+        (80, 24),
+        (100, 34),
+        (160, 50),
+        (251, 63),
+    ] {
+        let sketch = Sketch::of(&in_play(&duel, false, ""), size);
+        // Beside a board, there may only be room for one word in a line.
+        let is_there = sketch.shows("LEVEL 2") || sketch.shows("LEVEL");
+        assert!(is_there, "in {size:?}");
+    }
+}
+
 #[test]
 fn the_font_of_the_terminal_is_only_for_small_windows() {
     show_all(&[1], |screen| {
@@ -492,8 +509,12 @@ fn every_page_tells_the_keys() {
         for size in [(34, 23), (60, 24), (80, 24), (190, 48), (251, 63)] {
             let sketch = Sketch::of(screen, size);
             let (last, _) = sketch.texts().pop().unwrap();
-            let is_known = matches!(screen, Screen::Solo(game, SoloState::Playing { .. })
-                if game.last_drop().is_some());
+            let player = match screen {
+                Screen::Solo(game, SoloState::Playing { .. }) => Some(*game),
+                Screen::Duel(duel, DuelState::Playing { .. }) => Some(duel.game),
+                _ => None,
+            };
+            let is_known = player.is_some_and(|game| game.last_drop().is_some());
             // The first page of all shows no more than what there is to choose, if it can do that in
             // letters of our own.
             let is_poster = matches!(screen, Screen::Main(..)) && size.0 >= 160;
@@ -556,6 +577,48 @@ fn every_mode_shows_the_numbers_that_matter() {
     }
 }
 
+/// There is only one, and the opponent is as good as the level says.
+#[test]
+fn a_match_against_a_bot_is_about_points() {
+    let mut game = quiet_game(GameMode::Challenge);
+    (game.score, game.level, game.lines) = (1_312_480, 20, 240);
+    let opponent = game.snapshot();
+    let duel = duel(&game, &opponent);
+    let menu = Panel::new("GAME OVER").item((), "Retry");
+    let screens = [
+        in_play(&duel, false, ""),
+        after_play(&duel, Ending::Lost, menu.at(())),
+    ];
+    for screen in &screens {
+        for size in [(80, 24), (100, 34), (120, 40), (160, 50), (251, 63)] {
+            let sketch = Sketch::of(screen, size);
+            let [player, points, opponent] =
+                ["You", "1,312,480", "Level 20"].map(|text| sketch.place_of(text));
+            // Half a row is nothing in the font of the terminal.
+            assert_eq!(player.y, opponent.y, "{size:?}");
+            assert!((player.y.end - points.y.end).abs() <= 1, "{size:?}");
+            let middle = points.x.start + points.x.end;
+            assert!((middle - 2 * size.0 as i32).abs() <= 2, "{size:?}");
+        }
+    }
+    // Where there is no room for the opponent, the numbers are those of a game for one.
+    let [playing, over] = &screens;
+    for (screen, size, texts) in [
+        (playing, (34, 23), &["1,312,480", "Level 20  Lines 240"][..]),
+        (
+            playing,
+            (70, 30),
+            &["1,312,480", "Level", "20", "Lines", "240"],
+        ),
+        (over, (34, 23), &["1,312,480", "Level 20   240 lines"]),
+    ] {
+        let sketch = Sketch::of(screen, size);
+        for text in texts {
+            assert!(sketch.shows(text), "{text} in {size:?}");
+        }
+    }
+}
+
 #[test]
 fn the_floor_shows_how_far_a_game_has_come() {
     for (mode, expected) in [
@@ -570,66 +633,67 @@ fn the_floor_shows_how_far_a_game_has_come() {
     }
 }
 
-/// Until the player presses a key, there has to be a reason why nothing moves.
+/// Until the player presses a key, there has to be a reason why nothing moves. After a pause, it is not
+/// behind the pieces.
 #[test]
 fn every_window_tells_that_a_game_waits() {
-    let game = quiet_game(GameMode::Marathon);
-    for (width, height) in [(34, 23), (80, 24), (100, 50), (251, 63)] {
-        let word = |screen: &Screen| {
-            let sketch = Sketch::of(screen, (width, height));
-            sketch.board().0.map(str::to_string)
-        };
-        let waiting = Screen::Solo(&game, WAITING);
-        let sketch = Sketch::of(&waiting, (width, height));
-        assert!(word(&waiting).as_deref() == Some("READY") || sketch.shows("READY"));
-        assert_eq!(word(&playing(&game)), None);
+    for mode in [GameMode::Marathon, GameMode::Challenge] {
+        let new = Game::new(mode, &Settings::default());
+        for (game, is_new) in [(new, true), (quiet_game(mode), false)] {
+            let opponent = game.snapshot();
+            let duel = duel(&game, &opponent);
+            for size in [(34, 23), (80, 24), (100, 50), (251, 63)] {
+                let words = |is_waiting| {
+                    let sketch = Sketch::of(&in_play(&duel, is_waiting, ""), size);
+                    let word = sketch.board().0.map(str::to_string);
+                    (word, sketch.shows("READY"))
+                };
+                let ready = is_new.then(|| "READY".to_string());
+                assert_eq!(words(true), (ready, !is_new), "{mode:?} in {size:?}");
+                let go = is_new.then(|| "GO!".to_string());
+                assert_eq!(words(false), (go, false), "{mode:?} in {size:?}");
+            }
+        }
     }
 }
 
 /// While somebody plays, new points are counted one by one. That must not be the last word.
 #[test]
 fn a_game_that_has_ended_shows_all_points() {
-    let mut game = Game::new(GameMode::Marathon, &Settings::default());
-    clear_first_line(&mut game);
-    assert_eq!(
-        (game.score, game.last_action().unwrap().1),
-        (214, Duration::ZERO)
-    );
-    let result = Panel::toned("GAME OVER", Tone::Alert).item((), "Retry");
-    let menu = result.at(());
-    for (state, expected) in [
-        (
-            SoloState::Over {
-                ending: Ending::Lost,
-                menu,
-            },
-            "214",
-        ),
-        (WAITING, "214"),
-        (
-            SoloState::Playing {
-                is_waiting: false,
-                keys: "",
-            },
-            "164",
-        ),
-    ] {
-        let sketch = Sketch::of(&Screen::Solo(&game, state), (251, 63));
-        assert!(sketch.shows(expected), "{expected}");
+    for mode in [GameMode::Marathon, GameMode::Challenge] {
+        let mut game = Game::new(mode, &Settings::default());
+        clear_first_line(&mut game);
+        assert_eq!(
+            (game.score, game.last_action().unwrap().1),
+            (214, Duration::ZERO)
+        );
+        let opponent = game.snapshot();
+        let duel = duel(&game, &opponent);
+        let result = Panel::toned("GAME OVER", Tone::Alert).item((), "Retry");
+        for (screen, expected) in [
+            (after_play(&duel, Ending::Lost, result.at(())), "214"),
+            (in_play(&duel, true, ""), "214"),
+            (in_play(&duel, false, ""), "164"),
+        ] {
+            let sketch = Sketch::of(&screen, (251, 63));
+            assert!(sketch.shows(expected), "{expected} in {mode:?}");
+        }
     }
 }
 
 /// Nobody can think about the next move while the game stands still.
 #[test]
 fn a_pause_hides_all_pieces() {
-    let game = quiet_game(GameMode::Marathon);
-    let menu = Panel::new("PAUSED").item((), "Resume");
-    let screen = Screen::Solo(&game, SoloState::Paused(menu.at(())));
-    for (_, size) in FONTS {
-        let sketch = Sketch::of(&screen, size);
-        assert!(sketch.figures().is_empty());
-        for text in ["PAUSED", "Resume", "214"] {
-            assert!(sketch.shows(text), "{text} in {size:?}");
+    for mode in [GameMode::Marathon, GameMode::Challenge] {
+        let game = quiet_game(mode);
+        let menu = Panel::new("PAUSED").item((), "Resume");
+        let screen = Screen::Solo(&game, SoloState::Paused(menu.at(())));
+        for (_, size) in FONTS {
+            let sketch = Sketch::of(&screen, size);
+            assert!(sketch.figures().is_empty());
+            for text in ["PAUSED", "Resume", "214"] {
+                assert!(sketch.shows(text), "{text} in {size:?} of {mode:?}");
+            }
         }
     }
 }
@@ -694,7 +758,7 @@ fn a_match_is_its_own_mirror_image() {
     let duel = Duel {
         game: &game,
         opponent: Some(&opponent),
-        wins: [3, 3],
+        wins: Some([3, 3]),
     };
     for (width, height) in WIDTHS
         .into_iter()

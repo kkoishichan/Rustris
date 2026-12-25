@@ -144,13 +144,18 @@ impl Session {
 
     /// How long nothing happens unless a key is pressed. `None` once the game is over.
     pub fn idle_time(&self) -> Option<Duration> {
-        let due = self.started + self.game.next_deadline()?;
+        let due = self.game.next_deadline()?;
+        Some(self.time_until(due))
+    }
+
+    /// How long it takes until this game time, or until time does not stand still any more.
+    pub fn time_until(&self, due: Duration) -> Duration {
         let next = if self.is_waiting() {
             self.ready_at()
         } else {
-            due
+            self.started + due
         };
-        Some(next.saturating_duration_since(Instant::now()))
+        next.saturating_duration_since(Instant::now())
     }
 }
 
@@ -276,6 +281,23 @@ mod tests {
         session.started -= READY_TIME;
         assert!(!session.is_waiting());
         assert!(session.now() > at);
+    }
+
+    /// An opponent has deadlines of its own.
+    #[test]
+    fn everything_goes_by_the_clock_of_the_game() {
+        let [soon, later] = [1, 100_000].map(Duration::from_secs);
+        let mut session = session();
+        session.started -= later / 2;
+        assert_eq!(session.time_until(soon), Duration::ZERO);
+        let left = session.time_until(later);
+        assert!(left <= later / 2 && left > later / 3, "{left:?}");
+        // Nothing happens before the game goes on.
+        session.pause();
+        session.resume();
+        for due in [soon, later] {
+            assert!(session.time_until(due) <= READY_TIME);
+        }
     }
 
     #[test]

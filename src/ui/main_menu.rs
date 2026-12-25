@@ -172,7 +172,9 @@ mod tests {
     fn the_menu_tells_which_modes_are_ranked() {
         let line = |mode, settings: &Settings| best_result(&Records::default(), mode, settings);
         let changed = with_changed(Setting::Level);
-        assert_eq!(line(GameMode::Marathon, &changed), "Unranked settings");
+        for mode in [GameMode::Marathon, GameMode::Challenge] {
+            assert_eq!(line(mode, &changed), "Unranked settings");
+        }
         // Sprints always start at level 1.
         for (mode, settings) in [
             (GameMode::Marathon, Settings::default()),

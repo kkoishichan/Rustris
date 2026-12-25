@@ -14,8 +14,8 @@ use crate::render::board::{Cell, Field};
 use crate::render::letters::{Font, quarters};
 use crate::render::pages::tests::{Area, Sketch, Thing};
 use crate::render::surface::Ink;
-use crate::render::tests::{IN_A_MATCH, duel, playing, quiet_game, resting, show_all};
-use crate::render::{MainMenu, Panel};
+use crate::render::tests::{IN_A_MATCH, duel, in_play, playing, quiet_game, resting, show_all};
+use crate::render::{MainMenu, Panel, Tone};
 
 /// A window for every size of blocks and letters.
 const SIZES: [(usize, usize); 4] = [(80, 24), (120, 40), (160, 50), (200, 60)];
@@ -98,30 +98,34 @@ fn contrasts_of(frame: &mut Frame, text: &str, font: Font, area: &Area) -> Vec<f
 }
 
 /// The landscape goes on behind everything, but no words may get lost in it.
+fn lost_words(screen: &Screen, size: (usize, usize)) -> Vec<String> {
+    let mut frame = draw_at_rest(screen, size);
+    let mut flaws = Vec::new();
+    for (thing, area) in Sketch::of(screen, size).things {
+        let Thing::Text(text, font, ink) = thing else {
+            continue;
+        };
+        let contrasts = contrasts_of(&mut frame, &text, font, &area);
+        let mean = contrasts.iter().sum::<f32>() / contrasts.len() as f32;
+        let least = match ink {
+            Ink::Normal | Ink::Accent => 3.0,
+            Ink::Muted | Ink::Quiet | Ink::Alert => 2.4,
+        };
+        let lowest = contrasts.iter().copied().fold(f32::MAX, f32::min);
+        if mean <= least || lowest <= 2.2 {
+            flaws.push(format!(
+                "{text}: {mean:.2}, at worst {lowest:.2} in {size:?}"
+            ));
+        }
+    }
+    flaws
+}
+
 #[test]
 fn everything_can_be_read_at_every_hour() {
     let check = |size: (usize, usize), levels: &[u32]| {
         let mut flaws = Vec::new();
-        show_all(levels, |screen| {
-            let mut frame = draw_at_rest(screen, size);
-            for (thing, area) in Sketch::of(screen, size).things {
-                let Thing::Text(text, font, ink) = thing else {
-                    continue;
-                };
-                let contrasts = contrasts_of(&mut frame, &text, font, &area);
-                let mean = contrasts.iter().sum::<f32>() / contrasts.len() as f32;
-                let least = match ink {
-                    Ink::Normal | Ink::Accent => 3.0,
-                    Ink::Muted | Ink::Quiet | Ink::Alert => 2.4,
-                };
-                let lowest = contrasts.iter().copied().fold(f32::MAX, f32::min);
-                if mean <= least || lowest <= 2.2 {
-                    flaws.push(format!(
-                        "{text}: {mean:.2}, at worst {lowest:.2} in {size:?}"
-                    ));
-                }
-            }
-        });
+        show_all(levels, |screen| flaws.extend(lost_words(screen, size)));
         flaws
     };
     let hours: Vec<u32> = (1..=15).collect();
@@ -144,10 +148,9 @@ fn everything_can_be_read_at_every_hour() {
     assert!(flaws.is_empty(), "{}", flaws.join("\n"));
 }
 
-/// Not even the sun gets in the way of what is called out.
-#[test]
-fn news_can_be_read_in_front_of_the_sun() {
-    let action = ClearAction {
+/// There is nothing that more could be said about.
+fn great_action() -> ClearAction {
+    ClearAction {
         lines: 2,
         spin: Spin::Full,
         back_to_back: true,
@@ -155,9 +158,111 @@ fn news_can_be_read_in_front_of_the_sun() {
         all_clear: false,
         points: 1200,
         sent: 0,
+    }
+}
+
+/// The moon rises right behind all that there is to read between the boards.
+#[test]
+fn matches_with_bots_can_be_read_at_every_level() {
+    let verdict = Panel::toned("GAME OVER", Tone::Alert)
+        .text("10th place")
+        .muted("Best 1,312,480")
+        .blank()
+        .item(0, "Retry")
+        .item(1, "Menu")
+        .menu_keys("R Retry   Esc Menu");
+    let action = ClearAction {
+        sent: 4,
+        ..great_action()
     };
+    for level in 1..=duel::MOON_STEPS {
+        let mut game = after(GameMode::Challenge, action.clone());
+        game.level = level;
+        game.update(Duration::from_secs(1));
+        let opponent = game.snapshot();
+        let duel = duel(&game, &opponent);
+        for size in [SIZES[0], SIZES[2]] {
+            let (won, menu) = (false, verdict.at(0));
+            for state in [IN_A_MATCH, DuelState::Over { won, menu }] {
+                let flaws = lost_words(&Screen::Duel(&duel, state), size);
+                assert!(flaws.is_empty(), "level {level}: {}", flaws.join("\n"));
+            }
+        }
+    }
+}
+
+/// Which pixels of the lights of the palace can be seen, and how many there are behind everything.
+fn lights(screen: &Screen, size: (usize, usize)) -> (Vec<(i32, i32)>, usize) {
+    let window = (size.0 as i32, size.1 as i32);
+    let dark = landscape(screen, window, None).paint(window, 0, &[]);
+    let mut lit = dark.picture.clone();
+    dark.light_stars(&mut lit, &[]);
+    let pixels = (0..2 * window.1).flat_map(|y| (0..window.0).map(move |x| (x, y)));
+    let is_light = |(x, y): &(i32, i32)| lit.color_at(*x, *y) != dark.picture.color_at(*x, *y);
+    let mut lights: Vec<_> = pixels.filter(is_light).collect();
+    let count = lights.len();
+    let mut frame = draw_at_rest(screen, size);
+    lights.retain(|&(x, y)| color_at(&mut frame, (2 * x, y)) == lit.color_at(x, y));
+    (lights, count)
+}
+
+/// Pieces come close to them, but each of them stands for a bot that has been beaten.
+#[test]
+fn lights_of_the_palace_can_be_seen_during_a_match() {
+    let settings = Settings {
+        level: 20,
+        ..Settings::default()
+    };
+    for seed in 0..5 {
+        let mut game = Game::seeded(GameMode::Challenge, &settings, seed);
+        // Until nothing is called out any more.
+        game.update(Duration::from_secs(5));
+        let opponent = game.snapshot();
+        let duel = duel(&game, &opponent);
+        for (size, least) in [((100, 34), 0.6), ((160, 50), 0.8), ((251, 63), 1.0)] {
+            let (seen, count) = lights(&Screen::Duel(&duel, IN_A_MATCH), size);
+            let part = seen.len() as f32 / count as f32;
+            assert!(part >= least, "{part} in {size:?}");
+        }
+    }
+}
+
+/// There, they would look like points.
+#[test]
+fn no_light_of_the_palace_is_close_to_a_word() {
+    let tetris = ClearAction {
+        lines: 4,
+        spin: Spin::None,
+        ..great_action()
+    };
+    for action in [tetris, great_action()] {
+        let mut game = after(GameMode::Challenge, action);
+        game.level = 20;
+        // Until all letters are there.
+        game.update(Duration::from_secs(1));
+        let opponent = game.snapshot();
+        let duel = duel(&game, &opponent);
+        let screen = Screen::Duel(&duel, IN_A_MATCH);
+        for size in [(100, 34), (160, 50), (251, 63)] {
+            let (lights, _) = lights(&screen, size);
+            for (thing, Area { x, y }) in Sketch::of(&screen, size).things {
+                let Thing::Text(text, ..) = thing else {
+                    continue;
+                };
+                // Not every letter reaches the edges of a text.
+                let (columns, rows) = (x.start / 2 - 6..x.end / 2 + 6, y.start - 2..y.end + 2);
+                let is_close = |(x, y): &(i32, i32)| columns.contains(x) && rows.contains(y);
+                assert!(!lights.iter().any(is_close), "{text} in {size:?}");
+            }
+        }
+    }
+}
+
+/// Not even the sun gets in the way of what is called out.
+#[test]
+fn news_can_be_read_in_front_of_the_sun() {
     let check = |mode, level, lines| {
-        let mut game = after(mode, action.clone());
+        let mut game = after(mode, great_action());
         (game.level, game.lines) = (level, lines);
         game.update(Duration::from_secs(1));
         for size in [SIZES[0], SIZES[2]] {
@@ -191,12 +296,9 @@ fn pieces_stand_out_from_the_glass() {
         game.level = level;
         let opponent = game.snapshot();
         let duel = duel(&game, &opponent);
-        let screen = match mode {
-            GameMode::Versus => Screen::Duel(&duel, IN_A_MATCH),
-            _ => playing(&game),
-        };
+        let screen = in_play(&duel, false, "");
         let whole = (size.0 as i32, 2 * size.1 as i32);
-        let (x, y, scale) = if mode == GameMode::Versus {
+        let (x, y, scale) = if mode.is_match() {
             let room = pages::duel::Room::new(whole);
             (room.boards[0], room.y, room.block)
         } else {
@@ -233,7 +335,11 @@ fn pieces_stand_out_from_the_glass() {
         }
     };
     for mode in GameMode::ALL {
-        let levels = if mode == GameMode::Marathon { 15 } else { 1 };
+        let levels = match mode {
+            GameMode::Marathon => 15,
+            GameMode::Challenge => duel::MOON_STEPS,
+            _ => 1,
+        };
         for level in 1..=levels {
             for size in SIZES {
                 check(mode, level, size);
@@ -273,19 +379,21 @@ fn boards_are_mirrored_by_the_water() {
         let has_water = !matches!(mode, GameMode::Sprint | GameMode::Endless);
         assert_eq!(below(&game) != empty, has_water, "{mode:?}");
     }
-    let game = Game::new(GameMode::Versus, &Settings::default());
-    let mut opponent = game.snapshot();
     let room = pages::duel::Room::new(PIXELS);
-    let below = |opponent: &BoardSnapshot| {
-        let floor = room.y + room.block * VISIBLE_HEIGHT as i32;
-        let duel = duel(&game, opponent);
-        let screen = Screen::Duel(&duel, IN_A_MATCH);
-        below(&screen, (room.boards[1], floor), 10 * room.block)
-    };
-    let empty = below(&opponent);
-    let last = opponent.board.len() - BOARD_WIDTH;
-    opponent.board[last..].fill(1);
-    assert_ne!(below(&opponent), empty);
+    for mode in [GameMode::Challenge, GameMode::Versus] {
+        let game = Game::new(mode, &Settings::default());
+        let mut opponent = game.snapshot();
+        let below = |opponent: &BoardSnapshot| {
+            let floor = room.y + room.block * VISIBLE_HEIGHT as i32;
+            let duel = duel(&game, opponent);
+            let screen = Screen::Duel(&duel, IN_A_MATCH);
+            below(&screen, (room.boards[1], floor), 10 * room.block)
+        };
+        let empty = below(&opponent);
+        let last = opponent.board.len() - BOARD_WIDTH;
+        opponent.board[last..].fill(1);
+        assert_ne!(below(&opponent), empty, "{mode:?}");
+    }
 }
 
 #[test]
@@ -295,10 +403,7 @@ fn nothing_moves_around_a_player_who_does_nothing() {
         game.update(Duration::from_secs(5));
         let opponent = game.snapshot();
         let duel = duel(&game, &opponent);
-        let screen = match mode {
-            GameMode::Versus => Screen::Duel(&duel, IN_A_MATCH),
-            _ => playing(&game),
-        };
+        let screen = in_play(&duel, false, "");
         for size in SIZES {
             let mut style = Fancy::default();
             let mut draw = |now| {
@@ -329,6 +434,23 @@ fn edges(style: &mut Fancy, mode: GameMode, now: Duration) -> [Vec<Color>; 2] {
     style.draw(&mut frame, &Screen::Main(about, menu.at(())), now);
     let rows: Vec<_> = frame.rows().collect();
     [rows[0], rows[33]].map(|row| row[20..].iter().map(|cell| cell.background).collect())
+}
+
+/// The page that is there during a pause does not know anything about an opponent.
+#[test]
+fn a_match_against_a_bot_pauses_where_it_takes_place() {
+    let game = quiet_game(GameMode::Challenge);
+    let duel = Duel {
+        game: &game,
+        opponent: None,
+        wins: None,
+    };
+    let menu = Panel::new("PAUSED").item((), "Resume");
+    let pause = Screen::Solo(&game, SoloState::Paused(menu.at(())));
+    for (width, height) in SIZES {
+        let place = |screen| landscape(screen, (width as i32, height as i32), None);
+        assert!(place(&pause) == place(&in_play(&duel, false, "")));
+    }
 }
 
 #[test]

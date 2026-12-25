@@ -1,6 +1,7 @@
 #[cfg(test)]
 use std::ops::{Index, IndexMut};
 
+use super::field::Field;
 use super::piece::{BOARD_HEIGHT, BOARD_WIDTH, BUFFER_HEIGHT, EMPTY, GARBAGE_CELL, Piece};
 
 type Row = [u8; BOARD_WIDTH];
@@ -17,22 +18,6 @@ impl Board {
     fn get(&self, row: i32, col: i32) -> Option<u8> {
         let row = self.0.get(usize::try_from(row).ok()?)?;
         row.get(usize::try_from(col).ok()?).copied()
-    }
-
-    /// Whether the cell is filled, counting everything outside the well as filled.
-    pub fn is_solid(&self, row: i32, col: i32) -> bool {
-        self.get(row, col) != Some(EMPTY)
-    }
-
-    pub fn fits(&self, piece: &Piece) -> bool {
-        piece
-            .cells()
-            .iter()
-            .all(|&(row, col)| match self.get(row, col) {
-                Some(cell) => cell == EMPTY,
-                // Above the well is open space; beside and below it are walls and floor.
-                None => row < 0 && (0..BOARD_WIDTH as i32).contains(&col),
-            })
     }
 
     pub fn place(&mut self, piece: &Piece) {
@@ -64,6 +49,14 @@ impl Board {
         (0..BOARD_HEIGHT).all(|row| rows.contains(&row) || self.0[row] == [EMPTY; BOARD_WIDTH])
     }
 
+    /// Removes all garbage, whatever has fallen into its gaps.
+    pub fn remove_garbage(&mut self) {
+        let rows: Vec<usize> = (0..BOARD_HEIGHT)
+            .filter(|&row| self.0[row].contains(&GARBAGE_CELL))
+            .collect();
+        self.remove_rows(&rows);
+    }
+
     /// Pushes the stack up by one garbage row with a gap at column `hole`.
     pub fn push_garbage(&mut self, hole: usize) {
         self.0.copy_within(1.., 0);
@@ -82,6 +75,15 @@ impl Board {
             .iter()
             .flatten()
             .any(|&cell| cell != EMPTY)
+    }
+}
+
+impl Field for Board {
+    fn is_solid(&self, row: i32, col: i32) -> bool {
+        match self.get(row, col) {
+            Some(cell) => cell != EMPTY,
+            None => row >= 0 || !(0..BOARD_WIDTH as i32).contains(&col),
+        }
     }
 }
 
@@ -141,6 +143,22 @@ mod tests {
         for row in [BOARD_HEIGHT - 2, BOARD_HEIGHT - 1] {
             assert_eq!(board[row], garbage);
         }
+    }
+
+    #[test]
+    fn garbage_can_be_taken_away_again() {
+        let mut board = Board::new();
+        board[BOARD_HEIGHT - 1][0] = 5;
+        board.push_garbage(3);
+        board[BOARD_HEIGHT - 3][7] = 2;
+        board.push_garbage(4);
+        // Something has fallen into the gap.
+        board[BOARD_HEIGHT - 1][4] = 1;
+        board.remove_garbage();
+        let mut expected = Board::new();
+        expected[BOARD_HEIGHT - 1][0] = 5;
+        expected[BOARD_HEIGHT - 2][7] = 2;
+        assert_eq!(board, expected);
     }
 
     #[test]

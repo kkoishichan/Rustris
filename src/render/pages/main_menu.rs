@@ -18,6 +18,8 @@ const TITLE: i32 = 14;
 const WIDE: [i32; 2] = [60, 116];
 /// The least that letters of our own need for that.
 const LEAST: i32 = 70;
+/// Between two columns of items.
+const GAP: i32 = 12;
 
 /// Where everything is in a window of a certain size, in rows of pixels.
 pub struct Room {
@@ -88,6 +90,22 @@ impl Room {
         })
     }
 
+    /// This is the first thing that players see. Arrows and Enter are what everybody tries first, so a
+    /// page in letters of our own does without a line about the keys.
+    pub fn has_keys(&self) -> bool {
+        self.fonts[1] == Font::Plain
+    }
+
+    fn grid(&self) -> Grid {
+        Grid::new(self.fonts[1], self.pitch)
+    }
+
+    /// How many columns the items take, with the pane that can be around them.
+    pub fn width_of_items(&self) -> i32 {
+        let count = ITEMS.div_ceil(self.rows) as i32;
+        count * (self.width + GAP) - GAP + 2 * self.grid().padding
+    }
+
     /// In the font of the terminal.
     fn plain((width, height): (i32, i32)) -> Self {
         let is_high = height >= 72;
@@ -152,23 +170,16 @@ pub fn draw(u: &mut dyn Surface, about: &MainMenu, menu: Menu) {
         }
     }
 
-    let grid = Grid::new(font, room.pitch);
-    let columns = (1..menu.content.lines.len())
-        .step_by(room.rows)
-        .map(|start| {
-            let end = (start + room.rows).min(menu.content.lines.len());
-            Column::new(menu, start..end, grid, room.width)
-        });
-    let step = room.width + 12;
-    let mut x = (width - (columns.len() as i32 * step - 12)) / 2;
-    for column in columns {
-        column.draw(u, (x, room.items));
-        x += step;
+    let grid = room.grid();
+    let mut x = (width - room.width_of_items()) / 2 + grid.padding;
+    let end = menu.content.lines.len();
+    for start in (1..end).step_by(room.rows) {
+        let lines = start..(start + room.rows).min(end);
+        Column::new(menu, lines, grid, room.width).draw(u, (x, room.items));
+        x += room.width + GAP;
     }
 
-    // This is the first thing that players see. Arrows and Enter are what everybody tries first, so a
-    // page in letters of our own does without a line about the keys.
-    if font == Font::Plain {
+    if room.has_keys() {
         write_keys(u, last, &menu.content.keys, 1, font, Ink::Quiet);
     }
 }

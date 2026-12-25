@@ -36,6 +36,8 @@ pub struct Brush<'a> {
     pub depth: i32,
     /// Whether there is water in front of them.
     pub has_water: bool,
+    /// The columns and rows of all letters.
+    pub words: Vec<(i32, i32)>,
 }
 
 impl Brush<'_> {
@@ -63,6 +65,7 @@ impl Surface for Brush<'_> {
     }
 
     fn quarters(&mut self, x: i32, row: i32, parts: usize, ink: Ink) {
+        self.words.push((x, row));
         let (color, part) = self.paint_for(ink);
         let halves = [parts & 3, parts >> 2];
         if halves.iter().all(|half| matches!(half, 0 | 3)) {
@@ -77,6 +80,8 @@ impl Surface for Brush<'_> {
     }
 
     fn print(&mut self, x: i32, row: i32, text: &str, ink: Ink) {
+        let letters = (x..).zip(text.chars()).filter(|(_, letter)| *letter != ' ');
+        self.words.extend(letters.map(|(x, _)| (x, row)));
         let (color, part) = self.paint_for(ink);
         self.picture.write(x, row, text, color, part);
     }

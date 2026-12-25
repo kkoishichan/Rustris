@@ -26,6 +26,12 @@ pub fn width(size: i32) -> i32 {
     (widths.sum::<i32>() - GAP) * size
 }
 
+/// How many pixels it takes from top to bottom, with its shadow.
+pub fn height(size: i32) -> i32 {
+    let rows = LETTERS[0].split(' ').count() as i32;
+    (rows + 1) * size
+}
+
 /// Its letters are lit from above like the blocks, and they cast a shadow. `lifted` is how many pixels
 /// each of them is above its place.
 pub fn draw(

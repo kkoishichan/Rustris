@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use super::board::Board;
-use super::piece::{BOARD_HEIGHT, KICK_I, KICK_JLTSZ, KIND_I, KIND_O, Piece, kick_index};
+use super::field::Field;
+use super::piece::{BOARD_HEIGHT, Piece};
 use super::{Event, Game, Phase, ms};
 
 /// Gravity acts at most 60 times a second; faster levels fall several rows at a time.
@@ -10,8 +11,6 @@ const MIN_FALL_STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
 const INSTANT_ROW_TIME: Duration = Duration::from_nanos(1_000_000_000 / 60 / 20);
 /// Gravity has peaked by this level. Far above it the guideline formula turns negative.
 const MAX_GRAVITY_LEVEL: u32 = 20;
-/// Rotation tries five positions, the last one two rows and a column away.
-const LAST_KICK: usize = 4;
 
 /// How a piece got to where it is. This decides about T-spins.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -61,16 +60,16 @@ impl Game {
 
     /// Puts a new piece at the top. If there is no room for it, the game is over.
     pub(super) fn spawn(&mut self, kind: usize) {
-        self.current = Piece::new(kind);
-        if !self.board.fits(&self.current) {
-            // The stack has reached the top of the visible field, but there is space above it.
-            self.current.row -= 1;
+        if std::mem::take(&mut self.drops_garbage) {
+            self.board.remove_garbage();
         }
-        self.phase = if self.board.fits(&self.current) {
+        let entry = self.board.entry(kind);
+        self.phase = if entry.is_some() {
             Phase::Falling
         } else {
             Phase::Over
         };
+        self.current = entry.unwrap_or(Piece::new(kind));
         self.last_move = LastMove::Fall;
         self.last_fall = self.time;
         self.lock = LockTimer::new(&self.current);
@@ -140,7 +139,7 @@ impl Game {
 
     /// Starts the countdown if the piece is on the ground.
     fn notice_landing(&mut self) {
-        if self.on_ground() {
+        if self.board.is_on_ground(&self.current) {
             self.lock.landed = true;
             self.lock.since.get_or_insert(self.time);
         }
@@ -155,44 +154,19 @@ impl Game {
     }
 
     pub(super) fn rotate(&mut self, clockwise: bool) -> bool {
-        let piece = self.current;
-        if piece.kind == KIND_O {
-            return false;
-        }
-        let to = (piece.rotation + if clockwise { 1 } else { 3 }) % 4;
-        let kicks: &[[i32; 2]] = if !self.settings.srs_enabled {
-            &[[0, 0]]
-        } else if piece.kind == KIND_I {
-            &KICK_I[kick_index(piece.rotation, to)]
-        } else {
-            &KICK_JLTSZ[kick_index(piece.rotation, to)]
-        };
-        let turned = Piece {
-            rotation: to,
-            ..piece
-        };
-        kicks.iter().enumerate().any(|(kick, &[dc, dr])| {
-            let far_kick = kick == LAST_KICK;
-            self.try_move(turned.moved(dr, dc), LastMove::Rotate { far_kick })
-        })
-    }
-
-    fn on_ground(&self) -> bool {
-        !self.board.fits(&self.current.moved(1, 0))
+        let has_kicks = self.settings.srs_enabled;
+        let turned = self.board.turn(self.current, clockwise, has_kicks);
+        turned.is_some_and(|(piece, far_kick)| self.try_move(piece, LastMove::Rotate { far_kick }))
     }
 
     /// Where the falling piece would land.
     pub fn ghost(&self) -> Piece {
-        let mut ghost = self.current;
-        while self.board.fits(&ghost.moved(1, 0)) {
-            ghost.row += 1;
-        }
-        ghost
+        self.board.landing(self.current)
     }
 
     /// Time a piece takes to fall one row (guideline formula).
     fn row_time(&self) -> Duration {
-        let n = f64::from(self.level.clamp(1, MAX_GRAVITY_LEVEL) - 1);
+        let n = f64::from(self.own_level().clamp(1, MAX_GRAVITY_LEVEL) - 1);
         Duration::from_secs_f64((0.8 - n * 0.007).powf(n))
     }
 
@@ -228,6 +202,7 @@ impl Game {
     pub(super) fn lock_deadline(&self) -> Option<Duration> {
         let since = self.lock.since?;
         let delay = ms(self.settings.lock_delay_ms?);
-        self.on_ground().then_some(since + delay)
+        let is_on_ground = self.board.is_on_ground(&self.current);
+        is_on_ground.then_some(since + delay)
     }
 }

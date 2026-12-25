@@ -79,6 +79,8 @@ const SEA: Look = Look::hex([0xffe9b0, 0xe8a25c, 0x0a4450, 0x0b5058, 0x051a22]);
 const SPACE: Look = Look::hex([0xe8f1ff, 0x4f7fd0, 0x10144a, 0x1a2268, 0x080a1e]);
 /// A garden in the light of the moon.
 const GARDEN: Look = Look::hex([0xfff4d8, 0x7fae92, 0x123a3a, 0x1b4a44, 0x06171a]);
+/// The palace of a king who lives in a mountain.
+const PALACE: Look = Look::hex([0xe63a2e, 0x8a141c, 0x260810, 0x17050a, 0x0a0306]);
 /// A city at night.
 const CITY: Look = Look::hex([0xffd9c8, 0xd8508a, 0x2b1350, 0x3d1f66, 0x100a24]);
 
@@ -101,6 +103,7 @@ impl Look {
             GameMode::Sprint => DESERT,
             GameMode::Ultra => SEA,
             GameMode::Zen => GARDEN,
+            GameMode::Challenge => PALACE,
             GameMode::Versus => CITY,
         }
     }

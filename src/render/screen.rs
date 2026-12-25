@@ -82,7 +82,9 @@ pub enum DuelState<'a> {
         count: Option<u8>,
         is_leaving: bool,
     },
+    /// These are the keys to press. A match against a bot may wait until the player is ready.
     Playing {
+        is_waiting: bool,
         keys: &'a str,
     },
     /// The match goes on while the player looks at a menu.
@@ -116,7 +118,7 @@ impl Screen<'_> {
                 &menu.content.keys
             }
             Self::Solo(_, SoloState::Playing { keys, .. })
-            | Self::Duel(_, DuelState::Playing { keys }) => keys,
+            | Self::Duel(_, DuelState::Playing { keys, .. }) => keys,
             Self::Duel(_, DuelState::Countdown { is_leaving, .. }) => {
                 if *is_leaving {
                     "Esc again to leave"

@@ -97,7 +97,7 @@ fn count_down(
         let duel = Duel {
             game,
             opponent: opponent.as_ref(),
-            wins,
+            wins: Some(wins),
         };
         let screen = Screen::Duel(&duel, DuelState::Countdown { count, is_leaving });
         let answer = wait_for(console, &screen, COUNTDOWN_TIMEOUT, || {
@@ -201,7 +201,7 @@ fn play(
         let duel = Duel {
             game: &session.game,
             opponent: opponent.as_ref(),
-            wins,
+            wins: Some(wins),
         };
         if let Some(open) = &mut options {
             match open.ask(console, &duel, timeout)? {
@@ -212,7 +212,11 @@ fn play(
             has_news = true;
             continue;
         }
-        let screen = Screen::Duel(&duel, DuelState::Playing { keys: &keys });
+        let state = DuelState::Playing {
+            is_waiting: false,
+            keys: &keys,
+        };
+        let screen = Screen::Duel(&duel, state);
         if has_news {
             console.show(&screen)?;
         } else {
@@ -244,12 +248,8 @@ fn play(
 }
 
 fn send_attacks(events: Vec<Event>, conn: &mut Connection) {
-    for event in events {
-        if let Event::Locked(lock) = event {
-            if let Some(attack) = lock.attack {
-                conn.send(&NetMessage::GarbageAttack(attack));
-            }
-        }
+    for attack in events.into_iter().filter_map(Event::attack) {
+        conn.send(&NetMessage::GarbageAttack(attack));
     }
 }
 
@@ -450,7 +450,7 @@ fn show_result(
         let duel = Duel {
             game: &game,
             opponent: opponent.as_ref(),
-            wins: wins_after(won),
+            wins: Some(wins_after(won)),
         };
         let screen = |menu| Screen::Duel(&duel, DuelState::Over { won, menu });
         match console.poll(screen, &page, &mut cursor, CALM_POLL_INTERVAL)? {
@@ -486,7 +486,7 @@ mod tests {
         let duel = Duel {
             game: &game,
             opponent: None,
-            wins: [0, 0],
+            wins: Some([0, 0]),
         };
         check(&Screen::Duel(&duel, state));
     }

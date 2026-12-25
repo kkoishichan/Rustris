@@ -263,8 +263,8 @@ fn parts(mode: GameMode, band: Band) -> &'static [Part] {
     match (mode, band) {
         (GameMode::Marathon, Band::Chips) => KOROBEINIKI_CHIPS,
         (GameMode::Marathon, Band::Night) => KOROBEINIKI_NIGHT,
-        (GameMode::Sprint, Band::Chips) => MOUNTAIN_KING_CHIPS,
-        (GameMode::Sprint, Band::Night) => MOUNTAIN_KING_NIGHT,
+        (GameMode::Sprint | GameMode::Challenge, Band::Chips) => MOUNTAIN_KING_CHIPS,
+        (GameMode::Sprint | GameMode::Challenge, Band::Night) => MOUNTAIN_KING_NIGHT,
         (GameMode::Ultra, Band::Chips) => DRUNKEN_SAILOR_CHIPS,
         (GameMode::Ultra, Band::Night) => DRUNKEN_SAILOR_NIGHT,
         (GameMode::Endless, Band::Chips) => PRELUDE_CHIPS,

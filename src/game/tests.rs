@@ -6,6 +6,7 @@ use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
 
+use super::field::Field;
 use super::movement::LastMove;
 use super::piece::*;
 use super::*;
@@ -50,6 +51,17 @@ pub(crate) fn fill_to_the_top(game: &mut Game) -> Duration {
         assert!(now < Duration::from_secs(60), "it never gets there");
     }
     now
+}
+
+/// A match that has come to this board, whose last rows are given, and where a piece has just come in.
+/// Every `#` is a block.
+pub(crate) fn on_board(settings: &Settings, rows: &[[u8; BOARD_WIDTH]], kind: usize) -> Game {
+    let mut game = Game::seeded(GameMode::Versus, settings, 1);
+    for (row, cells) in (BOARD_HEIGHT - rows.len()..).zip(rows) {
+        game.board[row] = cells.map(|cell| if cell == b'#' { GARBAGE_CELL } else { EMPTY });
+    }
+    game.spawn(kind);
+    game
 }
 
 /// The default settings, except for one.
@@ -210,7 +222,10 @@ fn points_grow_with_the_level() {
         level: 5,
         ..no_anim()
     };
-    assert_eq!(Run::new(GameMode::Marathon, settings).clear(1).points, 500);
+    // The level of an opponent is worth something once it has lost.
+    for (mode, points) in [(GameMode::Marathon, 500), (GameMode::Challenge, 100)] {
+        assert_eq!(Run::new(mode, settings).clear(1).points, points);
+    }
 }
 
 #[test]
@@ -384,6 +399,8 @@ fn only_marathon_and_endless_have_rising_levels() {
         (GameMode::Ultra, 1),
         // And nobody is in a hurry here.
         (GameMode::Zen, 1),
+        // There, it takes a victory.
+        (GameMode::Challenge, 5),
         (GameMode::Versus, 5),
     ] {
         let mut run = Run::new(mode, settings);
@@ -621,6 +638,21 @@ fn pieces_fall_as_fast_as_the_level_says() {
             "level {level}: {actual} s instead of {expected} s"
         );
     }
+}
+
+/// There, only the opponents get better and better.
+#[test]
+fn pieces_never_fall_faster_in_a_challenge() {
+    let settings = Settings {
+        level: 20,
+        ..no_anim()
+    };
+    let mut run = Run::new(GameMode::Challenge, settings);
+    let row = run.game.current.row;
+    run.wait(999);
+    assert_eq!(run.game.current.row, row);
+    run.wait(1);
+    assert_eq!(run.game.current.row, row + 1);
 }
 
 #[test]
@@ -1272,11 +1304,105 @@ fn no_attack_can_bury_the_game_itself() {
     assert_eq!(run.game.phase, Phase::Over);
 }
 
+#[test]
+fn every_victory_counts_as_much_as_the_opponent() {
+    let settings = Settings {
+        level: 3,
+        ..no_anim()
+    };
+    let mut run = Run::new(GameMode::Challenge, settings);
+    run.wait(50);
+    for (score, level) in [(30_000, 4), (70_000, 5)] {
+        run.game.beat_opponent();
+        assert_eq!((run.game.score, run.game.level), (score, level));
+        assert_eq!(run.game.last_level_up(), Some(Duration::ZERO));
+    }
+}
+
+#[test]
+fn a_victory_takes_all_garbage_away() {
+    let mut run = Run::new(GameMode::Challenge, no_anim());
+    run.game.receive_attack(attack(4));
+    run.give(KIND_O);
+    run.drop();
+    run.wait(2 * 40);
+    run.game.receive_attack(attack(3));
+    assert_eq!((run.garbage_rows(), run.game.pending_garbage()), (2, 5));
+    run.game.beat_opponent();
+    // It stays until the next piece comes in, but there is no more of it.
+    assert_eq!((run.garbage_rows(), run.game.pending_garbage()), (2, 0));
+    assert_eq!(run.game.last_attack(), None);
+    run.wait(ENTRY_MS);
+    assert_eq!(run.game.phase, Phase::Falling);
+    assert_eq!(run.garbage_rows(), 0);
+    let stack: Vec<_> = (0..BOARD_WIDTH)
+        .map(|col| run.game.board[FLOOR][col])
+        .collect();
+    assert_eq!(stack, [0, 0, 0, 0, 2, 2, 0, 0, 0, 0]);
+}
+
+/// Neither the piece in play nor full rows that are about to go may end up somewhere else.
+#[test]
+fn garbage_waits_for_the_next_piece_before_it_goes() {
+    let mut run = Run::new(GameMode::Challenge, Settings::default());
+    let with_garbage = |run: &mut Run| {
+        run.game.board = Board::new();
+        run.fill(1, 3..7);
+        run.game.board.push_garbage(0);
+        run.give(KIND_I);
+        run.land();
+        run.game.current
+    };
+    // On the ground.
+    let piece = with_garbage(&mut run);
+    run.game.beat_opponent();
+    run.wait(1);
+    assert_eq!((run.game.current, run.garbage_rows()), (piece, 1));
+
+    // While the row flashes that the piece has filled.
+    run.drop();
+    assert!(matches!(run.game.phase, Phase::Clearing { .. }));
+    run.wait(CLEAR_MS);
+    assert_eq!((run.garbage_rows(), run.game.board[FLOOR - 1][0]), (1, 1));
+    run.wait(ENTRY_MS);
+    assert_eq!((run.garbage_rows(), run.game.board[FLOOR][0]), (0, 1));
+
+    // The next piece may also come back from hold.
+    with_garbage(&mut run);
+    run.game.beat_opponent();
+    run.tap(Action::Hold);
+    assert_eq!(
+        (run.game.phase.clone(), run.garbage_rows()),
+        (Phase::Falling, 0)
+    );
+}
+
+#[test]
+fn nobody_loses_to_an_opponent_who_is_gone() {
+    // The next one may have sent something by the time the piece locks.
+    for (garbage, sent, is_over) in [(3, 0, false), (3, 4, false), (0, 0, true)] {
+        let mut run = Run::new(GameMode::Challenge, no_anim());
+        for row in BUFFER_HEIGHT + garbage..BOARD_HEIGHT {
+            run.game.board[row][4] = 1;
+        }
+        for _ in 0..garbage {
+            run.game.board.push_garbage(0);
+        }
+        // There is only room for it above the visible rows.
+        run.give(KIND_O);
+        run.game.beat_opponent();
+        run.game.receive_attack(attack(sent));
+        run.drop();
+        run.wait(40 * sent + ENTRY_MS);
+        assert_eq!(run.game.phase == Phase::Over, is_over, "{garbage} + {sent}");
+    }
+}
+
 // ---------- the loop around it ----------
 
 /// Everything that the menu offers can come up. The lowest values, which are the most dangerous ones,
 /// often do.
-fn random_settings(rng: &mut StdRng) -> Settings {
+pub(crate) fn random_settings(rng: &mut StdRng) -> Settings {
     let mut settings = Settings::default();
     for setting in Setting::all() {
         let up = rng.r#gen();

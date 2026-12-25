@@ -16,6 +16,10 @@ const HEAP_HEIGHT: f32 = 5.0;
 const HIGHER_EVERY: f32 = 24.0;
 /// In even wider windows, there are more free columns between both sides.
 const MOST_COLUMNS: usize = 64;
+/// Neither side of a heap is wider than its whole width divided by this.
+const SIDES: usize = 3;
+/// If fewer columns are free on each side of the menu, a piece or two there would look like a mistake.
+const LEAST_FREE: usize = 5;
 /// How many heaps to try.
 const HEAPS: u32 = 32;
 
@@ -27,18 +31,21 @@ type Block = (Place, usize);
 /// The pieces beside the menu. Finding their places takes longer than everything else on the page.
 #[derive(Default)]
 pub struct Heap {
-    columns: usize,
+    /// How many columns of blocks there are, and how many of them are free on each side of the menu.
+    columns: [usize; 2],
     blocks: Vec<Block>,
 }
 
 impl Heap {
-    fn blocks_for(&mut self, columns: usize) -> &[Block] {
+    fn blocks_for(&mut self, columns: [usize; 2]) -> &[Block] {
         if self.columns != columns {
-            let count = columns.min(MOST_COLUMNS);
+            let [whole, free] = columns;
+            let count = if free < LEAST_FREE { 0 } else { SIDES * free };
+            let count = count.min(whole).min(MOST_COLUMNS);
             let mut blocks = heap(count);
             for ((column, _), _) in &mut blocks {
                 if *column >= count / 2 {
-                    *column += columns - count;
+                    *column += whole - count;
                 }
             }
             *self = Self { columns, blocks };
@@ -51,15 +58,12 @@ impl Heap {
 pub fn draw_behind(canvas: &mut Canvas, heap: &mut Heap) {
     let size = canvas.size();
     let scale = scale_for(size);
-    // Below it, there is only the line about the keys.
-    let ground = if scale > 1 {
-        size.1 / 2
-    } else {
-        size.1 / 2 - 2
-    };
+    let room = Room::new(size);
+    // It is at the end of the window, or there is only the line about the keys below it.
+    let ground = size.1 / 2 - if room.has_keys() { 2 } else { 0 };
     let block = 2 * scale;
-    let blocks = heap.blocks_for((size.0 / block + 1) as usize);
-    for &((column, height), kind) in blocks {
+    let columns = [size.0 / block + 1, free_columns(&room, size.0) / block];
+    for &((column, height), kind) in heap.blocks_for(columns.map(|count| count as usize)) {
         let row = ground - scale * (height as i32 + 1);
         let place = (block * column as i32, row);
         canvas.fill(place, (block, scale), piece_color(kind));
@@ -72,12 +76,17 @@ pub fn draw_behind(canvas: &mut Canvas, heap: &mut Heap) {
     let is_large = width + 2 <= size.0;
     let width = if is_large { width } else { SMALL_TITLE };
     let left = (size.0 - width) / 2;
-    let row = Room::new(size).title / 2;
+    let row = room.title / 2;
     if is_large {
         title::draw(canvas, (left, row), scale);
     } else {
         draw_small_title(canvas, (left, row));
     }
+}
+
+/// How many columns there are on each side of the menu in a window that has so many.
+fn free_columns(room: &Room, width: i32) -> i32 {
+    ((width - room.width_of_items()) / 2).max(0)
 }
 
 /// Columns of the title in small letters.
@@ -199,7 +208,7 @@ mod tests {
     fn the_heap_consists_of_pieces_without_holes_between_them() {
         for columns in [17, 40, 63, 100, 150] {
             let mut heap = Heap::default();
-            let blocks = heap.blocks_for(columns);
+            let blocks = heap.blocks_for([columns, columns / SIDES]);
             for &((column, height), _) in blocks {
                 let is_block = |place| blocks.iter().any(|(other, _)| *other == place);
                 assert!(height == 0 || is_block((column, height - 1)));
@@ -209,6 +218,19 @@ mod tests {
             let is_free = |column: usize| blocks.iter().all(|((other, _), _)| *other != column);
             let middle = columns / 3..2 * columns / 3;
             assert!(middle.filter(|&column| is_free(column)).count() > columns / 6);
+        }
+    }
+
+    #[test]
+    fn the_heap_is_not_behind_the_menu() {
+        for free in 0..=30 {
+            for whole in 2 * free + 5..=2 * free + 30 {
+                let mut heap = Heap::default();
+                let blocks = heap.blocks_for([whole, free]);
+                let is_beside = |column: usize| column < free || column >= whole - free;
+                assert!(blocks.iter().all(|((column, _), _)| is_beside(*column)));
+                assert_eq!(blocks.is_empty(), free < LEAST_FREE, "{free} of {whole}");
+            }
         }
     }
 

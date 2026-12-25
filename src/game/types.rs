@@ -10,23 +10,31 @@ pub enum GameMode {
     Ultra,
     Endless,
     Zen,
+    /// One bot after the other, each better than the last one.
+    Challenge,
     Versus,
 }
 
 impl GameMode {
     /// In the order of the menu.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Marathon,
         Self::Sprint,
         Self::Ultra,
         Self::Endless,
         Self::Zen,
+        Self::Challenge,
         Self::Versus,
     ];
 
     /// Whether a game is a race against the clock.
     pub fn is_race(self) -> bool {
         matches!(self, Self::Sprint | Self::Ultra)
+    }
+
+    /// Whether there is an opponent, who sends garbage and receives it.
+    pub fn is_match(self) -> bool {
+        matches!(self, Self::Challenge | Self::Versus)
     }
 
     /// Whether the game is over when the stack reaches the top. Otherwise, it goes on with an empty
@@ -70,6 +78,16 @@ pub enum Event {
     /// The stack has reached the top and is gone, but the game goes on.
     Emptied,
     GarbageRising,
+}
+
+impl Event {
+    /// The garbage that is on its way to the opponent now, if that is what has happened.
+    pub fn attack(self) -> Option<GarbageAttack> {
+        match self {
+            Self::Locked(lock) => lock.attack,
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

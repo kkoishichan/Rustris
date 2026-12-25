@@ -1,11 +1,12 @@
-//! A match in the city. What the players do to each other runs over the ground between their boards.
+//! A match in the city or against the bots of a palace. What the players do to each other runs over the
+//! ground between their boards.
 
 use super::Act;
 use super::brush::Brush;
 use super::look::{ALERT, Look};
 use super::motion::{Clock, Phase};
 use super::scenery::{Landscape, Ring, Sun, horizon};
-use crate::game::{GameMode, VISIBLE_HEIGHT};
+use crate::game::{Game, GameMode, VISIBLE_HEIGHT};
 use crate::render::pages::duel::{Room, Words};
 use crate::render::pages::scale_for;
 use crate::render::surface::Surface;
@@ -21,10 +22,12 @@ const FLIGHT_DISTANCE: i32 = 2;
 const RING_STEPS: i32 = 10;
 /// How many windows of the city are lit on the side of the winner.
 const PARTY: usize = 60;
+/// In how many steps the moon rises above the highest tower of the palace.
+pub const MOON_STEPS: u32 = 13;
 
 /// It counts down between the boards if there is room for it. During the match, it has set, and then it
-/// rises behind the winner.
-fn sun(state: &DuelState, (width, rows): (i32, i32)) -> Sun {
+/// rises behind the winner. The moon behind the palace stays where it is.
+fn sun(game: &Game, state: &DuelState, (width, rows): (i32, i32)) -> Sun {
     let size = (width, 2 * rows);
     let (room, scale) = (Room::new(size), scale_for(size));
     let (x, _) = room.center();
@@ -35,6 +38,7 @@ fn sun(state: &DuelState, (width, rows): (i32, i32)) -> Sun {
             let y = room.y + radius - 2;
             Sun { x, y, radius }
         }
+        _ if game.mode == GameMode::Challenge => moon(game.level, (width, rows)),
         DuelState::Countdown { .. } | DuelState::Playing { .. } | DuelState::Menu(_) => Sun {
             x,
             y: horizon(2 * rows) + 12 * scale,
@@ -48,10 +52,22 @@ fn sun(state: &DuelState, (width, rows): (i32, i32)) -> Sun {
     }
 }
 
+/// Behind the palace. Every bot that has been beaten raises it by a step.
+pub fn moon(level: u32, (width, rows): (i32, i32)) -> Sun {
+    let (x, _) = Room::new((width, 2 * rows)).center();
+    let horizon = horizon(2 * rows);
+    let radius = (0.2 * horizon as f32).round() as i32;
+    let height = level.min(MOON_STEPS) as f32 / MOON_STEPS as f32;
+    Sun::new(x, horizon, radius, height)
+}
+
 /// In a window with these columns and rows.
 pub fn landscape(duel: &Duel, state: &DuelState, size: (i32, i32)) -> Landscape {
-    let look = Look::of(GameMode::Versus, 1);
-    let mut landscape = Landscape::new(GameMode::Versus, look, sun(state, size), size);
+    let Game { mode, level, .. } = *duel.game;
+    let look = Look::of(mode, level);
+    let mut landscape = Landscape::new(mode, look, sun(duel.game, state, size), size);
+    // Every bot that has been beaten lights a window of the palace.
+    landscape.lights = level.saturating_sub(1) as usize;
     landscape.dimmed = match state {
         DuelState::Countdown { .. } => DIMMED[0],
         DuelState::Playing { .. } | DuelState::Menu(_) => DIMMED[1],
@@ -124,5 +140,155 @@ fn draw_attack(brush: &mut Brush, room: &Room, lines: i32, step: i32, is_own: bo
                 brush.picture.shade(place, (size, size), ALERT, part);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::Settings;
+    use crate::render::fancy::main_menu;
+    use crate::render::fancy::picture::Picture;
+    use crate::render::tests::{IN_A_MATCH, duel};
+
+    /// Columns and rows of windows that somebody could have, and of some strange ones.
+    const SIZES: [(i32, i32); 9] = [
+        (80, 24),
+        (81, 25),
+        (100, 34),
+        (125, 63),
+        (160, 50),
+        (211, 55),
+        (251, 63),
+        (400, 26),
+        (90, 120),
+    ];
+
+    /// What is behind a match against the bot of this level, with all of its light.
+    fn palace(level: u32, size: (i32, i32)) -> Landscape {
+        let mut game = Game::new(GameMode::Challenge, &Settings::default());
+        game.level = level;
+        let opponent = game.snapshot();
+        Landscape {
+            dimmed: 0.0,
+            ..landscape(&duel(&game, &opponent), &IN_A_MATCH, size)
+        }
+    }
+
+    fn painted(landscape: &Landscape, size: (i32, i32)) -> Picture {
+        let painting = landscape.paint(size, 0, &[]);
+        let mut picture = painting.picture.clone();
+        painting.light_stars(&mut picture, &[]);
+        picture
+    }
+
+    fn pixels_of((width, rows): (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
+        (0..2 * rows).flat_map(move |y| (0..width).map(move |x| (x, y)))
+    }
+
+    /// How many pixels the palace is high, so far away from the moon.
+    fn height_of_palace(landscape: &Landscape, picture: &Picture, away: f32) -> i32 {
+        let Landscape { horizon, look, .. } = *landscape;
+        let x = landscape.sun.x + (away * horizon as f32).round() as i32;
+        let is_free = |y: &i32| picture.color_at(x, *y) != Some(look.ink);
+        horizon - (0..horizon).take_while(is_free).count() as i32
+    }
+
+    /// Its highest tower is in the middle, and there are lower ones on both sides.
+    #[test]
+    fn the_palace_stands_in_every_window() {
+        for size in SIZES {
+            let home = main_menu::landscape(GameMode::Challenge, 1, size);
+            for landscape in [palace(1, size), home] {
+                let picture = painted(&landscape, size);
+                let heights = [-0.2, -0.125, 0.0, 0.125, 0.2]
+                    .map(|away| height_of_palace(&landscape, &picture, away));
+                let [left, hall, middle, ..] = heights;
+                let is_palace = 0 < hall && hall < left && left < middle;
+                assert!(is_palace, "{heights:?} in {size:?}");
+                assert_eq!(heights, [left, hall, middle, hall, left], "{size:?}");
+            }
+        }
+    }
+
+    /// At first, there is only its edge to see, but in the end, no tower reaches it.
+    #[test]
+    fn every_beaten_bot_raises_the_moon() {
+        for size in SIZES {
+            // Rows are counted from the top.
+            let rows: Vec<_> = (1..=MOON_STEPS).map(|level| moon(level, size).y).collect();
+            assert!(rows.is_sorted_by(|a, b| a > b), "{rows:?} in {size:?}");
+            assert_eq!(moon(u32::MAX, size), moon(MOON_STEPS, size));
+            let visible = |level| {
+                let landscape = palace(level, size);
+                let picture = painted(&landscape, size);
+                let pixels = pixels_of(size).filter(|(_, y)| *y < landscape.horizon);
+                let colors = pixels.filter_map(|(x, y)| picture.color_at(x, y));
+                colors.filter(|color| *color == landscape.look.sun).count()
+            };
+            let (edge, whole) = (visible(1), visible(MOON_STEPS));
+            assert!((1..whole / 9).contains(&edge), "{edge} in {size:?}");
+            let landscape = palace(MOON_STEPS, size);
+            let tower = height_of_palace(&landscape, &painted(&landscape, size), 0.0);
+            let Sun { y, radius, .. } = landscape.sun;
+            assert!(y + radius <= landscape.horizon - tower, "{size:?}");
+        }
+    }
+
+    #[test]
+    fn every_beaten_bot_lights_a_window() {
+        for size in SIZES {
+            let start = palace(1, size);
+            let mut before = painted(&start, size);
+            for level in 2..=20 {
+                let landscape = Landscape {
+                    sun: start.sun,
+                    ..palace(level, size)
+                };
+                let picture = painted(&landscape, size);
+                let is_new =
+                    |(x, y): &(i32, i32)| picture.color_at(*x, *y) != before.color_at(*x, *y);
+                let window: Vec<_> = pixels_of(size).filter(is_new).collect();
+                assert!(!window.is_empty(), "{level} in {size:?}");
+                for &(x, y) in &window {
+                    assert_eq!(x, window[0].0, "{level} in {size:?}");
+                    // It has been dark, and it does not touch any other one.
+                    let beside = [x - 1, x + 1].map(|x| picture.color_at(x, y));
+                    let walls = [before.color_at(x, y), beside[0], beside[1]];
+                    assert_eq!(walls, [Some(start.look.ink); 3], "{level} in {size:?}");
+                }
+                before = picture;
+            }
+            // There are only so many of them.
+            painted(&palace(u32::MAX, size), size);
+        }
+    }
+
+    /// Close to a word, they would look like points, and next to a piece like a part of it.
+    #[test]
+    fn lights_of_the_palace_do_not_pretend_to_be_something_else() {
+        let size = (160, 50);
+        let landscape = palace(2, size);
+        let (dark, lit) = (landscape.paint(size, 0, &[]), painted(&landscape, size));
+        let is_light = |(x, y): &(i32, i32)| lit.color_at(*x, *y) != dark.picture.color_at(*x, *y);
+        let (x, y) = pixels_of(size).find(is_light).unwrap();
+        let is_lit = |draw: &dyn Fn(&mut Picture), words: &[(i32, i32)]| {
+            let mut picture = dark.picture.clone();
+            draw(&mut picture);
+            let before = picture.color_at(x, y);
+            dark.light_stars(&mut picture, words);
+            picture.color_at(x, y) != before
+        };
+        let block =
+            |away: i32| move |picture: &mut Picture| picture.paint((x + away, y), (3, 3), ALERT);
+        assert!(is_lit(&block(2), &[]));
+        assert!(!is_lit(&block(1), &[]));
+        assert!(is_lit(&|_| {}, &[(x + 10, y / 2)]));
+        assert!(!is_lit(&|_| {}, &[(x + 9, y / 2)]));
+        // It does not shine through the line of a menu either.
+        assert!(!is_lit(
+            &|picture| picture.shade((x - 9, y - 3), (19, 7), ALERT, 0.2),
+            &[]
+        ));
     }
 }

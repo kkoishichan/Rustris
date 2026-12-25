@@ -273,15 +273,7 @@ pub fn draw(u: &mut dyn Surface, game: &Game, state: &SoloState, keys: &str) {
     let room = Room::new(u.size());
     match state {
         SoloState::Playing { is_waiting, .. } => {
-            // New points are counted one by one, unless the clock stands still. Then that would never
-            // end.
-            let missing = match game.last_action() {
-                Some((action, age)) if !is_waiting => {
-                    action.points as f32 * (1.0 - u.progress(age))
-                }
-                _ => 0.0,
-            };
-            let score = game.score.saturating_sub(missing as u32);
+            let score = shown_points(u, game, *is_waiting);
             let start = news::start(game, *is_waiting);
             draw_game(u, &room, game, &Numbers::of(game, score), start, keys);
         }
@@ -297,6 +289,15 @@ pub fn draw(u: &mut dyn Surface, game: &Game, state: &SoloState, keys: &str) {
             None => menu::draw(u, *menu, [Some(summary(game)), None]),
         },
     }
+}
+
+/// New points are counted one by one, unless the clock stands still. Then that would never end.
+pub fn shown_points(u: &mut dyn Surface, game: &Game, is_still: bool) -> u32 {
+    let missing = match game.last_action() {
+        Some((action, age)) if !is_still => action.points as f32 * (1.0 - u.progress(age)),
+        _ => 0.0,
+    };
+    game.score.saturating_sub(missing as u32)
 }
 
 /// Everything there is to see while somebody plays. `start` is what is called out before that, or when
@@ -488,7 +489,7 @@ pub struct Numbers {
 
 impl Numbers {
     /// With as many points as can be seen already.
-    fn of(game: &Game, score: u32) -> Self {
+    pub fn of(game: &Game, score: u32) -> Self {
         let left = game.time_remaining();
         let is_last = left.is_some_and(|left| left.as_secs() < LAST_SECONDS);
         // Then the clock has nothing to say any more.
@@ -523,7 +524,7 @@ impl Numbers {
 }
 
 /// All of it in one or two lines.
-fn summary(game: &Game) -> Note {
+pub fn summary(game: &Game) -> Note {
     let Numbers { main, others, .. } = Numbers::of(game, game.score);
     let others = others.into_iter().map(|(name, value)| match name {
         "Lines" if game.goal().is_none() => text::count(game.lines, "line"),
@@ -606,10 +607,11 @@ fn draw_numbers(u: &mut dyn Surface, room: &Room, numbers: &Numbers) {
 }
 
 /// The first of some texts that takes no more than so many columns, and what it is written in. All of
-/// them come before the font of the terminal.
+/// them come before smaller letters.
 pub fn within<'a>(columns: i32, texts: &[&'a str], font: Font) -> (&'a str, Font) {
-    let ways = [font, Font::Plain].into_iter();
-    let mut ways = ways.flat_map(|font| texts.iter().map(move |text| (*text, font)));
+    let fonts = Font::ALL.into_iter();
+    let fonts = fonts.filter(|other| other.height() <= font.height());
+    let mut ways = fonts.flat_map(|font| texts.iter().map(move |text| (*text, font)));
     let first = ways.find(|(text, font)| font.width(text) <= columns);
     // An opponent can claim anything.
     first.unwrap_or(("", Font::Plain))
@@ -672,7 +674,7 @@ impl Stage {
     }
 
     /// Large words that are being spelled out.
-    fn draw_headline(&self, u: &mut dyn Surface, news: &News, ink: Ink) {
+    pub fn draw_headline(&self, u: &mut dyn Surface, news: &News, ink: Ink) {
         let (place, y) = self.place;
         let words = news.lines.join(" ");
         // Large ones are further away from what is below them.

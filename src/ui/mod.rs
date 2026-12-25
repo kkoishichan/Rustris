@@ -3,6 +3,7 @@
 mod console;
 mod help;
 mod main_menu;
+mod opponent;
 mod session;
 mod settings;
 mod solo;

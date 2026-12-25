@@ -37,19 +37,40 @@ pub const fn resting(mode: GameMode) -> ModeSlide {
     }
 }
 
-pub const IN_A_MATCH: DuelState = DuelState::Playing { keys: "" };
+pub const IN_A_MATCH: DuelState = DuelState::Playing {
+    is_waiting: false,
+    keys: "",
+};
 
 pub const fn counting(count: Option<u8>) -> DuelState<'static> {
     let is_leaving = false;
     DuelState::Countdown { count, is_leaving }
 }
 
-/// A match that has just begun.
+/// A match that has just begun. Only people play more than one of them.
 pub fn duel<'a>(game: &'a Game, opponent: &'a BoardSnapshot) -> Duel<'a> {
     Duel {
         game,
         opponent: Some(opponent),
-        wins: [0, 0],
+        wins: (game.mode == GameMode::Versus).then_some([0, 0]),
+    }
+}
+
+/// What there is to see of somebody who plays, with or without an opponent.
+pub fn in_play<'a>(duel: &'a Duel, is_waiting: bool, keys: &'a str) -> Screen<'a> {
+    if duel.game.mode.is_match() {
+        Screen::Duel(duel, DuelState::Playing { is_waiting, keys })
+    } else {
+        Screen::Solo(duel.game, SoloState::Playing { is_waiting, keys })
+    }
+}
+
+/// The same after that. In the end, there is always an opponent who is better.
+pub fn after_play<'a>(duel: &'a Duel, ending: Ending, menu: Menu<'a>) -> Screen<'a> {
+    if duel.game.mode.is_match() {
+        Screen::Duel(duel, DuelState::Over { won: false, menu })
+    } else {
+        Screen::Solo(duel.game, SoloState::Over { ending, menu })
     }
 }
 
@@ -196,7 +217,7 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
                 let new = Duel {
                     game: &start,
                     opponent: known,
-                    wins: [0, 12],
+                    wins: Some([0, 12]),
                 };
                 for (count, is_leaving) in [(None, false), (Some(3), true), (Some(10), false)] {
                     let state = DuelState::Countdown { count, is_leaving };
@@ -204,7 +225,7 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
                 }
             }
             let duel = Duel {
-                wins: [10, 12],
+                wins: Some([10, 12]),
                 ..duel(&game, &opponent)
             };
             show(&Screen::Duel(&duel, IN_A_MATCH));
@@ -220,19 +241,17 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
         } else {
             for &level in levels {
                 (game.level, game.lines) = (level, 10 * level - 9);
-                show(&playing(&game));
-                let state = SoloState::Playing {
-                    is_waiting: true,
-                    keys: "← → ↓ Move  ↑ Turn  Space Drop  C Hold  Esc Pause",
-                };
-                show(&Screen::Solo(&game, state));
+                let opponent = game.snapshot();
+                let duel = duel(&game, &opponent);
+                let keys = "← → ↓ Move  ↑ Turn  Space Drop  C Hold  Esc Pause";
+                show(&in_play(&duel, false, ""));
+                show(&in_play(&duel, true, keys));
                 for menu in [0, 4].map(|cursor| pause.at(cursor)) {
                     show(&Screen::Solo(&game, SoloState::Paused(menu)));
                 }
                 for (ending, result) in [Ending::Lost, Ending::Record].into_iter().zip(&results) {
                     for menu in [0, 1].map(|cursor| result.at(cursor)) {
-                        let state = SoloState::Over { ending, menu };
-                        show(&Screen::Solo(&game, state));
+                        show(&after_play(&duel, ending, menu));
                     }
                 }
             }
@@ -388,7 +407,7 @@ fn every_state_of_a_game_can_be_drawn() {
                 game.release(action, now);
                 now += Duration::from_millis(50);
                 game.update(now);
-                if mode == GameMode::Versus && rng.gen_bool(0.05) {
+                if mode.is_match() && rng.gen_bool(0.05) {
                     game.receive_attack(GarbageAttack {
                         lines: 3,
                         hole_column: 4,
@@ -396,14 +415,11 @@ fn every_state_of_a_game_can_be_drawn() {
                 }
                 let opponent = game.snapshot();
                 let duel = duel(&game, &opponent);
-                let screen = match mode {
-                    GameMode::Versus => Screen::Duel(&duel, IN_A_MATCH),
-                    _ => playing(&game),
-                };
                 // The window gets another size from time to time.
                 let size = SIZES[turn / 20 % SIZES.len()];
                 turn += 1;
                 for painter in &mut painters {
+                    let screen = in_play(&duel, false, "");
                     painter.draw(&mut Frame::new(size), &screen, now);
                 }
             }
@@ -430,7 +446,7 @@ fn a_strange_opponent_cannot_break_the_screen() {
     };
     let draw = |opponent: &BoardSnapshot| {
         let duel = Duel {
-            wins: [u32::MAX, 0],
+            wins: Some([u32::MAX, 0]),
             ..duel(&game, opponent)
         };
         draw_all(&Screen::Duel(&duel, IN_A_MATCH));

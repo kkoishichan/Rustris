@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use super::field::Field;
 use super::{Event, Game, HardDrop, Phase, ms};
 
 /// The least time for which a new piece is seen at the top, even if soft drop is being held.

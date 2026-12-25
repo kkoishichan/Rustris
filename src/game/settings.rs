@@ -161,6 +161,7 @@ impl Setting {
             GameMode::Endless => &[Level, LevelCap],
             GameMode::Sprint => &[SprintGoal],
             GameMode::Ultra => &[UltraTime],
+            GameMode::Challenge => &[Level],
             GameMode::Zen => &[],
             GameMode::Versus => return [&[], &[]],
         };

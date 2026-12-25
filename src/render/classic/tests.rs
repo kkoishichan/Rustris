@@ -86,10 +86,11 @@ fn a_match_looks_like_this() {
     let duel = Duel {
         game: &game,
         opponent: Some(&opponent),
-        wins: [2, 1],
+        wins: Some([2, 1]),
     };
     let keys = "←→↓ Move  ↑ Turn  Space Drop  C Hold  Esc Menu";
-    let screen = Screen::Duel(&duel, DuelState::Playing { keys });
+    let is_waiting = false;
+    let screen = Screen::Duel(&duel, DuelState::Playing { is_waiting, keys });
     let expected: Vec<_> = MATCH.strip_prefix('\n').unwrap().lines().collect();
     assert_eq!(drawn(&screen, (80, 24)).text(), expected);
 }
@@ -138,12 +139,12 @@ fn modes_slide_against_the_key() {
     };
     let soon = Some(Duration::from_millis(30));
     for (is_next, age, row) in [
-        (true, 0, "           hon        S           "),
+        (true, 0, "          hon                     "),
         (true, 30, "                  Sprin           "),
         (true, 60, "               Sprint             "),
         // The one that was here before comes from the other side.
-        (false, 0, "                     Ul           "),
-        (false, 30, "           print                  "),
+        (false, 0, "          t           U           "),
+        (false, 30, "          Sprint                  "),
     ] {
         let frame = draw(Some((is_next, Duration::from_millis(age))));
         assert_eq!(frame, (row.into(), soon), "{is_next} {age}");

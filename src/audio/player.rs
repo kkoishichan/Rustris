@@ -9,6 +9,7 @@ use crate::game::{Game, GameMode, Progress};
 /// The level at which the music is as exciting as it gets.
 const WILDEST_LEVEL: u32 = 15;
 /// In a match, the music is in full swing from the beginning, and wildest after this many lines.
+/// Against bots, it is the level that counts.
 const MATCH_TENSION: f32 = 0.4;
 const WILDEST_LINES: u32 = 40;
 /// Steps between calm and exciting. The music does not have to hear about anything smaller.
@@ -38,16 +39,14 @@ pub struct Audio {
 impl Mood {
     /// What a game sounds like at the moment.
     fn of(game: &Game) -> Self {
+        let of_level = game.level.saturating_sub(1) as f32 / (WILDEST_LEVEL - 1) as f32;
+        let of_match = |progress| MATCH_TENSION + (1.0 - MATCH_TENSION) * progress;
         let tension = match game.mode {
-            GameMode::Marathon | GameMode::Endless => {
-                game.level.saturating_sub(1) as f32 / (WILDEST_LEVEL - 1) as f32
-            }
+            GameMode::Marathon | GameMode::Endless => of_level,
             GameMode::Sprint | GameMode::Ultra => Progress::of(game).goal.unwrap_or(0.0),
             GameMode::Zen => 0.0,
-            GameMode::Versus => {
-                let lines = game.lines as f32 / WILDEST_LINES as f32;
-                MATCH_TENSION + (1.0 - MATCH_TENSION) * lines
-            }
+            GameMode::Challenge => of_match(of_level),
+            GameMode::Versus => of_match(game.lines as f32 / WILDEST_LINES as f32),
         };
         Self {
             tension: (tension.min(1.0) * TENSION_STEPS).round() / TENSION_STEPS,
@@ -364,6 +363,10 @@ mod tests {
         assert_eq!(tension(GameMode::Versus, 0, 1), MATCH_TENSION);
         assert!(tension(GameMode::Versus, WILDEST_LINES - 1, 1) < 1.0);
         assert_eq!(tension(GameMode::Versus, WILDEST_LINES, 1), 1.0);
+        // The first bot is as exciting as the beginning of a match, however long it lasts.
+        assert_eq!(tension(GameMode::Challenge, 200, 1), MATCH_TENSION);
+        assert_eq!(tension(GameMode::Challenge, 0, 8), 0.7);
+        assert_eq!(tension(GameMode::Challenge, 0, 20), 1.0);
         assert_eq!(tension(GameMode::Zen, 500, 1), 0.0);
     }
 }

@@ -252,6 +252,7 @@ mod tests {
             age: Duration::ZERO,
             depth,
             has_water: false,
+            words: Vec::new(),
         });
         picture
     }

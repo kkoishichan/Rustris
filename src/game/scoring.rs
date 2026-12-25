@@ -1,9 +1,13 @@
-use super::garbage::{GarbageAttack, calculate_attack};
+use super::field::Field;
+use super::garbage::{GarbageAttack, GarbageQueue, calculate_attack};
 use super::movement::LastMove;
-use super::piece::{BUFFER_HEIGHT, KIND_T, T_FRONT_CORNERS};
 use super::{Event, Game, GameMode, Lock, Phase};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What it is worth to beat an opponent, for every level that the opponent had.
+const VICTORY_POINTS: u32 = 10_000;
+
+/// From the least to the best.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Spin {
     None,
     Mini,
@@ -52,44 +56,71 @@ fn all_clear_points(lines: u32, back_to_back: bool) -> u32 {
     }
 }
 
-impl Game {
-    /// Three-corner rule: a T that was rotated into place with three corners around its centre
-    /// filled. It is a mini unless both corners it points at are among them, or the T has come a
-    /// long way.
-    fn detect_spin(&self) -> Spin {
-        let piece = &self.current;
-        let LastMove::Rotate { far_kick } = self.last_move else {
-            return Spin::None;
-        };
-        if piece.kind != KIND_T {
-            return Spin::None;
+/// What makes clears in a row worth more than others.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Chain {
+    /// Consecutive pieces that cleared lines.
+    pub streak: u32,
+    /// Whether the last clear was a difficult one: a Tetris or a T-spin.
+    pub back_to_back: bool,
+}
+
+impl Chain {
+    /// Goes on with a piece that has locked. Returns what that was and what it earns at level 1, if
+    /// it was a line clear or a T-spin.
+    pub fn extend(&mut self, spin: Spin, lines: u32, all_clear: bool) -> Option<ClearAction> {
+        let mut back_to_back = false;
+        if lines > 0 {
+            let difficult = lines == 4 || spin != Spin::None;
+            back_to_back = difficult && self.back_to_back;
+            self.back_to_back = difficult;
+            self.streak += 1;
+        } else {
+            self.streak = 0;
+            if spin == Spin::None {
+                return None;
+            }
         }
-        let filled = |corners: &[[i32; 2]; 2]| {
-            corners
-                .iter()
-                .filter(|&&[dr, dc]| self.board.is_solid(piece.row + dr, piece.col + dc))
-                .count()
-        };
-        let rotation = usize::from(piece.rotation);
-        let front = filled(&T_FRONT_CORNERS[rotation]);
-        let back = filled(&T_FRONT_CORNERS[(rotation + 2) % 4]);
-        match (front, back) {
-            (2, 1..) => Spin::Full,
-            (1, 2) if far_kick => Spin::Full,
-            (1, 2) => Spin::Mini,
-            _ => Spin::None,
+        let combo = self.streak.saturating_sub(1);
+
+        let base = base_points(spin, lines);
+        let mut points = base + 50 * combo;
+        if back_to_back {
+            points += base / 2;
+        }
+        if all_clear {
+            points += all_clear_points(lines, back_to_back);
+        }
+
+        Some(ClearAction {
+            lines,
+            spin,
+            back_to_back,
+            combo,
+            all_clear,
+            points,
+            sent: 0,
+        })
+    }
+}
+
+impl Game {
+    fn detect_spin(&self) -> Spin {
+        match self.last_move {
+            LastMove::Rotate { far_kick } => self.board.spin(&self.current, far_kick),
+            LastMove::Fall | LastMove::Shift => Spin::None,
         }
     }
 
     /// Fixes the current piece in place, scores it and starts whatever comes next.
     pub(super) fn lock_piece(&mut self, events: &mut Vec<Event>) {
         let spin = self.detect_spin();
-        let cells = self.current.cells();
-        let is_out_of_sight = cells.iter().all(|&(row, _)| row < BUFFER_HEIGHT as i32);
         self.board.place(&self.current);
         let rows = self.board.full_rows();
         let lines = rows.len() as u32;
-        let is_over_the_top = is_out_of_sight && lines == 0;
+        // The garbage of a beaten opponent is about to make room. If there is none, the next piece will
+        // tell.
+        let is_over_the_top = self.current.is_out_of_sight() && lines == 0 && !self.drops_garbage;
         let all_clear = lines > 0 && self.board.is_empty_without(&rows);
 
         let mut action = self.score(spin, lines, all_clear);
@@ -101,7 +132,7 @@ impl Game {
             if self.goal().is_some_and(|goal| self.lines >= goal) {
                 self.finished_at = Some(self.time);
             }
-            if let Some(action) = action.as_mut().filter(|_| self.mode == GameMode::Versus) {
+            if let Some(action) = action.as_mut().filter(|_| self.mode.is_match()) {
                 action.sent = self.incoming.cancel(calculate_attack(action));
                 attack = GarbageAttack::new(action.sent);
             }
@@ -146,41 +177,11 @@ impl Game {
     }
 
     fn score(&mut self, spin: Spin, lines: u32, all_clear: bool) -> Option<ClearAction> {
-        let mut back_to_back = false;
-        if lines > 0 {
-            let difficult = lines == 4 || spin != Spin::None;
-            back_to_back = difficult && self.back_to_back;
-            self.back_to_back = difficult;
-            self.streak += 1;
-            self.lines += lines;
-        } else {
-            self.streak = 0;
-            if spin == Spin::None {
-                return None;
-            }
-        }
-        let combo = self.streak.saturating_sub(1);
-
-        let base = base_points(spin, lines);
-        let mut points = base + 50 * combo;
-        if back_to_back {
-            points += base / 2;
-        }
-        if all_clear {
-            points += all_clear_points(lines, back_to_back);
-        }
-        points *= self.level;
-        self.score = self.score.saturating_add(points);
-
-        Some(ClearAction {
-            lines,
-            spin,
-            back_to_back,
-            combo,
-            all_clear,
-            points,
-            sent: 0,
-        })
+        let mut action = self.chain.extend(spin, lines, all_clear)?;
+        action.points *= self.own_level();
+        self.lines += lines;
+        self.score = self.score.saturating_add(action.points);
+        Some(action)
     }
 
     /// Returns whether the level went up.
@@ -195,13 +196,30 @@ impl Game {
         }
         std::mem::replace(&mut self.level, level) < level
     }
+
+    /// The opponent has topped out, and the next one is a level better. The player gets points for that
+    /// and is rid of all garbage.
+    pub fn beat_opponent(&mut self) {
+        let points = VICTORY_POINTS.saturating_mul(self.level);
+        self.score = self.score.saturating_add(points);
+        self.level += 1;
+        self.history.level_up = Some(((), self.time));
+        self.history.attack = None;
+        self.incoming = GarbageQueue::default();
+        if let Phase::Rising { since, .. } = self.phase {
+            self.phase = Phase::Entry { since };
+        }
+        // What is on the board has to wait: the piece in play may lie on it, and full rows may be about
+        // to go.
+        self.drops_garbage = true;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::game::board::Board;
-    use crate::game::piece::Piece;
+    use crate::game::piece::{KIND_T, Piece};
     use crate::game::{GameMode, Settings};
 
     #[test]

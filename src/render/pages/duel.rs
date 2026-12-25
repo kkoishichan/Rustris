@@ -289,6 +289,22 @@ impl Room {
         self.y + self.block * VISIBLE_HEIGHT as i32
     }
 
+    /// The column in the middle.
+    fn axis(&self) -> i32 {
+        (self.inside.start + self.inside.end) / 2
+    }
+
+    /// The columns from the right wall of one board to the left wall of the other one.
+    fn between_boards(&self) -> i32 {
+        self.boards[1] - self.boards[0] - self.board_width()
+    }
+
+    /// Where something is written that ends with the same row as the numbers.
+    fn above_boards(&self, font: Font) -> i32 {
+        let (y, largest) = self.number;
+        y + largest.height() - font.height()
+    }
+
     /// Whether the window is wide enough for both boards.
     fn has_opponent(&self) -> bool {
         self.boards[1] + self.board_width() < self.size.0
@@ -361,8 +377,7 @@ impl Room {
             Words::Between => self.y..self.floor(),
             _ => self.free(),
         };
-        let x = (self.inside.start + self.inside.end) / 2;
-        (x, (free.start + free.end) / 2)
+        (self.axis(), (free.start + free.end) / 2)
     }
 
     /// Where it is called out what the player has done.
@@ -396,29 +411,25 @@ impl Room {
 
     /// The places that a menu can have while both boards stay in sight, the best one first.
     fn places(&self) -> Vec<(Font, Place)> {
-        let below = |end| {
+        let (x, start) = match self.words {
+            Words::BelowBoards => (3..self.size.0 - 3, self.free().start),
+            _ => (self.inside.clone(), self.y),
+        };
+        // It is better to do without the keys than without larger letters.
+        let keys = last_line(self.font, self.size.1);
+        let ends = [self.floor(), keys - 4, keys - 1, self.size.1 - 1];
+        let places = ends.into_iter().filter(|end| *end > start).map(|end| {
             let place = Place {
-                x: 3..self.size.0 - 3,
-                y: self.free().start..end,
+                x: x.clone(),
+                y: start..end,
             };
             (self.font, place)
+        });
+        let between = Place {
+            x: self.inside.clone(),
+            y: self.y..self.floor(),
         };
-        let between = |font| {
-            let place = Place {
-                x: self.inside.clone(),
-                y: self.y..self.floor(),
-            };
-            (font, place)
-        };
-        if self.words == Words::BelowBoards {
-            // It is better to do without the keys than without larger letters.
-            let keys = last_line(self.font, self.size.1);
-            let ends = [keys - 4, keys - 1, self.size.1 - 1];
-            let mut places: Vec<_> = ends.map(below).into();
-            places.push(between(Font::Plain));
-            return places;
-        }
-        [self.font, Font::Plain].map(between).into()
+        places.chain([(Font::Plain, between)]).collect()
     }
 }
 
@@ -450,7 +461,10 @@ fn draw_both(u: &mut dyn Surface, room: &Room, duel: &Duel, state: &DuelState) -
     let goes_on = !matches!(state, DuelState::Over { .. });
     let sides = duel.sides(goes_on);
     keep_board(u, duel.game);
-    let word = kept(u, start(duel.game, state));
+    let mut word = kept(u, start(duel.game, state));
+    // After a pause, there are pieces on the boards. They would be in front of it.
+    let is_back = !duel.game.elapsed().is_zero();
+    let ready = word.take_if(|word| is_back && word.lasts.is_none());
     for (i, side) in sides.iter().enumerate() {
         let is_loser = matches!(state, DuelState::Over { won, .. } if *won == (i == 1));
         let board = Board {
@@ -478,7 +492,10 @@ fn draw_both(u: &mut dyn Surface, room: &Room, duel: &Duel, state: &DuelState) -
             u.countdown(room.center(), &shown(*count));
         }
         DuelState::Countdown { count, .. } => u.write_count(room.center(), &shown(*count)),
-        DuelState::Playing { .. } => room.stage().draw(u, duel.game),
+        DuelState::Playing { .. } => match ready {
+            Some(ready) => room.stage().draw_headline(u, &ready, Ink::Normal),
+            None => room.stage().draw(u, duel.game),
+        },
         // The match goes on, so both boards have to stay in sight.
         DuelState::Menu(menu) => return draw_menu(u, room, *menu, false),
         DuelState::Over { menu, .. } => return draw_menu(u, room, *menu, true),
@@ -489,16 +506,19 @@ fn draw_both(u: &mut dyn Surface, room: &Room, duel: &Duel, state: &DuelState) -
 /// Only the player, or only the menu.
 fn draw_alone(u: &mut dyn Surface, duel: &Duel, state: &DuelState, keys: &str) {
     let (room, game) = (solo::Room::new(u.size()), duel.game);
-    let wins = text::wins(duel.wins);
+    let wins = duel.wins.map(text::wins);
     if let DuelState::Menu(menu) | DuelState::Over { menu, .. } = state {
-        menu::draw(u, *menu, [Some(Note::of(&[&[&wins]])), None]);
+        let note = wins.map_or_else(|| solo::summary(game), |wins| Note::of(&[&[&wins]]));
+        menu::draw(u, *menu, [Some(note), None]);
         return;
     }
-    let lines = text::grouped(game.lines);
-    let numbers = Numbers {
-        main: (wins, Ink::Normal),
-        is_time: false,
-        others: vec![("Lines", lines)],
+    let numbers = match wins {
+        Some(wins) => Numbers {
+            main: (wins, Ink::Normal),
+            is_time: false,
+            others: vec![("Lines", text::grouped(game.lines))],
+        },
+        None => Numbers::of(game, current_points(u, game, state)),
     };
     let is_leaving = ink_of_keys(state) == Ink::Alert;
     let (hints, question) = if is_leaving { ("", keys) } else { (keys, "") };
@@ -515,9 +535,16 @@ fn draw_alone(u: &mut dyn Surface, duel: &Duel, state: &DuelState, keys: &str) {
 /// What there is to read on the boards when a match begins.
 fn start(game: &Game, state: &DuelState) -> Option<News> {
     match state {
-        DuelState::Playing { .. } | DuelState::Menu(_) => news::start(game, false),
+        DuelState::Playing { is_waiting, .. } => news::start(game, *is_waiting),
+        DuelState::Menu(_) => news::start(game, false),
         _ => None,
     }
+}
+
+/// How many points can be seen already.
+fn current_points(u: &mut dyn Surface, game: &Game, state: &DuelState) -> u32 {
+    let is_running = matches!(state, DuelState::Playing { is_waiting, .. } if !is_waiting);
+    solo::shown_points(u, game, !is_running)
 }
 
 fn shown(count: Option<u8>) -> String {
@@ -563,51 +590,78 @@ fn draw_pieces(
     }
 }
 
-/// The players, and how many matches they have won.
+/// The players, and what there is to win. The opponent of a match that is about points is as good as
+/// the level says.
 fn draw_names(u: &mut dyn Surface, room: &Room, duel: &Duel, state: &DuelState) {
-    let (y, largest) = room.number;
-    let bottom = y + largest.height();
-    let middle = (room.inside.start + room.inside.end) / 2;
-    let wins = duel.wins.map(|wins| wins.to_string());
-    let gap = |font| match font {
-        Font::Plain => 1,
-        Font::Small => 3,
-        Font::Large => 5,
+    let (opponent, half) = match duel.wins {
+        Some(wins) => ("Opponent".to_string(), draw_wins(u, room, wins)),
+        None => {
+            let points = current_points(u, duel.game, state);
+            let level = format!("Level {}", duel.game.level);
+            (level, draw_points(u, room, points))
+        }
     };
-    let half = |font: Font| {
-        let widths = wins.iter().map(|wins| font.width(wins));
-        font.width(":") / 2 + 1 + gap(font) + widths.max().unwrap_or(0)
-    };
-    // There can be any number of matches.
-    let most = (room.boards[1] - room.boards[0] - room.board_width()) / 2;
-    let fonts = Font::ALL.into_iter();
-    let fonts = fonts.filter(|font| font.height() <= largest.height());
-    let Some(font) = first_or_last(fonts, |font| half(*font) <= most) else {
-        return;
-    };
-    for (i, name) in ["You", "Opponent"].into_iter().enumerate() {
+    let y = room.above_boards(room.font);
+    let distance = half + gap_beside(room.font);
+    for (i, name) in ["You", &opponent].into_iter().enumerate() {
         let has_won = matches!(state, DuelState::Over { won, .. } if *won == (i == 0));
         let ink = if has_won { Ink::Accent } else { Ink::Muted };
         let width = room.font.width(name);
         let centered = 2 * room.boards[i] + room.board_width() - width;
         // Long ones are closer to the outer edge of the window.
-        let distance = half(font) + gap(room.font);
         let left = match i {
-            0 => centered.min(2 * (middle - distance - width)).max(0),
+            0 => centered.min(2 * (room.axis() - distance - width)).max(0),
             _ => centered
-                .max(2 * (middle + distance))
+                .max(2 * (room.axis() + distance))
                 .min(2 * (room.size.0 - width)),
         };
-        let place = (left, bottom - room.font.height());
-        u.write_at(place, name, room.font, ink);
+        u.write_at((left, y), name, room.font, ink);
     }
-    let (y, gap) = (bottom - font.height(), gap(font));
-    let left = middle - font.width(":") / 2;
+}
+
+/// The columns between two words in one line.
+fn gap_beside(font: Font) -> i32 {
+    match font {
+        Font::Plain => 1,
+        Font::Small => 3,
+        Font::Large => 5,
+    }
+}
+
+/// How many matches both players have won. Returns how many columns that takes on each side of the
+/// middle.
+fn draw_wins(u: &mut dyn Surface, room: &Room, wins: [u32; 2]) -> i32 {
+    let wins = wins.map(|wins| wins.to_string());
+    let half = |font: Font| {
+        let widths = wins.iter().map(|wins| font.width(wins));
+        font.width(":") / 2 + 1 + gap_beside(font) + widths.max().unwrap_or(0)
+    };
+    let (_, largest) = room.number;
+    let fonts = Font::ALL.into_iter();
+    let fonts = fonts.filter(|font| font.height() <= largest.height());
+    // There can be any number of matches.
+    let Some(font) = first_or_last(fonts, |font| 2 * half(*font) <= room.between_boards()) else {
+        return 0;
+    };
+    let (y, gap) = (room.above_boards(font), gap_beside(font));
+    let left = room.axis() - font.width(":") / 2;
     let [own, opponent] = &wins;
     u.write((left, y), ":", font, Ink::Muted);
     u.write_right((left - gap, y), own, font, Ink::Normal);
     let right = left + font.width(":") + gap;
     u.write((right, y), opponent, font, Ink::Normal);
+    half(font)
+}
+
+/// The points of the player. Returns the same.
+fn draw_points(u: &mut dyn Surface, room: &Room, points: u32) -> i32 {
+    let texts = [text::grouped(points), points.to_string()];
+    let texts = texts.each_ref().map(String::as_str);
+    let (width, (_, largest)) = (room.between_boards() - 2, room.number);
+    let (points, font) = within(width, &texts, largest);
+    let place = (room.axis() - width / 2, room.above_boards(font));
+    u.write_centered(place, width, points, font, Ink::Normal);
+    font.width(points) / 2 + 1
 }
 
 /// How many lines both players have cleared.

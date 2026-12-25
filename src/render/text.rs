@@ -51,6 +51,7 @@ pub fn mode(mode: GameMode) -> &'static str {
         GameMode::Ultra => "Ultra",
         GameMode::Endless => "Endless",
         GameMode::Zen => "Zen",
+        GameMode::Challenge => "Challenge",
         GameMode::Versus => "Versus",
     }
 }
@@ -93,6 +94,7 @@ pub fn objective(mode: GameMode, settings: &Settings) -> String {
         GameMode::Ultra => format!("Most points in {}", minutes(settings.ultra_time)),
         GameMode::Endless => "As long as you can".to_string(),
         GameMode::Zen => "No rush, no game over".to_string(),
+        GameMode::Challenge => "Beat bot after bot".to_string(),
         GameMode::Versus => "1 on 1 over LAN".to_string(),
     }
 }
@@ -137,7 +139,7 @@ pub fn setting(setting: Setting, settings: &Settings) -> (&'static str, Value) {
 /// What a setting does, in two lines. The menu itself only has room for a short name.
 pub fn about_setting(setting: Setting) -> [&'static str; 2] {
     match setting {
-        Setting::Level => ["Starting level in", "Marathon, Endless"],
+        Setting::Level => ["The level that", "a game starts with"],
         Setting::MarathonGoal => ["Lines to clear", "in Marathon"],
         Setting::SprintGoal => ["Lines to clear", "in Sprint"],
         Setting::UltraTime => ["Time limit", "in Ultra"],
@@ -221,6 +223,22 @@ mod tests {
         for (number, expected) in [(0, "0 lines"), (1, "1 line"), (1024, "1,024 lines")] {
             assert_eq!(count(number, "line"), expected);
         }
+    }
+
+    #[test]
+    fn every_mode_says_what_it_is_about() {
+        let settings = Settings {
+            sprint_goal: 100,
+            ultra_time: 90,
+            ..Settings::default()
+        };
+        let line = |mode| format!("{}: {}", super::mode(mode), objective(mode, &settings));
+        assert_eq!(
+            GameMode::ALL.map(line).join(", "),
+            "Marathon: Clear 150 lines, Sprint: Race to 100 lines, Ultra: Most points in 1:30, \
+             Endless: As long as you can, Zen: No rush, no game over, \
+             Challenge: Beat bot after bot, Versus: 1 on 1 over LAN"
+        );
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use super::text;
-use crate::game::{ClearAction, Game, GameMode, Spin};
+use crate::game::{ClearAction, Game, Spin};
 
 /// For how long the details of a line clear can be read.
 const DETAILS_TIME: Duration = Duration::from_secs(3);
@@ -70,10 +70,12 @@ fn event_headline(
                 News::until(age, HEADLINE_TIME, new_level)
             })
         }
-        // A later one takes its place for good.
-        (Some((words, age)), _) => News::until(age, HEADLINE_TIME, || words),
-        (None, Some(age)) => News::until(age, HEADLINE_TIME, new_level),
-        (None, None) => None,
+        // Otherwise, what is newer takes the place of the other for good.
+        (Some((words, age)), since) if since.is_none_or(|since| age < since) => {
+            News::until(age, HEADLINE_TIME, || words)
+        }
+        (_, Some(age)) => News::until(age, HEADLINE_TIME, new_level),
+        (_, None) => None,
     }
 }
 
@@ -102,7 +104,7 @@ fn rare_name(action: &ClearAction) -> Option<String> {
 /// there is no room for that, so many kinds of parts are left out.
 pub fn details(game: &Game, left_out: usize) -> Option<News> {
     let (action, age) = game.last_action()?;
-    let is_match = game.mode == GameMode::Versus;
+    let is_match = game.mode.is_match();
     News::until(age, DETAILS_TIME, || parts(action, is_match, left_out))
 }
 
@@ -176,6 +178,13 @@ mod tests {
         for before in [300, 1200, 2000, 5000] {
             assert_eq!(said(Some("TETRIS"), Some(before)), ["TETRIS", ""]);
         }
+        // A new level that does not come from a clear can also be the newer one.
+        let words = |age| Some((vec!["TETRIS".to_string()], ms(age)));
+        let news = |clear, level| event_headline(words(clear), 2, Some(ms(level)));
+        for (clear, level) in [(300, 0), (1500, 1200), (5000, 1700)] {
+            assert_eq!(news(clear, level).unwrap().lines, ["LEVEL 2"]);
+        }
+        assert_eq!(news(1900, 1800), None);
     }
 
     #[test]

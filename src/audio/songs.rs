@@ -31,7 +31,7 @@ impl Song {
     pub fn of(mode: GameMode) -> &'static Self {
         match mode {
             GameMode::Marathon => &KOROBEINIKI,
-            GameMode::Sprint => &MOUNTAIN_KING,
+            GameMode::Sprint | GameMode::Challenge => &MOUNTAIN_KING,
             GameMode::Ultra => &DRUNKEN_SAILOR,
             GameMode::Endless => &PRELUDE,
             GameMode::Zen => &GYMNOPEDIE,

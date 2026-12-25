@@ -19,7 +19,7 @@ mod title;
 
 use std::time::Duration;
 
-use super::{DuelState, Screen, SoloState, pages};
+use super::{Duel, DuelState, Screen, SoloState, pages};
 use crate::game::GameMode;
 use crate::terminal::Frame;
 use brush::Brush;
@@ -119,6 +119,7 @@ impl Fancy {
             age: act.age(now),
             depth: 0,
             has_water: false,
+            words: Vec::new(),
         };
         match screen {
             Screen::Main(..) => main_menu::draw_behind(&mut brush, act),
@@ -130,7 +131,7 @@ impl Fancy {
         if let Screen::Solo(game, state) = screen {
             solo::draw_in_front(&mut brush, game, state);
         }
-        painting.light_stars(&mut picture);
+        painting.light_stars(brush.picture, &brush.words);
         picture.show(frame);
         frame.needs_colors = true;
         if let Some(time) = clock.lasts() {
@@ -143,6 +144,19 @@ impl Fancy {
 fn landscape(screen: &Screen, size: (i32, i32), before: Option<&Backdrop>) -> Landscape {
     let (mode, look) = match screen {
         Screen::Main(about, _) => return main_menu::landscape(about.mode.mode, about.level, size),
+        Screen::Solo(game, _) if game.mode.is_match() => {
+            // During a pause, it stays where it is.
+            let duel = Duel {
+                game,
+                opponent: None,
+                wins: None,
+            };
+            let state = DuelState::Playing {
+                is_waiting: true,
+                keys: "",
+            };
+            return duel::landscape(&duel, &state, size);
+        }
         Screen::Solo(game, state) => return solo::landscape(game, state, size),
         Screen::Duel(duel, state) => return duel::landscape(duel, state, size),
         Screen::Settings(mode, level, _) => (*mode, Look::of(*mode, *level)),
@@ -156,8 +170,13 @@ fn landscape(screen: &Screen, size: (i32, i32), before: Option<&Backdrop>) -> La
             place.unwrap_or((GameMode::Marathon, Look::at_level(1)))
         }
     };
-    // Words are where the sun would be.
-    let page = Landscape::new(mode, look, solo::sun(size, solo::SUNSET), size);
+    let sun = match mode {
+        // The moon is dark enough for words in front of it.
+        GameMode::Challenge => duel::moon(duel::MOON_STEPS / 2, size),
+        // Words are where the sun would be.
+        _ => solo::sun(size, solo::SUNSET),
+    };
+    let page = Landscape::new(mode, look, sun, size);
     // During a game, everything stays where it is.
     let before = before.filter(|backdrop| backdrop.size == size);
     let before = before.map(|backdrop| &backdrop.landscape.current);

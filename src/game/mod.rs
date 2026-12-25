@@ -3,6 +3,7 @@
 
 mod board;
 mod control;
+mod field;
 mod garbage;
 mod history;
 mod movement;
@@ -24,17 +25,18 @@ use control::{Buffered, HeldKeys};
 use garbage::GarbageQueue;
 use history::History;
 use movement::{LastMove, LockTimer};
-use piece::{Bag, Piece};
+use piece::Bag;
 
 pub use control::Action;
-pub use garbage::GarbageAttack;
+pub use field::Field;
+pub use garbage::{GarbageAttack, calculate_attack};
 pub use history::HardDrop;
 pub use piece::{
-    BOARD_WIDTH, BUFFER_HEIGHT, EMPTY, GARBAGE_CELL, KIND_COUNT, MAX_NEXT_COUNT, PIECE_STATES,
-    VISIBLE_HEIGHT,
+    BOARD_HEIGHT, BOARD_WIDTH, BUFFER_HEIGHT, EMPTY, GARBAGE_CELL, KIND_COUNT, KIND_I, KIND_S,
+    KIND_T, KIND_Z, MAX_NEXT_COUNT, PIECE_STATES, Piece, VISIBLE_HEIGHT,
 };
 pub use progress::Progress;
-pub use scoring::{ClearAction, Spin};
+pub use scoring::{Chain, ClearAction, Spin};
 pub use settings::{Handling, Setting, Settings};
 pub use snapshot::{BoardSnapshot, Queue};
 pub use types::{Event, GameMode, Lock, Phase};
@@ -78,12 +80,12 @@ pub struct Game {
     buffered: Buffered,
     /// Drops that lock a piece are ignored until then.
     drops_from: Duration,
-    /// Consecutive pieces that cleared lines.
-    streak: u32,
-    back_to_back: bool,
+    pub chain: Chain,
     history: History,
     /// Garbage waiting for the next piece that locks without clearing a line.
     incoming: GarbageQueue,
+    /// Whether all garbage leaves the board when the next piece comes in.
+    drops_garbage: bool,
 }
 
 impl Game {
@@ -96,7 +98,9 @@ impl Game {
         // Some modes stay at level 1 all the time.
         let level = match mode {
             GameMode::Sprint | GameMode::Ultra | GameMode::Zen => 1,
-            GameMode::Marathon | GameMode::Endless | GameMode::Versus => settings.level,
+            GameMode::Marathon | GameMode::Endless | GameMode::Challenge | GameMode::Versus => {
+                settings.level
+            }
         };
         let mut bag = Bag::new(settings.bag_randomizer, seed);
         let current = Piece::new(bag.next());
@@ -122,10 +126,10 @@ impl Game {
             held: HeldKeys::default(),
             buffered: Buffered::default(),
             drops_from: Duration::ZERO,
-            streak: 0,
-            back_to_back: false,
+            chain: Chain::default(),
             history: History::default(),
             incoming: GarbageQueue::default(),
+            drops_garbage: false,
         }
     }
 
@@ -170,7 +174,8 @@ impl Game {
                 if *risen == holes.len() {
                     // The entry delay runs while the garbage rises.
                     let since = *since;
-                    self.phase = if self.board.reaches_buffer() {
+                    // There is room again as soon as the garbage of a beaten opponent is gone.
+                    self.phase = if self.board.reaches_buffer() && !self.drops_garbage {
                         Phase::Over
                     } else {
                         Phase::Entry { since }
@@ -238,10 +243,24 @@ impl Game {
         self.incoming.total_pending() + rising as u32
     }
 
+    /// The board, for whoever has to find out where a piece can go.
+    pub fn field(&self) -> &impl Field {
+        &self.board
+    }
+
     /// Whether the stack is so high that the game may be over soon.
     pub fn is_in_danger(&self) -> bool {
         let rows = &self.board.visible_rows()[..DANGER_ROWS];
         self.mode.can_be_lost() && rows.iter().flatten().any(|&cell| cell != EMPTY)
+    }
+
+    /// What the level means for the pieces and points of the player. In Challenge, it says how good the
+    /// opponent is.
+    fn own_level(&self) -> u32 {
+        match self.mode {
+            GameMode::Challenge => 1,
+            _ => self.level,
+        }
     }
 
     /// Whether the line goal of Marathon or Sprint was reached.
@@ -254,7 +273,11 @@ impl Game {
         match self.mode {
             GameMode::Marathon => Some(self.settings.marathon_goal),
             GameMode::Sprint => Some(self.settings.sprint_goal),
-            GameMode::Ultra | GameMode::Endless | GameMode::Zen | GameMode::Versus => None,
+            GameMode::Ultra
+            | GameMode::Endless
+            | GameMode::Zen
+            | GameMode::Challenge
+            | GameMode::Versus => None,
         }
     }
 

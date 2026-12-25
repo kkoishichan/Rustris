@@ -6,8 +6,9 @@ pub struct Duel<'a> {
     pub game: &'a Game,
     /// Not known before the opponent has sent it.
     pub opponent: Option<&'a BoardSnapshot>,
-    /// How many matches the player and the opponent have won.
-    pub wins: [u32; 2],
+    /// How many matches the player and the opponent have won, unless there is only this one. Then its
+    /// points count.
+    pub wins: Option<[u32; 2]>,
 }
 
 /// What there is to see of one player.

@@ -13,6 +13,8 @@ pub const KIND_COUNT: usize = 7;
 pub const KIND_I: usize = 0;
 pub const KIND_O: usize = 1;
 pub const KIND_T: usize = 2;
+pub const KIND_S: usize = 3;
+pub const KIND_Z: usize = 4;
 
 /// Cells of each piece in each rotation state, as (row, column) offsets from its centre.
 pub const PIECE_STATES: [[[[i32; 2]; 4]; 4]; KIND_COUNT] = [
@@ -154,6 +156,11 @@ impl Piece {
         self.cells()
             .iter()
             .fold(self.row, |bottom, &(row, _)| bottom.max(row))
+    }
+
+    /// Whether all of it is above the visible field.
+    pub fn is_out_of_sight(&self) -> bool {
+        self.bottom() < BUFFER_HEIGHT as i32
     }
 
     /// Like `cells`, but with rows counted from the top of the visible field.

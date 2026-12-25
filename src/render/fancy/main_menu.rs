@@ -24,6 +24,7 @@ pub fn landscape(mode: GameMode, level: u32, size: (i32, i32)) -> Landscape {
         GameMode::Sprint => 0.2,
         GameMode::Ultra => 0.12,
         GameMode::Endless => 0.47,
+        GameMode::Challenge => 0.6,
         GameMode::Zen | GameMode::Versus => 0.42,
     };
     let (width, rows) = size;
@@ -33,14 +34,25 @@ pub fn landscape(mode: GameMode, level: u32, size: (i32, i32)) -> Landscape {
     let horizon = horizon(2 * rows).min(room.about - lift);
     let Sun { x, radius, .. } = solo::sun(size, 0.0);
     let x = x.min(room.margin - glare(radius, horizon));
+    let mut sun = Sun::new(x, horizon, radius, height);
+    if mode == GameMode::Challenge {
+        make_room_for_palace(&mut sun, horizon, size);
+    }
     Landscape {
         horizon,
-        ..Landscape::new(
-            mode,
-            Look::of(mode, level),
-            Sun::new(x, horizon, radius, height),
-            size,
-        )
+        ..Landscape::new(mode, Look::of(mode, level), sun, size)
+    }
+}
+
+/// There has to be room for the palace on both sides of its moon. The first letter of the title is just
+/// as red, so the moon goes down until it is not behind that.
+fn make_room_for_palace(moon: &mut Sun, horizon: i32, (width, rows): (i32, i32)) {
+    let size = (width, 2 * rows);
+    let scale = scale_for(size);
+    moon.x = moon.x.max(horizon.min(width) / 2);
+    if moon.x + moon.radius >= (width - title::width(scale)) / 2 {
+        let below = Room::new(size).title + title::height(scale);
+        moon.y = moon.y.max(below + moon.radius);
     }
 }
 
@@ -59,4 +71,33 @@ pub fn draw_behind(brush: &mut Brush, act: &Phase<Act>) {
     let room = Room::new((width, height));
     let x = (width - title::width(size)) / 2;
     title::draw(brush.picture, (x, room.title), size, brush.look.ink, lifted);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both are red.
+    #[test]
+    fn the_moon_is_never_behind_the_title() {
+        for size in [
+            (80, 24),
+            (100, 34),
+            (125, 63),
+            (160, 50),
+            (200, 60),
+            (251, 63),
+        ] {
+            let landscape = landscape(GameMode::Challenge, 1, size);
+            let picture = landscape.paint(size, 0, &[]).picture;
+            let whole = (size.0, 2 * size.1);
+            let (scale, top) = (scale_for(whole), Room::new(whole).title);
+            let left = (size.0 - title::width(scale)) / 2;
+            for y in top..top + title::height(scale) {
+                let mut colors = (left..size.0).map(|x| picture.color_at(x, y));
+                let is_free = colors.all(|color| color != Some(landscape.look.sun));
+                assert!(is_free, "{y} in {size:?}");
+            }
+        }
+    }
 }

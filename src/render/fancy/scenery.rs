@@ -52,12 +52,58 @@ const CLOUDS: [[f32; 3]; 9] = [
 ];
 /// How far it reaches to the left and to the right.
 const CROWN: [f32; 2] = [0.48, 0.78];
+/// The palace on the other side of a lake: how far its towers and walls are from the middle, half of
+/// their width, and how high they and their roofs are. The sky is as high as 1.
+const PALACE: [[f32; 4]; 13] = [
+    [0.0, 0.05, 0.3, 0.2],
+    [0.0, 0.0875, 0.2, 0.0],
+    [0.0, 0.2, 0.15, 0.0],
+    [0.0, 0.5875, 0.1, 0.0],
+    [-0.2, 0.0375, 0.225, 0.15],
+    [0.2, 0.0375, 0.225, 0.15],
+    [-0.36, 0.0125, 0.15, 0.09],
+    [0.35, 0.0125, 0.15, 0.09],
+    [-0.5875, 0.0375, 0.14, 0.13],
+    [0.5875, 0.0375, 0.14, 0.13],
+    [-1.31, 0.03, 0.14, 0.11],
+    [1.34, 0.03, 0.12, 0.11],
+    [1.34, 0.1, 0.02, 0.05],
+];
+/// Its windows in the order in which they are lit: how many columns of them each one is away from the
+/// middle, and in which storey it is. The first one belongs to the king, and light spreads from there.
+/// If they came in pairs, they would look like eyes.
+const PALACE_WINDOWS: [[i32; 2]; 21] = [
+    [0, 5],
+    [-1, 1],
+    [0, 3],
+    [1, 2],
+    [-3, 3],
+    [3, 1],
+    [-4, 1],
+    [0, 4],
+    [3, 3],
+    [1, 1],
+    [-1, 2],
+    [-2, 1],
+    [3, 2],
+    [4, 1],
+    [-3, 2],
+    [0, 1],
+    [2, 1],
+    [-3, 1],
+    [0, 2],
+    [-5, 1],
+    [5, 1],
+];
 /// How many petals are in the air, unless somebody plays, and how many steps they take to the ground.
 const PETALS: usize = 9;
 const FALL: i32 = 45;
 /// There are no stars and no lit windows within so many columns and rows of pixels from a word. They
 /// would look like points.
 const CALM: [(i32, i32); 2] = [(12, 4), (9, 3)];
+/// The same for lights of the palace and pieces. If they touched one, they would look like a part of
+/// it. Further away they stay, as each of them stands for a bot.
+const PALACE_CALM: (i32, i32) = (1, 1);
 
 /// Where the sun is, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -120,6 +166,8 @@ pub struct Landscape {
     pub petals: usize,
     /// How many windows of the city are lit on the left and on the right.
     pub windows: [usize; 2],
+    /// How many windows of the palace are lit.
+    pub lights: usize,
 }
 
 impl Landscape {
@@ -129,7 +177,8 @@ impl Landscape {
             GameMode::Marathon => width / 3,
             GameMode::Endless => 2 * width / 3,
             GameMode::Versus => width / 4,
-            GameMode::Sprint | GameMode::Ultra | GameMode::Zen => 0,
+            // In front of the palace, windows are the only lights.
+            GameMode::Sprint | GameMode::Ultra | GameMode::Zen | GameMode::Challenge => 0,
         };
         Self {
             place,
@@ -143,6 +192,7 @@ impl Landscape {
             bloom: 1.0,
             petals: PETALS,
             windows: [12, 12],
+            lights: 7,
         }
     }
 
@@ -182,21 +232,23 @@ impl Landscape {
             match self.place {
                 GameMode::Marathon | GameMode::Ultra => view.clouds(tick / 3),
                 GameMode::Endless => view.ring_of_saturn(),
-                GameMode::Sprint | GameMode::Zen | GameMode::Versus => {}
+                GameMode::Sprint | GameMode::Zen | GameMode::Challenge | GameMode::Versus => {}
             }
         }
-        let mut windows = Vec::new();
+        let (mut windows, mut lights) = (Vec::new(), Vec::new());
         match self.place {
             GameMode::Marathon => view.mountains(),
             GameMode::Sprint => view.dunes(),
             GameMode::Ultra => view.sea(),
             GameMode::Endless => view.planet(),
             GameMode::Zen => view.garden(self.bloom, self.petals, tick),
+            GameMode::Challenge => lights = view.palace(self.lights),
             GameMode::Versus => windows = view.city(self.windows),
         }
         // Some of them are behind something else.
         let mut sky = sky.into_iter();
         stars.retain(|star| sky.next() == Some(view.color_of(star)));
+        stars.extend(lights);
         for star in &mut stars {
             star.brightness *= 1.0 - self.dimmed;
         }
@@ -216,14 +268,29 @@ impl Landscape {
     }
 }
 
+/// A star, or a light of the palace.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Star {
     x: i32,
     y: i32,
+    height: i32,
+    color: Rgb,
     brightness: f32,
+    /// It is only there if nothing is within so many columns and rows of pixels.
+    calm: (i32, i32),
 }
 
-/// A window with a light in it.
+impl Star {
+    /// `words` are the columns and rows of letters.
+    fn is_close_to(&self, words: &[(i32, i32)]) -> bool {
+        let (right, down) = CALM[1];
+        let rows = self.y - down - 1..self.y + self.height + down;
+        let mut words = words.iter();
+        words.any(|(x, row)| (x - self.x).abs() <= right && rows.contains(&(2 * row)))
+    }
+}
+
+/// A window of the city with a light in it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Window {
     x: i32,
@@ -256,17 +323,23 @@ impl Painting {
     }
 
     /// Adds the stars to what the picture has become since then, but not close to anything that is in
-    /// front of it now. There, the lights of the city go out as well.
-    pub fn light_stars(&self, picture: &mut Picture) {
+    /// front of it now. There, the lights of the city go out as well. `words` are the columns and rows
+    /// of letters.
+    pub fn light_stars(&self, picture: &mut Picture, words: &[(i32, i32)]) {
         let mut stars = self.stars.clone();
-        stars.retain(|star| picture.is_untouched(&self.picture, (star.x, star.y), CALM[0]));
+        stars.retain(|star| {
+            let mut pixels = star.y..star.y + star.height;
+            let is_free = |y| picture.is_untouched(&self.picture, (star.x, y), star.calm);
+            pixels.all(is_free) && !star.is_close_to(words)
+        });
         let mut windows = self.windows.clone();
         windows.retain(|&Window { x, y, .. }| {
             let is_visible = picture.is_untouched(&self.picture, (x, y), (0, 0));
             is_visible && !picture.is_untouched(&self.picture, (x, y), CALM[1])
         });
-        for Star { x, y, brightness } in stars {
-            picture.blend(x, y, PAPER, brightness);
+        for star in stars {
+            let (place, size) = ((star.x, star.y), (1, star.height));
+            picture.shade(place, size, star.color, star.brightness);
         }
         for Window { x, y, wall } in windows {
             picture.dot(x, y, wall);
@@ -322,6 +395,11 @@ fn shore(base: i32, x: i32) -> i32 {
     base - 1 - (1.5 * (x / 9.0).sin() + 1.2 * (x / 4.1).sin()).round() as i32
 }
 
+/// Goes up from 0 to 1 and down again in straight lines, once on every way of 1.
+fn zigzag(way: f32) -> f32 {
+    1.0 - (2.0 * way.rem_euclid(1.0) - 1.0).abs()
+}
+
 /// A mountain, drawn as two straight lines.
 struct Peak {
     x: f32,
@@ -370,7 +448,10 @@ impl View {
             Star {
                 x: (x * self.width as f32) as i32 + pick(11, i, 3) as i32,
                 y: (y.powf(1.3) * self.horizon as f32) as i32 + pick(12, i, 3) as i32,
+                height: 1,
+                color: PAPER,
                 brightness: [0.3, 0.5, 0.85][pick(13, i, 3)] + twinkle,
+                calm: CALM[0],
             }
         };
         let stars = (0..count).map(star);
@@ -758,6 +839,92 @@ impl View {
             let tone = tones[i % tones.len()];
             self.picture
                 .dot((x + sway).round() as i32, y.round() as i32, tone);
+        }
+    }
+
+    /// The palace of the mountain king, right in front of the moon. Returns its lights.
+    fn palace(&mut self, lit: usize) -> Vec<Star> {
+        self.valley();
+        let ink = self.look.ink;
+        let (middle, base) = (self.sun.x, self.horizon);
+        let size = |part: f32| (part * base as f32).round() as i32;
+        for [x, half, wall, roof] in PALACE {
+            let half = size(half).max(1);
+            for away in -half..=half {
+                // Roofs get steeper and steeper.
+                let part = 1.0 - away.abs() as f32 / (half + 1) as f32;
+                let top = size(wall) + size(roof * part.powf(1.6));
+                self.column(middle + size(x) + away, base - top, ink);
+            }
+        }
+        self.lake(0.5);
+        self.moonlight();
+        let light = |(i, place): (usize, [i32; 2])| {
+            // There would be room for 15 storeys below the upper edge of the window.
+            let [right, up] = place.map(|count| size(count as f32 / 15.0));
+            Star {
+                x: middle + right,
+                y: base - up,
+                height: self.unit.round().max(1.0) as i32,
+                color: WINDOW_LIGHTS[pick(91, i, 2)],
+                brightness: 1.0,
+                calm: PALACE_CALM,
+            }
+        };
+        let places = PALACE_WINDOWS.into_iter().take(lit);
+        places.enumerate().map(light).collect()
+    }
+
+    /// Mountains that leave the middle to the palace, and the shore, which rises to a ridge there.
+    fn valley(&mut self) {
+        // How far from the middle they begin, how high they are, and how long and where their waves
+        // are.
+        const RANGES: [[f32; 4]; 2] = [[0.45, 0.5, 0.95, 0.12], [0.75, 0.3, 0.6, 0.4]];
+        let Look {
+            night, land, ink, ..
+        } = self.look;
+        let tones = [land.mix(night, 0.5), land];
+        let whole = self.horizon as f32;
+        for x in 0..self.width {
+            let away = (x - self.sun.x) as f32 / whole;
+            for ([start, height, length, shift], tone) in RANGES.into_iter().zip(tones) {
+                let way = away / length + shift;
+                let crest = height * (0.5 + 0.35 * zigzag(way) + 0.15 * zigzag(2.7 * way));
+                let slope = 0.85 * (away.abs() - start);
+                let top = whole * crest.min(slope).max(0.0);
+                self.column(x, self.horizon - top.round() as i32, tone);
+            }
+            let ridge = 0.1 * (1.0 - away.abs() / 1.2).max(0.0).sqrt();
+            let top = whole * ridge.max(0.025);
+            self.column(x, self.horizon - top.round() as i32, ink);
+        }
+    }
+
+    /// The light of the moon lies on the water as a way, on which the palace casts its shadow. The
+    /// higher the moon is, the brighter that gets.
+    fn moonlight(&mut self) {
+        let Look {
+            sun, night, ink, ..
+        } = self.look;
+        let Sun {
+            x: middle,
+            y: top,
+            radius,
+        } = self.sun;
+        let strength = (self.horizon - top) as f32 / self.horizon as f32;
+        for y in self.horizon..self.height {
+            let depth = (y - self.horizon) as f32 / (self.height - self.horizon) as f32;
+            let sway = 1.5 * (1.9 * (y - self.horizon) as f32 + self.wave).sin();
+            let half = (radius as f32 * (0.4 + 0.7 * depth) + sway).round() as i32;
+            for x in 0..self.width {
+                if self.picture.color_at(x, y) == Some(ink) {
+                    // Even there, water is brighter than stone.
+                    self.picture.blend(x, y, night, 0.35 * (1.0 - depth));
+                } else if (middle - half..middle + half).contains(&x) {
+                    let part = strength * (0.5 - 0.25 * depth);
+                    self.picture.blend(x, y, sun, part);
+                }
+            }
         }
     }
 
