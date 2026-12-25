@@ -19,6 +19,7 @@ use std::ops::Range;
 use super::letters::Font;
 use super::surface::{Ink, Surface};
 use super::{DuelState, Menu, Screen, SoloState};
+use crate::game::GameMode;
 use menu::{Note, Row, write_row};
 
 /// Draws everything but what is behind a page.
@@ -28,9 +29,7 @@ pub fn draw(u: &mut dyn Surface, screen: &Screen) {
         Screen::Main(about, menu) => main_menu::draw(u, about, *menu),
         Screen::Panel(menu) | Screen::Settings(_, _, menu) => menu::draw(u, *menu, [None, None]),
         Screen::Records(slide, records, menu) => records::draw(u, *slide, records, *menu),
-        Screen::Controls(menu, version) => {
-            menu::draw(u, *menu, [None, Some(Note::of(&[&[version]]))]);
-        }
+        Screen::Controls(menu, notes) => menu::draw(u, *menu, [None, Some(Note::of(notes))]),
         Screen::Lobby(lobby, menu) => lobby::draw(u, lobby, *menu),
         Screen::Solo(game, state) => solo::draw(u, game, state, keys),
         Screen::Duel(duel, state) => duel::draw(u, duel, state, keys),
@@ -49,10 +48,15 @@ pub fn keys_of<'a>(screen: &'a Screen) -> &'a str {
 
 /// Whether the player is in the middle of a game and has found the most important key already.
 fn is_known(screen: &Screen) -> bool {
-    match screen {
-        Screen::Solo(game, SoloState::Playing { .. }) => game.last_drop().is_some(),
-        Screen::Duel(duel, DuelState::Playing { .. }) => duel.game.last_drop().is_some(),
-        _ => false,
+    let game = match screen {
+        Screen::Solo(game, SoloState::Playing { .. }) => game,
+        Screen::Duel(duel, DuelState::Playing { .. }) => duel.game,
+        _ => return false,
+    };
+    match game.mode {
+        // There is no hard drop. Whoever clears a line knows how.
+        GameMode::Classic => game.lines > 0,
+        _ => game.last_drop().is_some(),
     }
 }
 

@@ -118,7 +118,10 @@ fn settings_page(mode: GameMode, is_advanced: bool) -> Panel<usize> {
             let groups = groups.filter(|group| !group.is_empty());
             let state = Value::OneOf(&["", "Edited"], 1);
             let page = groups.fold(add_look(page), add);
-            page.choice(1, "Advanced", state, true)
+            match mode {
+                GameMode::Classic => page,
+                _ => page.choice(1, "Advanced", state, true),
+            }
         }
     };
     page.item(1, "Reset")
@@ -319,7 +322,11 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
         .pair("Retry", "R")
         .pair("Quit", "Ctrl+C")
         .keys("Esc Back");
-    show(&Screen::Controls(help.at(()), "Rustris 0.9.0"));
+    let notes: &[&[&str]] = &[
+        &["No hard drop and", "no hold in Classic"],
+        &["Rustris 0.9.0"],
+    ];
+    show(&Screen::Controls(help.at(()), notes));
 }
 
 /// Draws a screen in every style and in windows of all sizes. Returns the frames.

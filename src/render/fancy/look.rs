@@ -166,6 +166,8 @@ const SPACE: [Look; 4] = [
     Look::hex([0xffd0dc, 0x5c2090, 0x090726, 0x2c185e, 0x070510]),
     Look::hex([0xe4f6ff, 0x1c3f94, 0x030c1c, 0x0a3358, 0x02070f]),
 ];
+/// Snow under a clear night sky.
+const WINTER: Look = Look::hex([0xf2fbff, 0x4a86b8, 0x0b2140, 0x24507a, 0x050d1a]);
 /// A garden in the light of the moon.
 const GARDEN: Look = Look::hex([0xfff4d8, 0x7fae92, 0x123a3a, 0x1b4a44, 0x06171a]);
 /// The palace of a king who lives in a mountain.
@@ -189,6 +191,7 @@ impl Look {
         match mode {
             GameMode::Marathon => Self::at_level(level),
             GameMode::Endless => Self::in_space(hole::nearness(level)),
+            GameMode::Classic => WINTER,
             GameMode::Sprint => DESERT,
             GameMode::Ultra => SEA,
             GameMode::Zen => GARDEN,

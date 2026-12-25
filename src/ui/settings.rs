@@ -99,6 +99,8 @@ enum Page {
     Advanced,
     /// What players can choose for themselves even when the rules are fixed, for this reason.
     Personal([&'static str; 2]),
+    /// The same if the rules also say what held keys do.
+    LookAndSound([&'static str; 2]),
 }
 
 /// What is on them besides the settings themselves.
@@ -130,14 +132,21 @@ impl<'a> Facts<'a> {
 
 impl Page {
     const FOR_A_MATCH: Self = Self::Personal(["All matches use", "the default rules"]);
-    const DURING_A_GAME: Self = Self::Personal(["Rules are fixed", "during a game"]);
+
+    fn during_a_game(mode: GameMode) -> Self {
+        let reason = ["Rules are fixed", "during a game"];
+        match mode {
+            GameMode::Classic => Self::LookAndSound(reason),
+            _ => Self::Personal(reason),
+        }
+    }
 
     /// What can be restored there.
     fn scope(self) -> Scope {
         match self {
             Self::Main(_) => Scope::Everything,
             Self::Advanced => Scope::Details,
-            Self::Personal(_) => Scope::Handling,
+            Self::Personal(_) | Self::LookAndSound(_) => Scope::Handling,
         }
     }
 
@@ -154,11 +163,15 @@ impl Page {
                 for group in Setting::for_mode(mode) {
                     page = add_group(page, group, settings);
                 }
+                page = page.blank();
+                if mode == GameMode::Classic {
+                    // The rules of the console have an answer to everything else.
+                    return add_end(page, Some(restore));
+                }
                 let mut details = Setting::RULES.iter().chain(handling(facts));
                 let is_changed = details.any(|setting| !setting.is_default(settings));
                 let state = Value::OneOf(&["", "Edited"], usize::from(is_changed));
-                page.blank()
-                    .choice(Item::Advanced, "Advanced", state, is_changed)
+                page.choice(Item::Advanced, "Advanced", state, is_changed)
             }
             Self::Advanced => {
                 let mut page = Panel::new("ADVANCED");
@@ -171,14 +184,24 @@ impl Page {
                 let page = Panel::new("SETTINGS").hint(reason).blank();
                 add_handling(add_look_and_sound(page, facts).blank(), facts).blank()
             }
+            Self::LookAndSound(reason) => {
+                let page = Panel::new("SETTINGS").hint(reason).blank();
+                return add_end(add_look_and_sound(page, facts).blank(), None);
+            }
         };
-        let label = if restore == Item::Undo {
-            "Undo"
-        } else {
-            "Reset"
-        };
-        page.item(restore, label).item(Item::Back, "Back")
+        add_end(page, Some(restore))
     }
+}
+
+/// Adds the last items of a page: what the restorer has to offer, if there is anything to restore, and
+/// the way out.
+fn add_end(page: Panel<Item>, restore: Option<Item>) -> Panel<Item> {
+    let page = match restore {
+        Some(Item::Undo) => page.item(Item::Undo, "Undo"),
+        Some(restore) => page.item(restore, "Reset"),
+        None => page,
+    };
+    page.item(Item::Back, "Back")
 }
 
 /// Runs the settings menu for games in `mode`.
@@ -192,7 +215,7 @@ pub fn run(console: &mut Console, mode: GameMode) -> io::Result<()> {
 
 /// The settings menu during a game that has reached this level.
 pub fn run_in_game(console: &mut Console, mode: GameMode, level: u32) -> io::Result<()> {
-    run_page(console, mode, Some(level), Page::DURING_A_GAME)
+    run_page(console, mode, Some(level), Page::during_a_game(mode))
 }
 
 /// Shows a page until the player leaves it. `level` is that of the game that is going on, if there is
@@ -214,7 +237,7 @@ fn run_page(
         // Below the last item comes the first one.
         let cursor = cursor.get_or_insert(items.below(Item::Back));
         let menu = explain(items, *cursor, &facts);
-        let level = level.unwrap_or(console.settings.level);
+        let level = level.unwrap_or(console.settings.in_mode(mode).level);
         let screen = |menu| Screen::Settings(mode, level, menu);
         let timeout = save_at.saturating_duration_since(Instant::now());
         // Moving the cursor changes the explanation, so `ask_on` would not do.
@@ -390,7 +413,8 @@ mod tests {
             }
         }
         let mut pages = GameMode::ALL.map(Page::Main).to_vec();
-        pages.extend([Page::Advanced, Page::FOR_A_MATCH, Page::DURING_A_GAME]);
+        pages.extend([Page::Advanced, Page::FOR_A_MATCH]);
+        pages.extend([GameMode::Marathon, GameMode::Classic].map(Page::during_a_game));
         for page in pages {
             for (settings, is_equipped) in [(Settings::default(), true), (changed, false)] {
                 let restore = if is_equipped {
@@ -421,7 +445,8 @@ mod tests {
 
     #[test]
     fn nothing_moves_when_the_first_release_comes() {
-        for page in [Page::Advanced, Page::FOR_A_MATCH, Page::DURING_A_GAME] {
+        let in_game = Page::during_a_game(GameMode::Marathon);
+        for page in [Page::Advanced, Page::FOR_A_MATCH, in_game] {
             for size in [
                 (34, 23),
                 (34, 60),
@@ -469,6 +494,29 @@ mod tests {
                 assert_eq!(marked(&settings), [&*value], "{setting:?}");
                 let sketch = shown(&page(&settings), Item::Back);
                 assert_eq!(sketch.value_of(name), Some(&*value));
+            }
+        }
+    }
+
+    /// Nobody should change something there that has no effect.
+    #[test]
+    fn the_rules_of_the_console_are_fixed() {
+        let settings = with_changed(Setting::DropStep);
+        for (page, has_level) in [
+            (Page::Main(GameMode::Classic), true),
+            (Page::during_a_game(GameMode::Classic), false),
+        ] {
+            let sketch = with_facts(&settings, true, |facts| {
+                shown(&page.items(facts, Item::Restore(page.scope())), Item::Back)
+            });
+            for name in ["Style", "Music", "Effects", "Back"] {
+                assert!(sketch.shows(name), "{name}");
+            }
+            for name in ["Level", "Reset"] {
+                assert_eq!(sketch.shows(name), has_level, "{name}");
+            }
+            for name in ["Advanced", "Edited", "DAS", "Soft drop"] {
+                assert!(!sketch.shows(name), "{name}");
             }
         }
     }
@@ -523,7 +571,7 @@ mod tests {
             Page::Main(GameMode::Zen),
             Page::Advanced,
             Page::FOR_A_MATCH,
-            Page::DURING_A_GAME,
+            Page::during_a_game(GameMode::Marathon),
         ] {
             for size in [(80, 24), (100, 34), (190, 48), (251, 63)] {
                 let sketch = with_facts(&Settings::default(), true, |facts| {

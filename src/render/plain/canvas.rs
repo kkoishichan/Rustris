@@ -4,7 +4,7 @@ use crossterm::style::Color;
 
 use super::palette::{ACCENT, ALERT, EMBERS, FAINT, MUTED, PANE, QUIET, STRIPE, TEXT};
 use super::palette::{ghost_color, light_color, piece_color, stone_color};
-use crate::game::{BOARD_WIDTH, VISIBLE_HEIGHT};
+use crate::game::{BOARD_WIDTH, Piece, VISIBLE_HEIGHT};
 use crate::render::board::{Cell, blocks_of};
 use crate::render::letters::{Font, quarters};
 use crate::render::surface::{Board, Ink, Surface};
@@ -231,9 +231,13 @@ impl Surface for Canvas<'_> {
         }
     }
 
-    fn piece(&mut self, (x, y): (i32, i32), block: i32, kind: usize, is_usable: bool) {
-        let color = if is_usable { piece_color(kind) } else { MUTED };
-        for [down, right] in blocks_of(kind).into_iter().flatten() {
+    fn piece(&mut self, (x, y): (i32, i32), block: i32, piece: &Piece, is_usable: bool) {
+        let color = if is_usable {
+            piece_color(piece.kind)
+        } else {
+            MUTED
+        };
+        for [down, right] in blocks_of(piece).into_iter().flatten() {
             let (x, y) = (x + block * right as i32, y + block * down as i32);
             for (x, y) in (y..y + block).flat_map(|y| (x..x + block).map(move |x| (x, y))) {
                 self.dot(x, y, color);
@@ -270,7 +274,7 @@ mod tests {
         for (y, expected) in [(0, ["██████"; 3]), (1, ["▄▄▄▄▄▄", "██████", "██████"])]
         {
             let mut frame = Frame::new((6, 4));
-            Canvas { frame: &mut frame }.piece((0, y), 3, 1, true);
+            Canvas { frame: &mut frame }.piece((0, y), 3, &Piece::new(1), true);
             assert_eq!(frame.text()[..3], expected, "{y}");
             let mut cells = frame.rows().flatten().filter(|cell| cell.symbol != ' ');
             assert!(

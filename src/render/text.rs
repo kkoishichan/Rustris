@@ -50,6 +50,7 @@ pub fn mode(mode: GameMode) -> &'static str {
         GameMode::Sprint => "Sprint",
         GameMode::Ultra => "Ultra",
         GameMode::Endless => "Endless",
+        GameMode::Classic => "Classic",
         GameMode::Zen => "Zen",
         GameMode::Challenge => "Challenge",
         GameMode::Versus => "Versus",
@@ -93,6 +94,7 @@ pub fn objective(mode: GameMode, settings: &Settings) -> String {
         GameMode::Sprint => format!("Race to {} lines", settings.sprint_goal),
         GameMode::Ultra => format!("Most points in {}", minutes(settings.ultra_time)),
         GameMode::Endless => "As long as you can".to_string(),
+        GameMode::Classic => "The rules of 1989".to_string(),
         GameMode::Zen => "No rush, no game over".to_string(),
         GameMode::Challenge => "Beat bot after bot".to_string(),
         GameMode::Versus => "1 on 1 over LAN".to_string(),
@@ -111,6 +113,7 @@ pub fn setting(setting: Setting, settings: &Settings) -> (&'static str, Value) {
         Setting::SprintGoal => ("Goal", settings.sprint_goal.to_string(), "100"),
         Setting::UltraTime => ("Time", minutes(settings.ultra_time), "5:00"),
         Setting::LevelCap => ("Level cap", limit(settings.level_cap), "INF"),
+        Setting::ClassicLevel => ("Level", settings.classic_level.to_string(), "19"),
         Setting::NextCount => ("Next", settings.next_count.to_string(), "6"),
         Setting::Ghost => return ("Ghost", Value::switch(settings.ghost)),
         Setting::Hold => return ("Hold", Value::switch(settings.hold_enabled)),
@@ -144,6 +147,7 @@ pub fn about_setting(setting: Setting) -> [&'static str; 2] {
         Setting::SprintGoal => ["Lines to clear", "in Sprint"],
         Setting::UltraTime => ["Time limit", "in Ultra"],
         Setting::LevelCap => ["Highest level in", "Marathon, Endless"],
+        Setting::ClassicLevel => ["The level that", "Classic starts with"],
         Setting::NextCount => ["Pieces to preview", ""],
         Setting::Ghost => ["Show landing spot", ""],
         Setting::Hold => ["Set a piece aside", ""],
@@ -236,7 +240,8 @@ mod tests {
         assert_eq!(
             GameMode::ALL.map(line).join(", "),
             "Marathon: Clear 150 lines, Sprint: Race to 100 lines, Ultra: Most points in 1:30, \
-             Endless: As long as you can, Zen: No rush, no game over, \
+             Endless: As long as you can, Classic: The rules of 1989, \
+             Zen: No rush, no game over, \
              Challenge: Beat bot after bot, Versus: 1 on 1 over LAN"
         );
     }

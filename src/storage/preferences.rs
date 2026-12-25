@@ -269,7 +269,7 @@ mod tests {
         let dir = TempDir::new("names");
         let file = r#"{
             "style": "fancy", "bgm": false, "sfx": false, "level": 2, "marathon_goal": 20, "sprint_goal": 20,
-            "ultra_time": 30, "level_cap": null, "ghost": false, "clear_delay_ms": 0,
+            "ultra_time": 30, "level_cap": null, "classic_level": 9, "ghost": false, "clear_delay_ms": 0,
             "next_count": 1, "bag_randomizer": false, "srs_enabled": false, "hold_enabled": false,
             "lock_delay_ms": 1000, "move_reset": 3, "entry_delay_ms": 0, "slide_delay_ms": 100,
             "slide_step_ms": 0, "drop_step_ms": 17, "from_a_newer_version": [1, 2]
@@ -285,6 +285,7 @@ mod tests {
                 sprint_goal: 20,
                 ultra_time: 30,
                 level_cap: None,
+                classic_level: 9,
                 ghost: false,
                 clear_delay_ms: 0,
                 next_count: 1,

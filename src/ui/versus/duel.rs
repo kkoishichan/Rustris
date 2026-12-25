@@ -156,7 +156,7 @@ fn play(
     // While this menu is open, the match goes on.
     let mut options: Option<Options> = None;
     let mut last_heard = Instant::now();
-    let keys = key_hints(settings, "Options");
+    let keys = key_hints(&session.game, "Options");
     let mut last_view = None;
     console.audio.start_bgm(&session.game);
     console.audio.play(Sfx::Go);

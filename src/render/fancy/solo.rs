@@ -37,9 +37,9 @@ const SPLASH_STEPS: i32 = 7;
 const FLIGHT_STEPS: i32 = 40;
 
 /// On the left of whatever is in the middle of a window.
-pub fn sun(size: (i32, i32), height: f32) -> Sun {
+pub fn sun(mode: GameMode, size: (i32, i32), height: f32) -> Sun {
     let radius = (0.12 * size.1 as f32).round() as i32;
-    let x = (size.0 - 21 * Room::new(size).block) / 4;
+    let x = (size.0 - 21 * Room::new(size, mode).block) / 4;
     Sun::new(x, horizon(size.1), radius, height)
 }
 
@@ -50,7 +50,7 @@ pub fn size_of_hole(level: u32, height: i32) -> f32 {
 
 /// On the left of the board as well, above the sea. `rise` is how much of a level has been completed.
 fn black_hole(level: u32, size: (i32, i32), rise: f32) -> Sun {
-    let room = Room::new(size);
+    let room = Room::new(size, GameMode::Endless);
     let height = size.1 as f32;
     // If there is a lot of room, it leaves some of that to what is called out.
     let left = (room.x - if room.x > 90 { 37 } else { 4 }) as f32;
@@ -70,7 +70,7 @@ fn black_hole(level: u32, size: (i32, i32), rise: f32) -> Sun {
 /// When words are where the sun would be, only its light can still be seen.
 pub fn sunset(mode: GameMode, level: u32, size: (i32, i32)) -> Sun {
     if mode != GameMode::Endless {
-        return sun(size, SUNSET);
+        return sun(mode, size, SUNSET);
     }
     let radius = size_of_hole(level, size.1.min(5 * size.0 / 8));
     Sun {
@@ -84,9 +84,9 @@ pub fn landscape(game: &Game, state: &SoloState, size: (i32, i32)) -> Landscape 
     let height = sun_height(game, state);
     let sun = match game.mode {
         GameMode::Endless => black_hole(game.level, size, (game.lines % 10) as f32 / 10.0),
-        _ => sun(size, height),
+        _ => sun(game.mode, size, height),
     };
-    let room = Room::new(size);
+    let room = Room::new(size, game.mode);
     let mut landscape = Landscape {
         dimmed: DIMMED[usize::from(room.has_high_numbers())],
         haze: HAZE,
@@ -156,7 +156,7 @@ pub fn rings(game: &Game, clock: &mut Clock) -> Vec<Ring> {
 
 /// Paints what is behind the board, and finds out how that stands there.
 pub fn draw_behind(brush: &mut Brush, game: &Game, state: &SoloState, act: &Phase<Act>) {
-    let room = Room::new(brush.size());
+    let room = Room::new(brush.size(), game.mode);
     brush.add_water(room.floor());
     if !matches!(state, SoloState::Playing { .. }) {
         return;
@@ -186,7 +186,7 @@ pub fn draw_in_front(brush: &mut Brush, game: &Game, state: &SoloState) {
     let Some(step) = brush.clock.step(age, SPLASH_STEPS) else {
         return;
     };
-    let room = Room::new(brush.size());
+    let room = Room::new(brush.size(), game.mode);
     let strength = 0.9 - 0.12 * step as f32;
     let left = room.x - 6 - 5 * step;
     let right = room.x + room.width() + 2 + 5 * step;
@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn walls_glow_if_there_is_something_to_lose() {
         let size = (100, 34);
-        let room = Room::new((100, 68));
+        let room = Room::new((100, 68), GameMode::Marathon);
         let wall = |game: &Game| -> Vec<_> {
             let frame = draw_at_rest(&playing(game), size);
             let rows = frame.rows().skip(room.y as usize / 2).take(5);

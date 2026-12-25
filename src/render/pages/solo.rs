@@ -4,11 +4,15 @@
 //! on hold, and below that whatever has just happened. The other numbers are at the bottom there, or
 //! where there is little room, on both sides of the one above the board. After the game, its result
 //! takes the place of the next pieces, and the board stays as it is.
+//!
+//! By the rules of the console, there is no hold. It has all pieces counted there instead, so whatever
+//! happens can be read below the next one.
 
 use super::menu::{self, Column, Grid, Note, headlines, wrap, write_row};
 use super::{first_or_last, last_line, write_keys_below, write_menu_keys};
-use crate::game::{BOARD_WIDTH, Game, GameMode, LAST_SECONDS, Progress, Queue, VISIBLE_HEIGHT};
-use crate::render::board::{Field, blocks_of, columns_of, time_to_fade, time_to_flash};
+use crate::game::{BOARD_WIDTH, COUNTING_ORDER, VISIBLE_HEIGHT};
+use crate::game::{Game, GameMode, LAST_SECONDS, Progress, Queue};
+use crate::render::board::{Field, lengths_of, time_to_fade, time_to_flash};
 use crate::render::letters::Font;
 use crate::render::news::{self, News};
 use crate::render::panel::Menu;
@@ -34,6 +38,7 @@ enum Others {
 /// Where everything is in a window of a certain size, in pixels.
 pub struct Room {
     size: (i32, i32),
+    mode: GameMode,
     /// How many pixels a block has in every direction.
     pub block: i32,
     /// The upper left corner of the board.
@@ -51,23 +56,32 @@ pub struct Room {
 
 impl Room {
     /// For a window with these columns and rows of pixels.
-    pub fn new(size: (i32, i32)) -> Self {
+    pub fn new(size: (i32, i32), mode: GameMode) -> Self {
         // Large blocks are what matters most.
         let ways = [
-            (4, Others::Low),
+            (4, Self::usual(mode)),
             (4, Others::Stacked),
-            (3, Others::Low),
+            (3, Self::usual(mode)),
             (3, Others::Stacked),
             (2, Others::High),
             (2, Others::Stacked),
         ];
         let mut ways = ways.into_iter();
-        let room = ways.find_map(|(block, others)| Self::with_letters(size, block, others));
-        room.unwrap_or_else(|| Self::plain(size))
+        let room = ways.find_map(|(block, others)| Self::with_letters(size, mode, block, others));
+        room.unwrap_or_else(|| Self::plain(size, mode))
+    }
+
+    /// Where the numbers beside the board are if there is enough room.
+    fn usual(mode: GameMode) -> Others {
+        match mode {
+            // The pieces that are counted there take all of it.
+            GameMode::Classic => Others::High,
+            _ => Others::Low,
+        }
     }
 
     /// With letters of our own, if there is enough room.
-    fn with_letters(size: (i32, i32), block: i32, others: Others) -> Option<Self> {
+    fn with_letters(size: (i32, i32), mode: GameMode, block: i32, others: Others) -> Option<Self> {
         let font = Font::Small;
         let top = match others {
             Others::Stacked => font.pitch() + font.height(),
@@ -78,24 +92,25 @@ impl Room {
         let tops = [large, (font, top)];
         let tops = &tops[usize::from(block < 4)..];
         let (number, y) = place_above(size.1, block, tops, font)?;
-        let room = Self::around(size, block, (number, y), others, font);
+        let room = Self::around((size, mode), block, (number, y), others, font);
         let least = match others {
             Others::Stacked => font.width("312480"),
-            _ => font.width("Lines") + space(font) + font.width("149/150"),
+            _ => width_of_number("Lines", "149/150", font),
         };
         // With some air at the edge of the window.
         (room.sides[0] > least).then_some(room)
     }
 
     /// In the font of the terminal.
-    fn plain(size: (i32, i32)) -> Self {
+    fn plain(size: (i32, i32), mode: GameMode) -> Self {
         let (block, font) = (2, Font::Plain);
         let fonts = [(Font::Small, Font::Small.height()), (font, font.height())];
         let place = |tops| place_above(size.1, block, tops, font);
         let place = |tops| place(tops).unwrap_or(((0, font), 2));
-        let room = Self::around(size, block, place(&fonts), Others::Low, font);
+        let around = |place, others| Self::around((size, mode), block, place, others, font);
+        let room = around(place(&fonts), Self::usual(mode));
         if room.sides[0] < 16 {
-            return Self::around(size, block, place(&fonts[1..]), Others::Narrow, font);
+            return around(place(&fonts[1..]), Others::Narrow);
         }
         room
     }
@@ -103,7 +118,7 @@ impl Room {
     /// With the board in the middle. `(number, y)` is where the number above it is, and where it
     /// begins.
     fn around(
-        size: (i32, i32),
+        (size, mode): ((i32, i32), GameMode),
         block: i32,
         (number, y): ((i32, Font), i32),
         others: Others,
@@ -116,6 +131,7 @@ impl Room {
         let x = ((size.0 - board) / 2).min(last);
         Self {
             size,
+            mode,
             block,
             x,
             y,
@@ -193,6 +209,7 @@ impl Room {
             align: Align::Right,
             block: self.block,
             font: self.font,
+            mode: self.mode,
         }
     }
 
@@ -204,11 +221,13 @@ impl Room {
         }
     }
 
-    /// Where something is called out if there is room: on the left of the board, below the piece on
-    /// hold.
+    /// Where something is called out if there is room: beside the board, below the only piece there.
     fn stage(&self) -> Stage {
-        let end = self.sides[0];
-        let hold = self.hold().end_of(1);
+        let [left, right] = self.sides;
+        let (piece, free) = match self.mode {
+            GameMode::Classic => (self.next(), self.size.0 - right),
+            _ => (self.hold(), left),
+        };
         let numbers = match self.others {
             Others::Low => 2 * self.number_pitch() + 2,
             _ => 0,
@@ -216,9 +235,9 @@ impl Room {
         // With some air at the edge of the window.
         let limits = match self.font {
             Font::Plain => [24, 24],
-            _ => [48, end],
+            _ => [48, free],
         };
-        let limits = limits.map(|width: i32| width.min(end - 2));
+        let limits = limits.map(|width: i32| width.min(free - 2));
         // Two lines, if possible in large letters.
         let height = match self.font {
             Font::Plain => 17,
@@ -227,8 +246,8 @@ impl Room {
             _ => 16,
         };
         Stage {
-            place: (2 * end, hold + 1 + height),
-            align: Align::Right,
+            place: (2 * piece.place.0, piece.end_of(1) + 1 + height),
+            align: piece.align,
             limits,
             height,
             bottom: self.floor() - numbers,
@@ -295,7 +314,7 @@ pub fn below_number(mut field: Field, y: i32, block: i32, number: (i32, Font)) -
 }
 
 pub fn draw(u: &mut dyn Surface, game: &Game, state: &SoloState, keys: &str) {
-    let room = Room::new(u.size());
+    let room = Room::new(u.size(), game.mode);
     match state {
         SoloState::Playing { is_waiting, .. } => {
             let score = shown_points(u, game, *is_waiting);
@@ -309,6 +328,7 @@ pub fn draw(u: &mut dyn Surface, game: &Game, state: &SoloState, keys: &str) {
                 draw_last_board(u, &room, game, *ending == Ending::Lost);
                 verdict.draw(u);
                 draw_numbers(u, &room, &Numbers::of(game, game.score));
+                draw_counts(u, &room, game);
                 write_menu_keys(u, room.floor(), keys, room.font);
             }
             None => menu::draw(u, *menu, [Some(summary(game)), None]),
@@ -344,6 +364,7 @@ pub fn draw_game(
     draw_board(u, room, game, start.as_ref().filter(|_| !goes_on));
     draw_queues(u, room, game);
     draw_numbers(u, room, numbers);
+    draw_counts(u, room, game);
     match start {
         Some(ready) if goes_on && room.is_narrow() => {
             call_out_below(u, room, &[(ready.lines.join(" "), Ink::Normal)]);
@@ -420,6 +441,8 @@ pub struct Shelf {
     /// How large blocks are on the board that the pieces belong to.
     pub block: i32,
     pub font: Font,
+    /// It says which way round pieces come in.
+    pub mode: GameMode,
 }
 
 impl Shelf {
@@ -434,18 +457,13 @@ impl Shelf {
         let size = (4 * block, 2 * block);
         for &kind in kinds {
             u.reserve((self.align.start(x, size.0), y), size);
-            let width = block * blocks_of(kind).map_or(0, |blocks| columns_of(&blocks)) as i32;
+            let piece = self.mode.new_piece(kind);
             // All gaps should look alike, so what has only one row is between the two rows of the
             // others.
-            let is_flat =
-                blocks_of(kind).is_some_and(|blocks| blocks.iter().all(|[down, _]| *down == 0));
-            let lower = if is_flat { (block + 1) / 2 } else { 0 };
-            u.piece(
-                (self.align.start(x, width), y + lower),
-                block,
-                kind,
-                is_usable,
-            );
+            let [columns, rows] = lengths_of(&piece);
+            let lower = if rows == 1 { (block + 1) / 2 } else { 0 };
+            let place = (self.align.start(x, block * columns), y + lower);
+            u.piece(place, block, &piece, is_usable);
             y += piece_distance(self.block);
         }
     }
@@ -504,9 +522,58 @@ fn draw_queues(u: &mut dyn Surface, room: &Room, game: &Game) {
     }
 }
 
+/// How many pieces of each kind have come in, spread over the height of the board. The console keeps
+/// count of that as well.
+fn draw_counts(u: &mut dyn Surface, room: &Room, game: &Game) {
+    /// They are smaller than the next piece, which matters more.
+    const BLOCK: i32 = 2;
+    if game.mode != GameMode::Classic || room.is_narrow() {
+        return;
+    }
+    let (font, start) = (room.font, room.sides[0] - 4 * BLOCK);
+    // Seven lines in letters of our own are higher than a small board. Bars are not.
+    let has_bars = font != Font::Plain && room.block < 3;
+    let height = if has_bars {
+        2 * BLOCK
+    } else {
+        font.height().max(2 * BLOCK)
+    };
+    let free = room.floor() - room.y - height;
+    let gaps = COUNTING_ORDER.len() as i32 - 1;
+    let pitch = free / gaps;
+    let first = room.y + (free - gaps * pitch) / 2;
+    let counts = COUNTING_ORDER.map(|kind| game.dealt(kind));
+    // What is counted ends here. If that gets too long, all bars become shorter.
+    let end = start - space(font);
+    let longest = counts.into_iter().max().unwrap_or(0) as f32;
+    let scale = ((end - 2) as f32 / longest).min(1.0);
+    let rows = (first..).step_by(pitch as usize);
+    for ((y, kind), count) in rows.zip(COUNTING_ORDER).zip(counts) {
+        let piece = game.mode.new_piece(kind);
+        let [columns, rows] = lengths_of(&piece);
+        let place = (
+            start + BLOCK * (4 - columns) / 2,
+            y + (height - BLOCK * rows + 1) / 2,
+        );
+        u.piece(place, BLOCK, &piece, true);
+        if has_bars {
+            let length = (count as f32 * scale).ceil() as i32;
+            u.bar((end - length, y + 1), (length, 2), Ink::Muted);
+        } else {
+            let y = y + height - font.height();
+            u.write_right((end, y), &count.to_string(), font, Ink::Muted);
+        }
+    }
+}
+
 /// From a name to the value behind it.
 fn space(font: Font) -> i32 {
     if font == Font::Plain { 1 } else { 3 }
+}
+
+/// How many columns both take in one line.
+fn width_of_number(name: &str, value: &str, font: Font) -> i32 {
+    font.width(name) + space(font) + font.width(value)
 }
 
 /// How well it goes.
@@ -539,6 +606,7 @@ impl Numbers {
             GameMode::Ultra => (time, vec![("Score", score), lines]),
             // There is only one level.
             GameMode::Zen => (score, vec![lines]),
+            GameMode::Classic => (score, vec![lines, ("Level", game.level.to_string())]),
             _ => (score, vec![("Level", game.level.to_string()), lines]),
         };
         let is_time = game.mode.is_race() && !is_over;
@@ -583,16 +651,25 @@ fn draw_numbers(u: &mut dyn Surface, room: &Room, numbers: &Numbers) {
     }
     let (font, pitch) = (room.font, room.number_pitch());
     let [left, right] = room.sides;
-    // If there is something on both sides, it must not come too close to that.
+    // If there is something on both sides, it must not come too close to that. For large letters, that
+    // goes out of the way as far as it can.
     let limit = match room.others {
         Others::Low => room.size.0,
         _ => right - left - 8,
+    };
+    let spare = match (room.others, largest) {
+        (Others::High, Font::Large) => {
+            let widths = numbers.others.iter();
+            let widths = widths.map(|(name, value)| width_of_number(name, value, font));
+            2 * (left - 2 - widths.max().unwrap_or(0)).max(0)
+        }
+        _ => 0,
     };
     // Commas go before it gets smaller.
     let short = main.replace(',', "");
     let ways = [largest, font].into_iter();
     let mut ways = ways.flat_map(|font| [main, &short].map(|text| (font, text)));
-    let way = ways.find(|(font, text)| font.width(text) <= limit);
+    let way = ways.find(|(font, text)| font.width(text) <= limit + spare);
     let (main_font, main) = way.unwrap_or((font, &short));
     let more = ((main_font.width(main) - limit + 1) / 2).max(0);
     let [left, right] = [left - more, right + more];

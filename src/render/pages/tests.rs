@@ -5,8 +5,11 @@ use std::time::Duration;
 
 use super::*;
 use crate::game::tests::{after, clear_first_line};
-use crate::game::{BoardSnapshot, ClearAction, Game, GameMode, GarbageAttack, Settings, Spin};
-use crate::render::board::{Cell, blocks_of, columns_of};
+use crate::game::{
+    BoardSnapshot, COUNTING_ORDER, ClearAction, Game, GameMode, GarbageAttack, KIND_T, Piece,
+    Settings, Spin,
+};
+use crate::render::board::{Cell, lengths_of};
 use crate::render::news;
 use crate::render::surface::Board;
 use crate::render::tests::{
@@ -21,6 +24,7 @@ pub enum Thing {
     Text(String, Font, Ink),
     Pane,
     Meter(f32),
+    Bar(Ink),
     Board {
         word: Option<String>,
         progress: Option<f32>,
@@ -217,6 +221,10 @@ impl Surface for Sketch {
         self.things.push((Thing::Meter(part), area));
     }
 
+    fn bar(&mut self, corner: (i32, i32), size: (i32, i32), ink: Ink) {
+        self.things.push((Thing::Bar(ink), Area::new(corner, size)));
+    }
+
     fn board(&mut self, (x, y): (i32, i32), board: &Board) {
         let (width, height) = (10 * board.block, 20 * board.block);
         let thing = Thing::Board {
@@ -231,13 +239,10 @@ impl Surface for Sketch {
         self.things.push((thing, area));
     }
 
-    fn piece(&mut self, place: (i32, i32), block: i32, kind: usize, is_usable: bool) {
-        let Some(blocks) = blocks_of(kind) else {
-            return;
-        };
-        let rows = blocks.map(|[row, _]| row as i32 + 1);
-        let rows = rows.into_iter().max().unwrap_or(0);
-        let area = Area::new(place, (block * columns_of(&blocks) as i32, block * rows));
+    fn piece(&mut self, place: (i32, i32), block: i32, piece: &Piece, is_usable: bool) {
+        let [width, height] = lengths_of(piece).map(|length| block * length);
+        let area = Area::new(place, (width, height));
+        let kind = piece.kind;
         self.things.push((Thing::Piece { kind, is_usable }, area));
     }
 
@@ -509,12 +514,7 @@ fn every_page_tells_the_keys() {
         for size in [(34, 23), (60, 24), (80, 24), (190, 48), (251, 63)] {
             let sketch = Sketch::of(screen, size);
             let (last, _) = sketch.texts().pop().unwrap();
-            let player = match screen {
-                Screen::Solo(game, SoloState::Playing { .. }) => Some(*game),
-                Screen::Duel(duel, DuelState::Playing { .. }) => Some(duel.game),
-                _ => None,
-            };
-            let is_known = player.is_some_and(|game| game.last_drop().is_some());
+            let is_known = keys_of(screen).is_empty();
             // The first page of all shows no more than what there is to choose, if it can do that in
             // letters of our own.
             let is_poster = matches!(screen, Screen::Main(..)) && size.0 >= 160;
@@ -546,6 +546,7 @@ fn every_mode_shows_the_numbers_that_matter() {
             &[("Score", "214"), ("Lines", "1")],
         ),
         (GameMode::Zen, "214", &[("Lines", "1")]),
+        (GameMode::Classic, "40", &[("Lines", "1"), ("Level", "0")]),
     ] {
         let game = quiet_game(mode);
         for size in [(80, 24), (100, 34), (120, 30), (125, 63), (251, 63)] {
@@ -575,6 +576,54 @@ fn every_mode_shows_the_numbers_that_matter() {
         let line = line.collect::<Vec<_>>().join("  ");
         assert!(sketch.shows(number) && sketch.shows(&line), "{mode:?}");
     }
+}
+
+/// Where the board is so small that seven lines of letters are higher, bars are as long as the numbers.
+#[test]
+fn the_console_counts_all_pieces() {
+    let mut game = quiet_game(GameMode::Classic);
+    game.current.kind = KIND_T;
+    // What has come in is a T, an O and two I.
+    let expected = [1, 0, 0, 1, 0, 0, 2];
+    for (size, has_bars) in [
+        ((80, 24), false),
+        ((84, 63), false),
+        ((100, 34), true),
+        ((125, 31), true),
+        ((125, 63), false),
+        ((251, 63), false),
+    ] {
+        let sketch = Sketch::of(&playing(&game), size);
+        let things = sketch.things.iter();
+        let mut counted: Vec<_> = things
+            .filter(|(thing, area)| {
+                matches!(thing, Thing::Piece { .. }) && area.x.end < size.0 as i32
+            })
+            .collect();
+        counted.sort_by_key(|(_, area)| area.y.start);
+        let kinds = counted.iter().map(|(thing, _)| match thing {
+            Thing::Piece { kind, .. } => *kind,
+            _ => unreachable!(),
+        });
+        assert_eq!(kinds.collect::<Vec<_>>(), COUNTING_ORDER, "in {size:?}");
+        for ((_, piece), expected) in counted.iter().zip(expected) {
+            let is_beside = |(_, area): &&(Thing, Area)| {
+                let middle = (piece.y.start + piece.y.end) / 2;
+                area.x.end < piece.x.start && area.y.contains(&middle)
+            };
+            let mut beside = sketch.things.iter().filter(is_beside);
+            let count = beside.find_map(|(thing, area)| match thing {
+                Thing::Bar(_) if has_bars => Some((area.x.end - area.x.start) / 2),
+                Thing::Text(text, ..) if !has_bars => text.parse().ok(),
+                _ => None,
+            });
+            assert_eq!(count, Some(expected), "in {size:?}");
+        }
+    }
+    // In a narrow window, there is only room for what comes next.
+    let sketch = Sketch::of(&playing(&game), (34, 23));
+    let is_piece = |(thing, _): &&(Thing, Area)| matches!(thing, Thing::Piece { .. });
+    assert_eq!(sketch.things.iter().filter(is_piece).count(), 1);
 }
 
 /// There is only one, and the opponent is as good as the level says.

@@ -3,7 +3,7 @@ use std::time::Duration;
 use super::board::Board;
 use super::field::Field;
 use super::piece::{BOARD_HEIGHT, Piece};
-use super::{Event, Game, Phase, ms};
+use super::{Event, Game, GameMode, Phase, classic, ms};
 
 /// Gravity acts at most 60 times a second; faster levels fall several rows at a time.
 const MIN_FALL_STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
@@ -48,7 +48,7 @@ impl LockTimer {
 
 impl Game {
     fn take_next(&mut self) -> usize {
-        let fresh = self.bag.next();
+        let fresh = self.dealer.next();
         match self.next_queue.pop_front() {
             Some(kind) => {
                 self.next_queue.push_back(fresh);
@@ -63,7 +63,11 @@ impl Game {
         if std::mem::take(&mut self.drops_garbage) {
             self.board.remove_garbage();
         }
-        let entry = self.board.entry(kind);
+        let entry = match self.mode {
+            // Even without any room, it can still get away as long as it does not lock.
+            GameMode::Classic => Some(self.mode.new_piece(kind)),
+            _ => self.board.entry(kind),
+        };
         self.phase = if entry.is_some() {
             Phase::Falling
         } else {
@@ -73,6 +77,7 @@ impl Game {
         self.last_move = LastMove::Fall;
         self.last_fall = self.time;
         self.lock = LockTimer::new(&self.current);
+        self.pushed_rows = 0;
         self.delay_soft_drop();
         self.notice_landing();
     }
@@ -154,8 +159,16 @@ impl Game {
     }
 
     pub(super) fn rotate(&mut self, clockwise: bool) -> bool {
-        let has_kicks = self.settings.srs_enabled;
-        let turned = self.board.turn(self.current, clockwise, has_kicks);
+        let turned = match self.mode {
+            // It either fits right there or not at all.
+            GameMode::Classic => {
+                classic::turned(self.current, clockwise).map(|piece| (piece, false))
+            }
+            _ => {
+                let has_kicks = self.settings.srs_enabled;
+                self.board.turn(self.current, clockwise, has_kicks)
+            }
+        };
         turned.is_some_and(|(piece, far_kick)| self.try_move(piece, LastMove::Rotate { far_kick }))
     }
 
@@ -164,8 +177,12 @@ impl Game {
         self.board.landing(self.current)
     }
 
-    /// Time a piece takes to fall one row (guideline formula).
+    /// Time a piece takes to fall one row.
     fn row_time(&self) -> Duration {
+        if self.mode == GameMode::Classic {
+            return classic::row_time(self.level);
+        }
+        // The formula of the guideline.
         let n = f64::from(self.own_level().clamp(1, MAX_GRAVITY_LEVEL) - 1);
         Duration::from_secs_f64((0.8 - n * 0.007).powf(n))
     }
@@ -174,7 +191,7 @@ impl Game {
         self.last_fall + self.row_time().max(MIN_FALL_STEP)
     }
 
-    pub(super) fn apply_gravity(&mut self) {
+    pub(super) fn apply_gravity(&mut self, events: &mut Vec<Event>) {
         if self.time < self.next_fall() {
             return;
         }
@@ -189,6 +206,9 @@ impl Game {
         self.last_fall = self.time;
         for _ in 0..rows {
             if !self.descend() {
+                if self.mode == GameMode::Classic {
+                    self.settle(events);
+                }
                 return;
             }
         }

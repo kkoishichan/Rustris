@@ -185,7 +185,7 @@ fn the_way_to_the_goal_is_marked_on_the_floor() {
         game.lines = lines;
         let frame = drawn(&playing(&game), (80, 24));
         // Flat pieces beside the board can have such edges as well.
-        let floor = Room::new((80, 48)).floor() / 2;
+        let floor = Room::new((80, 48), GameMode::Marathon).floor() / 2;
         let floor = frame.rows().nth(floor as usize).unwrap();
         let done = floor.iter().filter(|cell| cell.symbol == '▀');
         assert_eq!(done.count(), expected, "{lines}");

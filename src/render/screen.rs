@@ -15,8 +15,9 @@ pub enum Screen<'a> {
     Settings(GameMode, u32, Menu<'a>),
     /// The leaderboard of a mode, best result first. The menu has a title, but nothing to choose.
     Records(ModeSlide, &'a [ScoreRecord], Menu<'a>),
-    /// What the keys do, and which release this is.
-    Controls(Menu<'a>, &'a str),
+    /// What the keys do, and what else is good to know. Those texts come in parts, which are below each
+    /// other in a narrow window.
+    Controls(Menu<'a>, &'a [&'a [&'a str]]),
     /// Waiting for somebody to join, with such a menu as well.
     Lobby(Lobby<'a>, Menu<'a>),
     /// A game for one player.

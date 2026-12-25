@@ -25,12 +25,12 @@ pub fn landscape(about: &MainMenu, size: (i32, i32)) -> Landscape {
         GameMode::Sprint => 0.2,
         GameMode::Ultra => 0.12,
         GameMode::Challenge => 0.6,
-        GameMode::Zen | GameMode::Versus => 0.42,
+        GameMode::Classic | GameMode::Zen | GameMode::Versus => 0.42,
         GameMode::Endless => return space(about, size),
     };
     let room = Room::new(size);
     let horizon = horizon(size.1).min(room.about - 4);
-    let Sun { x, radius, .. } = solo::sun(size, 0.0);
+    let Sun { x, radius, .. } = solo::sun(mode, size, 0.0);
     let x = x.min(room.margin - glare(radius, horizon));
     let mut sun = Sun::new(x, horizon, radius, height);
     if mode == GameMode::Challenge {

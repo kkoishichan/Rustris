@@ -9,11 +9,12 @@ use crate::game::{Game, GameMode, Setting, Settings};
 
 pub const MAX_RECORDS: usize = 10;
 /// The modes that have a leaderboard.
-pub const RANKED_MODES: [GameMode; 5] = [
+pub const RANKED_MODES: [GameMode; 6] = [
     GameMode::Marathon,
     GameMode::Sprint,
     GameMode::Ultra,
     GameMode::Endless,
+    GameMode::Classic,
     GameMode::Challenge,
 ];
 
@@ -36,6 +37,8 @@ pub struct Records {
     #[serde(default)]
     endless: Vec<ScoreRecord>,
     #[serde(default)]
+    classic: Vec<ScoreRecord>,
+    #[serde(default)]
     challenge: Vec<ScoreRecord>,
 }
 
@@ -54,6 +57,11 @@ fn records_path() -> PathBuf {
 /// Whether results can enter the leaderboard. Only games by the default rules are comparable. What
 /// held keys do is up to the player.
 pub fn is_ranked(mode: GameMode, settings: &Settings) -> bool {
+    if mode == GameMode::Classic {
+        // There is nothing to change there but the level to start at. It always had a place in the list
+        // of the best, whatever that was.
+        return true;
+    }
     let basic = Setting::for_mode(mode).into_iter().flatten();
     let mut rules = basic.chain(Setting::RULES);
     RANKED_MODES.contains(&mode) && rules.all(|rule| rule.is_default(settings))
@@ -87,6 +95,7 @@ impl Records {
             GameMode::Sprint => &self.sprint,
             GameMode::Ultra => &self.ultra,
             GameMode::Endless => &self.endless,
+            GameMode::Classic => &self.classic,
             GameMode::Challenge => &self.challenge,
             GameMode::Zen | GameMode::Versus => &[],
         }
@@ -129,6 +138,7 @@ impl Records {
             GameMode::Sprint => &mut self.sprint,
             GameMode::Ultra => &mut self.ultra,
             GameMode::Endless => &mut self.endless,
+            GameMode::Classic => &mut self.classic,
             GameMode::Challenge => &mut self.challenge,
             GameMode::Zen | GameMode::Versus => return None,
         };
@@ -235,11 +245,17 @@ mod tests {
         use Setting::*;
         for mode in GameMode::ALL {
             let irrelevant: &[Setting] = match mode {
-                GameMode::Marathon => &[SprintGoal, UltraTime],
-                GameMode::Sprint => &[Level, LevelCap, MarathonGoal, UltraTime],
-                GameMode::Ultra => &[Level, LevelCap, MarathonGoal, SprintGoal],
-                GameMode::Endless => &[MarathonGoal, SprintGoal, UltraTime],
-                GameMode::Challenge => &[LevelCap, MarathonGoal, SprintGoal, UltraTime],
+                GameMode::Marathon => &[SprintGoal, UltraTime, ClassicLevel],
+                GameMode::Sprint => &[Level, LevelCap, MarathonGoal, UltraTime, ClassicLevel],
+                GameMode::Ultra => &[Level, LevelCap, MarathonGoal, SprintGoal, ClassicLevel],
+                GameMode::Endless => &[MarathonGoal, SprintGoal, UltraTime, ClassicLevel],
+                GameMode::Challenge => {
+                    &[LevelCap, MarathonGoal, SprintGoal, UltraTime, ClassicLevel]
+                }
+                GameMode::Classic => {
+                    assert!(Setting::all().all(|setting| is_ranked(mode, &with_changed(setting))));
+                    continue;
+                }
                 GameMode::Zen | GameMode::Versus => {
                     assert!(!is_ranked(mode, &Settings::default()));
                     continue;
@@ -320,7 +336,7 @@ mod tests {
         .unwrap();
         let records: Records = load(&dir.file());
         assert_eq!(scores(&records, GameMode::Marathon), [7]);
-        for new in [GameMode::Endless, GameMode::Challenge] {
+        for new in [GameMode::Endless, GameMode::Classic, GameMode::Challenge] {
             assert!(records.list(new).is_empty());
         }
     }

@@ -84,7 +84,7 @@ mod tests {
             ),
             (
                 NetMessage::LobbySettings(Settings::default()),
-                r#"{"LobbySettings":{"level":1,"marathon_goal":150,"sprint_goal":40,"ultra_time":120,"level_cap":15,"ghost":true,"clear_delay_ms":300,"next_count":6,"bag_randomizer":true,"srs_enabled":true,"hold_enabled":true,"lock_delay_ms":500,"move_reset":15,"entry_delay_ms":100,"slide_delay_ms":167,"slide_step_ms":33,"drop_step_ms":33}}"#,
+                r#"{"LobbySettings":{"level":1,"marathon_goal":150,"sprint_goal":40,"ultra_time":120,"level_cap":15,"classic_level":0,"ghost":true,"clear_delay_ms":300,"next_count":6,"bag_randomizer":true,"srs_enabled":true,"hold_enabled":true,"lock_delay_ms":500,"move_reset":15,"entry_delay_ms":100,"slide_delay_ms":167,"slide_step_ms":33,"drop_step_ms":33}}"#,
             ),
             (NetMessage::Ready, r#""Ready""#),
             (NetMessage::Countdown(3), r#"{"Countdown":3}"#),

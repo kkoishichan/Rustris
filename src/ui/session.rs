@@ -5,7 +5,7 @@ use crossterm::event::KeyCode;
 
 use super::console::Console;
 use crate::audio::Sfx;
-use crate::game::{Action, BoardSnapshot, Event, Game, Lock, Settings, Spin};
+use crate::game::{Action, BoardSnapshot, Event, Game, GameMode, Lock, Phase, Spin};
 use crate::render::{Duel, DuelState, Screen};
 use crate::terminal::{Key, MAX_REPEAT_INTERVAL, MAX_REPEAT_INTERVAL_WITH_RELEASES};
 
@@ -16,13 +16,13 @@ const READY_TIME: Duration = Duration::from_secs(1);
 const TIME_BETWEEN_WAITS: Duration = Duration::from_secs(10);
 
 /// The most important keys during a game, where Esc does what `esc` says.
-pub fn key_hints(settings: &Settings, esc: &str) -> String {
-    let hold = if settings.hold_enabled {
-        "C Hold  "
-    } else {
-        ""
+pub fn key_hints(game: &Game, esc: &str) -> String {
+    let more = match game.mode {
+        GameMode::Classic => "",
+        _ if game.settings.hold_enabled => "Space Drop  C Hold  ",
+        _ => "Space Drop  ",
     };
-    format!("← → ↓ Move  ↑ Turn  Space Drop  {hold}Esc {esc}")
+    format!("← → ↓ Move  ↑ Turn  {more}Esc {esc}")
 }
 
 /// Everything that can change in a match from one moment to the next: whether it waits for the player,
@@ -61,8 +61,9 @@ pub struct Session {
     paused: Option<Duration>,
     /// Game time of the last one. Time stands still until the clock gets past it.
     resumed: Duration,
-    /// When the key for hard drops was pressed last.
-    last_drop: Option<Instant>,
+    /// When a key that drops pieces was pressed last, and which piece was in play when it went down:
+    /// how many had locked before. There may have been none.
+    last_drop: Option<(Instant, Option<u32>)>,
 }
 
 impl Session {
@@ -154,21 +155,37 @@ impl Session {
         };
         // The player is ready.
         self.started = self.started.min(Instant::now() - self.resumed);
-        if action == Action::HardDrop {
-            // Holding the key a moment too long must not drop the next pieces as well. Nobody presses
-            // it again that fast, because the next piece only just appears.
-            let now = Instant::now();
-            let last = self.last_drop.replace(now);
-            let interval = if is_down {
-                MAX_REPEAT_INTERVAL_WITH_RELEASES
-            } else {
-                MAX_REPEAT_INTERVAL
-            };
-            if last.is_some_and(|last| now - last < interval) {
-                return Vec::new();
-            }
+        if self.drops_pieces(action) && !self.is_meant_for_this_piece(is_down) {
+            return Vec::new();
         }
         self.game.press(action, self.now())
+    }
+
+    /// Whether pressing the key once is about one piece, however long it is held.
+    fn drops_pieces(&self, action: Action) -> bool {
+        match action {
+            Action::HardDrop => true,
+            Action::SoftDrop => self.game.mode == GameMode::Classic,
+            _ => false,
+        }
+    }
+
+    /// Holding such a key a moment too long must not drop the next pieces as well, even if the terminal
+    /// does not tell that it is still the same press. Nobody presses it again that fast, because the
+    /// next piece only just appears.
+    fn is_meant_for_this_piece(&mut self, is_down: bool) -> bool {
+        let now = Instant::now();
+        let is_in_play = self.game.phase == Phase::Falling;
+        let piece = is_in_play.then(|| self.game.tally().total_pieces());
+        let interval = if is_down {
+            MAX_REPEAT_INTERVAL_WITH_RELEASES
+        } else {
+            MAX_REPEAT_INTERVAL
+        };
+        let last = self.last_drop.filter(|(last, _)| now - *last < interval);
+        let first = last.map_or(piece, |(_, first)| first);
+        self.last_drop = Some((now, first));
+        first == piece
     }
 
     /// How long nothing happens unless a key is pressed. `None` once the game is over.
@@ -257,7 +274,7 @@ fn sounds_for_lock(lock: &Lock) -> Vec<Sfx> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::{ClearAction, GameMode};
+    use crate::game::{ClearAction, Settings};
 
     fn lock(action: Option<ClearAction>, level_up: bool) -> Event {
         Event::Locked(Lock {
@@ -403,7 +420,7 @@ mod tests {
             session.game.update(session.now());
             // However long that has taken.
             let last = Instant::now() - Duration::from_millis(after_ms);
-            session.last_drop = session.last_drop.map(|_| last);
+            session.last_drop = session.last_drop.map(|(_, piece)| (last, piece));
             let events = session.react(key(KeyCode::Char(' '), repeated), is_down);
             events.contains(&Event::HardDropped)
         };
@@ -419,6 +436,31 @@ mod tests {
         assert!(!drops(500, true, true));
     }
 
+    /// By the rules of the console, that is what the key for soft drops does.
+    #[test]
+    fn a_held_key_pushes_one_piece_down() {
+        let game = Game::new(GameMode::Classic, &Settings::default());
+        let mut session = Session::start(game);
+        let mut push = |after_ms| {
+            session.started -= Duration::from_millis(after_ms);
+            session.game.update(session.now());
+            let last = Instant::now() - Duration::from_millis(after_ms);
+            session.last_drop = session.last_drop.map(|(_, piece)| (last, piece));
+            let before = session.game.current;
+            session.react(key(KeyCode::Down, false), false);
+            // What `advance` does when it is not told that a key is down.
+            session.game.release(Action::SoftDrop, session.now());
+            let has_locked = session.game.phase != Phase::Falling;
+            has_locked || session.game.current != before
+        };
+        // The terminal does not say that all of these are repetitions, but the last one.
+        while push(30) {}
+        for _ in 0..30 {
+            assert!(!push(30));
+        }
+        assert!(push(120));
+    }
+
     #[test]
     fn a_key_held_since_before_the_game_counts() {
         let mut session = session();
@@ -426,6 +468,26 @@ mod tests {
         assert_eq!(session.react(repetition, true), [Event::Moved]);
         // From now on, the game does the repeating.
         assert_eq!(session.react(repetition, true), []);
+    }
+
+    #[test]
+    fn only_keys_that_do_something_are_explained() {
+        let without_hold = Settings {
+            hold_enabled: false,
+            ..Settings::default()
+        };
+        for (mode, settings, expected) in [
+            (
+                GameMode::Sprint,
+                Settings::default(),
+                "Space Drop  C Hold  ",
+            ),
+            (GameMode::Sprint, without_hold, "Space Drop  "),
+            (GameMode::Classic, Settings::default(), ""),
+        ] {
+            let hints = key_hints(&Game::new(mode, &settings), "Pause");
+            assert_eq!(hints, format!("← → ↓ Move  ↑ Turn  {expected}Esc Pause"));
+        }
     }
 
     #[test]

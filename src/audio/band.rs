@@ -574,6 +574,8 @@ fn parts(mode: GameMode, band: Band) -> &'static [Part] {
         (GameMode::Sprint, Band::Night) => TREPAK_NIGHT,
         (GameMode::Ultra, Band::Chips) => KALINKA_CHIPS,
         (GameMode::Ultra, Band::Night) => KALINKA_NIGHT,
+        (GameMode::Classic, Band::Chips) => KOROBEINIKI_CHIPS,
+        (GameMode::Classic, Band::Night) => KOROBEINIKI_NIGHT,
         (GameMode::Endless, Band::Chips) => MENUET_CHIPS,
         (GameMode::Endless, Band::Night) => MENUET_NIGHT,
         (GameMode::Zen, Band::Chips) => GYMNOPEDIE_CHIPS,

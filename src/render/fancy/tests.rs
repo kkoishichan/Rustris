@@ -460,7 +460,7 @@ fn the_sun_is_eclipsed_as_long_as_a_game_is_paused() {
         (playing(&game), false),
         (Screen::Solo(&game, SoloState::Paused(menu.at(()))), true),
         (Screen::Settings(game.mode, game.level, menu.at(())), true),
-        (Screen::Controls(menu.at(()), ""), true),
+        (Screen::Controls(menu.at(()), &[]), true),
         (playing(&game), false),
     ] {
         style.draw(&mut Frame::new((100, 34)), &screen, REST);
@@ -516,7 +516,7 @@ fn pieces_stand_out_from_the_glass() {
             let room = pages::duel::Room::new(whole);
             (room.boards[0], room.y, room.block)
         } else {
-            let room = pages::solo::Room::new(whole);
+            let room = pages::solo::Room::new(whole, mode);
             (room.x, room.y, room.block)
         };
         let mut frame = draw_at_rest(&screen, size);
@@ -576,7 +576,6 @@ fn boards_are_mirrored_by_the_water() {
         let colors = places.map(|place| color_at(&mut frame, place));
         colors.collect::<Vec<_>>()
     };
-    let room = pages::solo::Room::new(PIXELS);
     for mode in [
         GameMode::Marathon,
         GameMode::Sprint,
@@ -584,6 +583,7 @@ fn boards_are_mirrored_by_the_water() {
         GameMode::Endless,
         GameMode::Zen,
     ] {
+        let room = pages::solo::Room::new(PIXELS, mode);
         let mut game = Game::new(mode, &Settings::default());
         let below = |game: &Game| below(&playing(game), (room.x, room.floor()), 10 * room.block);
         let empty = below(&game);

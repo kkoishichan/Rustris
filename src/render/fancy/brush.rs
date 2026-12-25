@@ -10,6 +10,7 @@ use super::look::{ACCENT, ALERT, EMBERS, Look, PAPER, STONE, piece_color};
 use super::motion::Clock;
 use super::picture::{Glass, Picture};
 use super::scenery::{Place, Sun, horizon};
+use crate::game::Piece;
 use crate::render::board::blocks_of;
 use crate::render::letters::{Font, quarters};
 use crate::render::surface::{Board, Ink, Surface};
@@ -126,11 +127,15 @@ impl Surface for Brush<'_> {
         self.draw_board(place, board);
     }
 
-    fn piece(&mut self, (x, y): (i32, i32), block: i32, kind: usize, is_usable: bool) {
-        let Some(blocks) = blocks_of(kind) else {
+    fn piece(&mut self, (x, y): (i32, i32), block: i32, piece: &Piece, is_usable: bool) {
+        let Some(blocks) = blocks_of(piece) else {
             return;
         };
-        let color = if is_usable { piece_color(kind) } else { STONE };
+        let color = if is_usable {
+            piece_color(piece.kind)
+        } else {
+            STONE
+        };
         for [down, right] in blocks {
             let corner = (x + block * right as i32, y + block * down as i32);
             self.picture.paint(corner, (block, block), color);

@@ -128,7 +128,7 @@ impl Landscape {
     /// For a window of this size.
     pub fn new(place: GameMode, level: u32, sun: Sun, (width, height): (i32, i32)) -> Self {
         let stars = match place {
-            GameMode::Marathon | GameMode::Endless => width / 3,
+            GameMode::Marathon | GameMode::Endless | GameMode::Classic => width / 3,
             GameMode::Versus => width / 4,
             // In front of the palace, windows are the only lights.
             GameMode::Sprint | GameMode::Ultra | GameMode::Zen | GameMode::Challenge => 0,
@@ -189,7 +189,7 @@ impl Landscape {
         }
         let mut lights = Vec::new();
         match self.place {
-            GameMode::Marathon => view.mountains(),
+            GameMode::Marathon | GameMode::Classic => view.mountains(),
             GameMode::Sprint => view.oasis(),
             GameMode::Ultra => view.sea(),
             GameMode::Endless => {}

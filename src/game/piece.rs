@@ -2,6 +2,8 @@ use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
 
+use super::classic;
+
 pub const BOARD_WIDTH: usize = 10;
 pub const VISIBLE_HEIGHT: usize = 20;
 pub const BOARD_HEIGHT: usize = 40;
@@ -15,6 +17,8 @@ pub const KIND_O: usize = 1;
 pub const KIND_T: usize = 2;
 pub const KIND_S: usize = 3;
 pub const KIND_Z: usize = 4;
+pub const KIND_L: usize = 5;
+pub const KIND_J: usize = 6;
 
 /// Cells of each piece in each rotation state, as (row, column) offsets from its centre.
 pub const PIECE_STATES: [[[[i32; 2]; 4]; 4]; KIND_COUNT] = [
@@ -170,30 +174,51 @@ impl Piece {
     }
 }
 
-pub struct Bag {
-    queue: Vec<usize>,
-    use_bag: bool,
+/// How it is decided which piece comes next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deal {
+    /// All kinds come up once before any of them does so again.
+    Bag,
+    /// Each time, every kind is as likely as any other.
+    Random,
+    /// The way of the console, where the same piece rarely comes twice in a row.
+    Classic,
+}
+
+pub struct Dealer {
+    deal: Deal,
+    /// What is left in the bag.
+    bag: Vec<usize>,
+    last: Option<usize>,
     rng: StdRng,
 }
 
-impl Bag {
-    pub fn new(use_bag: bool, seed: u64) -> Self {
+impl Dealer {
+    pub fn new(deal: Deal, seed: u64) -> Self {
         Self {
-            queue: Vec::with_capacity(KIND_COUNT),
-            use_bag,
+            deal,
+            bag: Vec::with_capacity(KIND_COUNT),
+            last: None,
             rng: StdRng::seed_from_u64(seed),
         }
     }
 
     pub fn next(&mut self) -> usize {
-        if !self.use_bag {
-            return self.rng.gen_range(0..KIND_COUNT);
+        let kind = match self.deal {
+            Deal::Bag => self.draw_from_bag(),
+            Deal::Random => self.rng.gen_range(0..KIND_COUNT),
+            Deal::Classic => classic::draw(&mut self.rng, self.last),
+        };
+        self.last = Some(kind);
+        kind
+    }
+
+    fn draw_from_bag(&mut self) -> usize {
+        if self.bag.is_empty() {
+            self.bag.extend(0..KIND_COUNT);
+            self.bag.shuffle(&mut self.rng);
         }
-        if self.queue.is_empty() {
-            self.queue.extend(0..KIND_COUNT);
-            self.queue.shuffle(&mut self.rng);
-        }
-        self.queue.pop().expect("the bag was just refilled")
+        self.bag.pop().expect("the bag was just refilled")
     }
 }
 
@@ -272,7 +297,7 @@ mod tests {
 
     #[test]
     fn a_bag_deals_every_piece_once() {
-        let mut bag = Bag::new(true, 1);
+        let mut bag = Dealer::new(Deal::Bag, 1);
         for _ in 0..3 {
             let mut dealt: Vec<_> = (0..KIND_COUNT).map(|_| bag.next()).collect();
             dealt.sort_unstable();
@@ -282,15 +307,15 @@ mod tests {
 
     #[test]
     fn without_the_bag_pieces_are_random() {
-        let mut bag = Bag::new(false, 1);
-        let dealt: Vec<_> = (0..500).map(|_| bag.next()).collect();
+        let mut dealer = Dealer::new(Deal::Random, 1);
+        let dealt: Vec<_> = (0..500).map(|_| dealer.next()).collect();
         assert!((0..KIND_COUNT).all(|kind| dealt.contains(&kind)));
         assert!(dealt.iter().all(|&kind| kind < KIND_COUNT));
     }
 
     #[test]
     fn bags_differ_from_each_other() {
-        let mut bag = Bag::new(true, 1);
+        let mut bag = Dealer::new(Deal::Bag, 1);
         let mut deal = || [0; KIND_COUNT].map(|_| bag.next());
         let first = deal();
         assert!((0..10).any(|_| deal() != first));

@@ -1,6 +1,8 @@
 use std::time::Duration;
 
+use super::classic;
 use super::garbage::GarbageAttack;
+use super::piece::Piece;
 use super::scoring::ClearAction;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9,6 +11,8 @@ pub enum GameMode {
     Sprint,
     Ultra,
     Endless,
+    /// The rules of a console from 1989.
+    Classic,
     Zen,
     /// One bot after the other, each better than the last one.
     Challenge,
@@ -17,11 +21,12 @@ pub enum GameMode {
 
 impl GameMode {
     /// In the order of the menu.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Marathon,
         Self::Sprint,
         Self::Ultra,
         Self::Endless,
+        Self::Classic,
         Self::Zen,
         Self::Challenge,
         Self::Versus,
@@ -34,7 +39,15 @@ impl GameMode {
 
     /// Whether it gets faster with the lines that the player clears.
     pub fn gets_faster(self) -> bool {
-        matches!(self, Self::Marathon | Self::Endless)
+        matches!(self, Self::Marathon | Self::Endless | Self::Classic)
+    }
+
+    /// A piece as it comes in, if there is room for it.
+    pub fn new_piece(self, kind: usize) -> Piece {
+        match self {
+            Self::Classic => classic::entering(kind),
+            _ => Piece::new(kind),
+        }
     }
 
     /// Whether there is an opponent, who sends garbage and receives it.

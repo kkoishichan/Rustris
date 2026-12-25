@@ -93,7 +93,7 @@ pub fn run(console: &mut Console) -> io::Result<()> {
         let screen = |menu| {
             let about = MainMenu {
                 mode: modes.slide(),
-                level: settings.level,
+                level: settings.in_mode(mode).level,
                 objective: &objective,
                 best: &best,
                 alert,

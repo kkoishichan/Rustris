@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::game::{BOARD_WIDTH, BUFFER_HEIGHT, EMPTY, GARBAGE_CELL, PIECE_STATES, VISIBLE_HEIGHT};
-use crate::game::{BoardSnapshot, DANGER_ROWS, Game, Phase, Settings};
+use crate::game::{BoardSnapshot, DANGER_ROWS, Game, GameMode, Phase, Piece, Settings};
 
 /// What a cell shows. An opponent may send kinds of pieces that do not exist.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,6 +24,9 @@ pub enum Cell {
 
 /// How long the last stack can be seen after the board was emptied. The game does not wait for that.
 const FADE_TIME: Duration = Duration::from_millis(600);
+/// How often a full line looks different by the rules of the console: it is whole for a moment, and
+/// then it loses two blocks with every step.
+const CLASSIC_STEPS: f32 = (BOARD_WIDTH / 2 + 1) as f32;
 
 /// What there is to see of a board.
 #[derive(Clone, Debug, PartialEq)]
@@ -83,7 +86,15 @@ impl Field {
         }
         if let Some((rows, progress)) = game.clearing() {
             for row in rows.iter().filter_map(|row| row.checked_sub(BUFFER_HEIGHT)) {
-                field.rows[row] = [Cell::Full(progress); BOARD_WIDTH];
+                let cells = &mut field.rows[row];
+                if game.mode == GameMode::Classic {
+                    // It opens from the middle, and what is left of it stays as it is.
+                    let (middle, step) = (BOARD_WIDTH / 2, (progress * CLASSIC_STEPS) as usize);
+                    let gone = step.min(middle);
+                    cells[middle - gone..middle + gone].fill(Cell::Empty);
+                } else {
+                    *cells = [Cell::Full(progress); BOARD_WIDTH];
+                }
             }
         }
         if let Some((stack, progress)) = fading_stack(game) {
@@ -129,6 +140,10 @@ fn fading_stack(game: &Game) -> Option<(&[[u8; BOARD_WIDTH]], f32)> {
 /// How long it takes until full lines look different, if they do that `steps` times before they go.
 pub fn time_to_flash(game: &Game, steps: f32) -> Option<Duration> {
     let (_, progress) = game.clearing()?;
+    let steps = match game.mode {
+        GameMode::Classic => CLASSIC_STEPS,
+        _ => steps,
+    };
     let delay = Duration::from_millis(game.settings.clear_delay_ms.into());
     Some(time_to_step(progress, steps, delay))
 }
@@ -145,23 +160,25 @@ fn time_to_step(progress: f32, steps: f32, whole: Duration) -> Duration {
     whole.mul_f32((next - progress).max(0.0))
 }
 
-/// The blocks of a piece in the queue or on hold: their rows and columns, counted from its upper left
+/// The blocks of a piece that is not on a board: their rows and columns, counted from its upper left
 /// corner. The opponent may send kinds that do not exist.
-pub fn blocks_of(kind: usize) -> Option<[[usize; 2]; 4]> {
-    let [cells, ..] = PIECE_STATES.get(kind)?;
+pub fn blocks_of(piece: &Piece) -> Option<[[usize; 2]; 4]> {
+    let cells = PIECE_STATES
+        .get(piece.kind)?
+        .get(usize::from(piece.rotation))?;
     // They are counted from the one that the piece turns around.
     let first = |axis: usize| cells.iter().map(|cell| cell[axis]).min().unwrap_or(0);
     let [top, left] = [first(0), first(1)];
     Some(cells.map(|[row, column]| [(row - top) as usize, (column - left) as usize]))
 }
 
-/// How many columns such blocks take.
-pub fn columns_of(blocks: &[[usize; 2]; 4]) -> usize {
-    blocks
-        .iter()
-        .map(|[_, column]| column + 1)
-        .max()
-        .unwrap_or(0)
+/// How many columns and rows of blocks such a piece takes.
+pub fn lengths_of(piece: &Piece) -> [i32; 2] {
+    let blocks = blocks_of(piece);
+    let blocks = blocks.iter().flatten();
+    blocks.fold([0; 2], |[columns, rows], [down, right]| {
+        [columns.max(*right as i32 + 1), rows.max(*down as i32 + 1)]
+    })
 }
 
 #[cfg(test)]
@@ -254,6 +271,28 @@ mod tests {
             bottom(&game)[7..],
             [Cell::Empty, Cell::Block(1), Cell::Block(1)]
         );
+    }
+
+    /// By the rules of the console, two blocks go at a time.
+    #[test]
+    fn classic_lines_open_from_the_middle() {
+        let mut game = Game::new(GameMode::Classic, &Settings::default());
+        let mut now = clear_first_line(&mut game);
+        let mut gone = Vec::new();
+        while let Some(time) = time_to_flash(&game, 3.0) {
+            let row = Field::of_player(&game).rows[VISIBLE_HEIGHT - 1];
+            let is_gone = |cell: &Cell| *cell == Cell::Empty;
+            let count = row.iter().filter(|cell| is_gone(cell)).count();
+            assert!(row[5 - count / 2..5 + count / 2].iter().all(is_gone));
+            assert!(
+                row.iter()
+                    .all(|cell| matches!(cell, Cell::Empty | Cell::Block(_)))
+            );
+            gone.push(count);
+            now += time + Duration::from_millis(1);
+            game.update(now);
+        }
+        assert_eq!(gone, [0, 2, 4, 6, 8, 10]);
     }
 
     #[test]

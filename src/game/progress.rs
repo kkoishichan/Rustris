@@ -1,5 +1,5 @@
-use super::Game;
 use super::scoring::LINES_PER_LEVEL;
+use super::{Game, GameMode, classic};
 
 /// How much of the way a game has covered, from 0 to 1.
 pub struct Progress {
@@ -12,10 +12,12 @@ pub struct Progress {
 impl Progress {
     pub fn of(game: &Game) -> Self {
         let is_highest = game.settings.level_cap.is_some_and(|cap| game.level >= cap);
-        let lines = (game.lines % LINES_PER_LEVEL) as f32;
+        let level = match game.mode {
+            GameMode::Classic => classic::level_progress(game.settings.level, game.lines),
+            _ => (game.lines % LINES_PER_LEVEL) as f32 / LINES_PER_LEVEL as f32,
+        };
         Self {
-            level: (game.mode.gets_faster() && !is_highest)
-                .then_some(lines / LINES_PER_LEVEL as f32),
+            level: (game.mode.gets_faster() && !is_highest).then_some(level),
             goal: match (game.goal(), game.time_remaining()) {
                 (Some(goal), _) => Some((game.lines as f32 / goal as f32).min(1.0)),
                 (None, Some(left)) => {

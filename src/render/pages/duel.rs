@@ -10,7 +10,7 @@ use super::solo::{
     self, Numbers, Shelf, Stage, below_number, keep_board, kept, place_above, within,
 };
 use super::{Place, first_or_last, last_line, write_keys_below, write_menu_keys};
-use crate::game::{BOARD_WIDTH, Game, Queue, VISIBLE_HEIGHT};
+use crate::game::{BOARD_WIDTH, Game, GameMode, Queue, VISIBLE_HEIGHT};
 use crate::render::duel::{Duel, Side};
 use crate::render::letters::Font;
 use crate::render::news::{self, News};
@@ -334,6 +334,7 @@ impl Room {
             align,
             block: self.shelf,
             font: self.font,
+            mode: GameMode::Versus,
         };
         if self.is_named {
             shelf
@@ -505,7 +506,8 @@ fn draw_both(u: &mut dyn Surface, room: &Room, duel: &Duel, state: &DuelState) -
 
 /// Only the player, or only the menu.
 fn draw_alone(u: &mut dyn Surface, duel: &Duel, state: &DuelState, keys: &str) {
-    let (room, game) = (solo::Room::new(u.size()), duel.game);
+    let game = duel.game;
+    let room = solo::Room::new(u.size(), game.mode);
     let wins = duel.wins.map(text::wins);
     if let DuelState::Menu(menu) | DuelState::Over { menu, .. } = state {
         let note = wins.map_or_else(|| solo::summary(game), |wins| Note::of(&[&[&wins]]));

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use super::field::Field;
-use super::{Event, Game, HardDrop, Phase, ms};
+use super::{Event, Game, GameMode, HardDrop, Phase, ms};
 
 /// The least time for which a new piece is seen at the top, even if soft drop is being held.
 const GLIMPSE: Duration = Duration::from_millis(33);
@@ -35,7 +35,7 @@ pub(super) struct HeldKeys {
 
 impl HeldKeys {
     /// `next` is when the action happens again if the key is still down by then.
-    fn press(&mut self, action: Action, now: Duration, next: Duration) {
+    pub fn press(&mut self, action: Action, now: Duration, next: Duration) {
         match action {
             Action::Left | Action::Right => {
                 self.release(action, now);
@@ -63,6 +63,21 @@ impl HeldKeys {
             Action::SoftDrop => self.soft_drop.is_none(),
             _ => false,
         }
+    }
+
+    /// The direction that has an effect.
+    pub fn direction(&self) -> Option<Action> {
+        self.shifts.last().map(|key| key.action)
+    }
+
+    /// Whether the key for soft drops is down.
+    pub fn is_dropping(&self) -> bool {
+        self.soft_drop.is_some()
+    }
+
+    /// When the soft drop goes on, if its key is down.
+    pub fn next_drop(&self) -> Option<Duration> {
+        self.soft_drop.as_ref().map(|key| key.next)
     }
 
     /// The keys that have an effect at present.
@@ -106,6 +121,10 @@ impl Game {
     pub fn press(&mut self, action: Action, now: Duration) -> Vec<Event> {
         let mut events = Vec::new();
         self.set_time(now);
+        if self.mode == GameMode::Classic {
+            self.press_on_pad(action, &mut events);
+            return events;
+        }
         let wait = match action {
             Action::Left | Action::Right => ms(self.settings.handling.slide_delay_ms),
             _ => self.interval(action),
@@ -126,6 +145,9 @@ impl Game {
     /// The key for an action is up again.
     pub fn release(&mut self, action: Action, now: Duration) {
         self.held.release(action, now);
+        if self.mode == GameMode::Classic {
+            self.release_on_pad(action, now);
+        }
     }
 
     /// Whether the game would need to know that the key for this action is down, but does not.
@@ -133,7 +155,7 @@ impl Game {
         self.held.misses(action)
     }
 
-    fn perform(&mut self, action: Action, events: &mut Vec<Event>) {
+    pub(super) fn perform(&mut self, action: Action, events: &mut Vec<Event>) {
         match action {
             Action::Left | Action::Right => {
                 let direction = if action == Action::Left { -1 } else { 1 };
@@ -151,6 +173,7 @@ impl Game {
                     events.push(Event::Held);
                 }
             }
+            Action::SoftDrop if self.mode == GameMode::Classic => self.push_down(events),
             Action::SoftDrop => {
                 while self.descend() {
                     self.score = self.score.saturating_add(1);
@@ -178,7 +201,7 @@ impl Game {
     }
 
     /// Time between two steps of an action whose key is held.
-    fn interval(&self, action: Action) -> Duration {
+    pub(super) fn interval(&self, action: Action) -> Duration {
         let handling = &self.settings.handling;
         ms(match action {
             Action::SoftDrop => handling.drop_step_ms,
@@ -187,7 +210,7 @@ impl Game {
     }
 
     /// Whether the piece has room for one more step.
-    fn can_repeat(&self, action: Action) -> bool {
+    pub(super) fn can_repeat(&self, action: Action) -> bool {
         self.board.fits(&match action {
             Action::Left => self.current.moved(0, -1),
             Action::Right => self.current.moved(0, 1),
@@ -200,6 +223,9 @@ impl Game {
     /// Without an interval, that is at once, but only while the piece can still move. The key would
     /// be due forever otherwise, and `update` would never end.
     pub(super) fn next_repeat(&self) -> Option<(Duration, Action)> {
+        if self.mode == GameMode::Classic {
+            return self.next_on_pad();
+        }
         self.held
             .effective()
             .filter(|key| !self.interval(key.action).is_zero() || self.can_repeat(key.action))
@@ -214,7 +240,11 @@ impl Game {
     pub(super) fn repeat_held_key(&mut self, events: &mut Vec<Event>) -> bool {
         let due = self.next_repeat().filter(|(next, _)| *next <= self.time);
         if let Some((next, action)) = due {
-            self.held.schedule(action, next + self.interval(action));
+            let interval = self.interval(action);
+            self.held.schedule(action, next + interval);
+            if self.mode == GameMode::Classic && action != Action::SoftDrop {
+                self.charge.restart(interval, self.time);
+            }
             self.perform(action, events);
         }
         due.is_some()
@@ -227,6 +257,11 @@ impl Game {
 
     /// A new piece is seen at the top, even if soft drop has been held down since the last one.
     pub(super) fn delay_soft_drop(&mut self) {
+        if self.mode == GameMode::Classic {
+            // There, the key has to be pressed again.
+            self.held.schedule(Action::SoftDrop, Duration::MAX);
+            return;
+        }
         let wait = if self.soft_drop_locks() {
             // Holding the key a moment too long must not drop the next pieces as well.
             TAP

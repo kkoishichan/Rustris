@@ -34,6 +34,7 @@ impl Song {
             GameMode::Sprint => &TREPAK,
             GameMode::Ultra => &KALINKA,
             GameMode::Endless => &MENUET,
+            GameMode::Classic => &KOROBEINIKI,
             GameMode::Zen => &GYMNOPEDIE,
             GameMode::Challenge => &MOUNTAIN_KING,
             GameMode::Versus => &SUMMER,

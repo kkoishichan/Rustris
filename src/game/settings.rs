@@ -2,8 +2,8 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
-use super::GameMode;
 use super::piece::MAX_NEXT_COUNT;
+use super::{GameMode, classic};
 
 /// The rules of a game, and how it is controlled.
 ///
@@ -17,6 +17,8 @@ pub struct Settings {
     pub sprint_goal: u32,
     pub ultra_time: u32,
     pub level_cap: Option<u32>,
+    /// Where Classic starts. The levels there are different ones.
+    pub classic_level: u32,
     pub ghost: bool,
     /// How long full lines flash before they go.
     pub clear_delay_ms: u32,
@@ -54,6 +56,7 @@ impl Default for Settings {
             sprint_goal: 40,
             ultra_time: 120,
             level_cap: Some(15),
+            classic_level: 0,
             ghost: true,
             clear_delay_ms: 300,
             next_count: MAX_NEXT_COUNT,
@@ -92,6 +95,14 @@ impl Settings {
         self
     }
 
+    /// What a game in this mode goes by.
+    pub fn in_mode(&self, mode: GameMode) -> Self {
+        match mode {
+            GameMode::Classic => classic::settings(self.classic_level),
+            _ => *self,
+        }
+    }
+
     /// Sets everything back to its default except for what `Setting::for_mode` lists.
     pub fn restore_details(&mut self) {
         *self = Self {
@@ -100,6 +111,7 @@ impl Settings {
             sprint_goal: self.sprint_goal,
             ultra_time: self.ultra_time,
             level_cap: self.level_cap,
+            classic_level: self.classic_level,
             next_count: self.next_count,
             ghost: self.ghost,
             hold_enabled: self.hold_enabled,
@@ -116,6 +128,7 @@ pub enum Setting {
     SprintGoal,
     UltraTime,
     LevelCap,
+    ClassicLevel,
     NextCount,
     Ghost,
     Hold,
@@ -159,6 +172,8 @@ impl Setting {
         let about: &[Self] = match mode {
             GameMode::Marathon => &[Level, MarathonGoal, LevelCap],
             GameMode::Endless => &[Level, LevelCap],
+            // Nothing else is up for choice there.
+            GameMode::Classic => return [&[ClassicLevel], &[]],
             GameMode::Sprint => &[SprintGoal],
             GameMode::Ultra => &[UltraTime],
             GameMode::Challenge => &[Level],
@@ -183,6 +198,7 @@ impl Setting {
             Self::SprintGoal => Slot::Number(&mut settings.sprint_goal, 10..=100),
             Self::UltraTime => Slot::Number(&mut settings.ultra_time, 30..=300),
             Self::LevelCap => Slot::Limit(&mut settings.level_cap, 1..=20),
+            Self::ClassicLevel => Slot::Number(&mut settings.classic_level, 0..=19),
             Self::NextCount => Slot::Number(&mut settings.next_count, 0..=MAX_NEXT_COUNT),
             Self::Ghost => Slot::Switch(&mut settings.ghost),
             Self::Hold => Slot::Switch(&mut settings.hold_enabled),
@@ -314,6 +330,7 @@ mod tests {
             (SprintGoal, 10),
             (UltraTime, 28),
             (LevelCap, 21),
+            (ClassicLevel, 20),
             (NextCount, 7),
             (ClearDelay, 11),
             (EntryDelay, 11),
@@ -404,6 +421,7 @@ mod tests {
             sprint_goal: n,
             ultra_time: n,
             level_cap: Some(n),
+            classic_level: n,
             clear_delay_ms: n,
             next_count: n,
             lock_delay_ms: Some(n),
@@ -435,6 +453,7 @@ mod tests {
             sprint_goal: 100,
             ultra_time: 300,
             level_cap: Some(20),
+            classic_level: 19,
             clear_delay_ms: 1000,
             next_count: 6,
             lock_delay_ms: Some(3000),

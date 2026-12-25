@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use super::scenery::Place;
+use crate::game::Piece;
 use crate::render::letters::Font;
 use crate::render::surface::{Board, Ink, Surface};
 use crate::render::{Screen, pages};
@@ -54,11 +55,15 @@ impl Surface for Outline {
 
     fn meter(&mut self, _place: (i32, i32), _width: i32, _part: f32, _font: Font) {}
 
+    fn bar(&mut self, corner: (i32, i32), size: (i32, i32), _ink: Ink) {
+        self.places.push((corner, size));
+    }
+
     fn board(&mut self, (x, y): (i32, i32), board: &Board) {
         self.boards.push(((x - 1, y), board.size()));
     }
 
-    fn piece(&mut self, _place: (i32, i32), _block: i32, _kind: usize, _is_usable: bool) {}
+    fn piece(&mut self, _place: (i32, i32), _block: i32, _piece: &Piece, _is_usable: bool) {}
 
     fn steps(&self) -> [f32; 2] {
         [1.0; 2]

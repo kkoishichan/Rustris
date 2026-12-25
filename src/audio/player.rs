@@ -8,6 +8,8 @@ use crate::game::{Game, GameMode, Progress};
 
 /// The level at which the music is as exciting as it gets.
 const WILDEST_LEVEL: u32 = 15;
+/// The same in Classic, where levels count from 0 and pieces fall much faster.
+const FASTEST_CLASSIC_LEVEL: u32 = 19;
 /// In a match, the music is in full swing from the beginning, and wildest after this many lines.
 /// Against bots, it is the level that counts.
 const MATCH_TENSION: f32 = 0.4;
@@ -43,6 +45,7 @@ impl Mood {
         let of_match = |progress| MATCH_TENSION + (1.0 - MATCH_TENSION) * progress;
         let tension = match game.mode {
             GameMode::Marathon | GameMode::Endless => of_level,
+            GameMode::Classic => game.level as f32 / FASTEST_CLASSIC_LEVEL as f32,
             GameMode::Sprint | GameMode::Ultra => Progress::of(game).goal.unwrap_or(0.0),
             GameMode::Zen => 0.0,
             GameMode::Challenge => of_match(of_level),

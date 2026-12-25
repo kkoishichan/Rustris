@@ -1,7 +1,7 @@
 use super::field::Field;
 use super::garbage::{GarbageAttack, GarbageQueue, calculate_attack};
 use super::movement::LastMove;
-use super::{Event, Game, Lock, Phase};
+use super::{Event, Game, GameMode, Lock, Phase, classic};
 
 /// How many lines it takes to reach the next level.
 pub(super) const LINES_PER_LEVEL: u32 = 10;
@@ -118,6 +118,9 @@ impl Game {
     pub(super) fn lock_piece(&mut self, events: &mut Vec<Event>) {
         let spin = self.detect_spin();
         self.board.place(&self.current);
+        if self.mode == GameMode::Classic {
+            self.board.clear_buffer();
+        }
         let rows = self.board.full_rows();
         let lines = rows.len() as u32;
         // The garbage of a beaten opponent is about to make room. If there is none, the next piece will
@@ -125,8 +128,22 @@ impl Game {
         let is_over_the_top = self.current.is_out_of_sight() && lines == 0 && !self.drops_garbage;
         let all_clear = lines > 0 && self.board.is_empty_without(&rows);
 
-        let mut action = self.score(spin, lines, all_clear);
+        let level = self.own_level();
+        self.lines += lines;
         let level_up = self.update_level();
+        let mut action = match self.mode {
+            // There, it is the level that counts which the lines have led to.
+            GameMode::Classic => classic::clear(lines, self.level),
+            _ => self
+                .chain
+                .extend(spin, lines, all_clear)
+                .map(|action| ClearAction {
+                    points: action.points * level,
+                    ..action
+                }),
+        };
+        let points = action.as_ref().map_or(0, |action| action.points);
+        self.score = self.score.saturating_add(points + self.pushed_rows);
         let mut attack = None;
         let since = self.time;
 
@@ -159,6 +176,7 @@ impl Game {
             };
         }
 
+        self.tally.count(self.current.kind, action.as_ref());
         if let Some(action) = &action {
             self.history.action = Some((action.clone(), self.time));
         }
@@ -178,21 +196,16 @@ impl Game {
         }
     }
 
-    fn score(&mut self, spin: Spin, lines: u32, all_clear: bool) -> Option<ClearAction> {
-        let mut action = self.chain.extend(spin, lines, all_clear)?;
-        action.points *= self.own_level();
-        self.lines += lines;
-        self.score = self.score.saturating_add(action.points);
-        Some(action)
-    }
-
     /// Returns whether the level went up.
     fn update_level(&mut self) -> bool {
         if !self.mode.gets_faster() {
             return false;
         }
         let start = self.settings.level;
-        let mut level = start + self.lines / LINES_PER_LEVEL;
+        let mut level = match self.mode {
+            GameMode::Classic => classic::level(start, self.lines),
+            _ => start + self.lines / LINES_PER_LEVEL,
+        };
         if let Some(cap) = self.settings.level_cap {
             level = level.min(cap.max(start));
         }

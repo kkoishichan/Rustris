@@ -2,6 +2,7 @@
 //! game time and get back the events to react to.
 
 mod board;
+mod classic;
 mod control;
 mod field;
 mod garbage;
@@ -12,6 +13,7 @@ mod progress;
 mod scoring;
 mod settings;
 mod snapshot;
+mod tally;
 mod types;
 
 #[cfg(test)]
@@ -21,12 +23,14 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use board::Board;
+use classic::Charge;
 use control::{Buffered, HeldKeys};
 use garbage::GarbageQueue;
 use history::History;
 use movement::{LastMove, LockTimer};
-use piece::Bag;
+use piece::{Deal, Dealer};
 
+pub use classic::COUNTING_ORDER;
 pub use control::Action;
 pub use field::Field;
 pub use garbage::{GarbageAttack, calculate_attack};
@@ -39,6 +43,7 @@ pub use progress::Progress;
 pub use scoring::{Chain, ClearAction, Spin};
 pub use settings::{Handling, Setting, Settings};
 pub use snapshot::{BoardSnapshot, Queue};
+pub use tally::Tally;
 pub use types::{Event, GameMode, Lock, Phase};
 
 /// Blocks in this many rows from the top are a danger.
@@ -72,7 +77,7 @@ pub struct Game {
     time: Duration,
     /// When the line goal was reached. The clock shown to the player stops there.
     finished_at: Option<Duration>,
-    bag: Bag,
+    dealer: Dealer,
     last_move: LastMove,
     lock: LockTimer,
     last_fall: Duration,
@@ -86,6 +91,11 @@ pub struct Game {
     incoming: GarbageQueue,
     /// Whether all garbage leaves the board when the next piece comes in.
     drops_garbage: bool,
+    /// Only for the rules of the console: how close a held direction is to its next step, and how many
+    /// rows the present soft drop has pushed the piece down.
+    charge: Charge,
+    pushed_rows: u32,
+    tally: Tally,
 }
 
 impl Game {
@@ -95,19 +105,27 @@ impl Game {
 
     /// Games with the same seed deal the same pieces.
     pub fn seeded(mode: GameMode, settings: &Settings, seed: u64) -> Self {
+        let settings = settings.in_mode(mode);
         // Some modes stay at level 1 all the time.
         let level = match mode {
             GameMode::Sprint | GameMode::Ultra | GameMode::Zen => 1,
-            GameMode::Marathon | GameMode::Endless | GameMode::Challenge | GameMode::Versus => {
-                settings.level
-            }
+            GameMode::Marathon
+            | GameMode::Endless
+            | GameMode::Classic
+            | GameMode::Challenge
+            | GameMode::Versus => settings.level,
         };
-        let mut bag = Bag::new(settings.bag_randomizer, seed);
-        let current = Piece::new(bag.next());
-        let next_queue = (0..settings.next_count).map(|_| bag.next()).collect();
+        let deal = match mode {
+            GameMode::Classic => Deal::Classic,
+            _ if settings.bag_randomizer => Deal::Bag,
+            _ => Deal::Random,
+        };
+        let mut dealer = Dealer::new(deal, seed);
+        let current = mode.new_piece(dealer.next());
+        let next_queue = (0..settings.next_count).map(|_| dealer.next()).collect();
         Self {
             mode,
-            settings: *settings,
+            settings,
             phase: Phase::Falling,
             board: Board::new(),
             current,
@@ -119,7 +137,7 @@ impl Game {
             level,
             time: Duration::ZERO,
             finished_at: None,
-            bag,
+            dealer,
             last_move: LastMove::Fall,
             lock: LockTimer::new(&current),
             last_fall: Duration::ZERO,
@@ -130,6 +148,9 @@ impl Game {
             history: History::default(),
             incoming: GarbageQueue::default(),
             drops_garbage: false,
+            charge: Charge::new(&settings),
+            pushed_rows: 0,
+            tally: Tally::default(),
         }
     }
 
@@ -140,6 +161,9 @@ impl Game {
         // One thing can lead straight to the next, like landing and locking without a lock delay.
         while self.next_deadline().is_some_and(|due| due <= now) {
             self.step(&mut events);
+            if self.mode == GameMode::Classic {
+                self.mind_charge(now);
+            }
         }
         events
     }
@@ -157,7 +181,7 @@ impl Game {
                     self.drops_from = now + LATE_DROP_TIME;
                     self.lock_piece(events);
                 } else {
-                    self.apply_gravity();
+                    self.apply_gravity(events);
                 }
             }
             Phase::Clearing { rows, .. } => {
@@ -206,10 +230,18 @@ impl Game {
             .fold(self.next_fall(), Duration::min),
             Phase::Clearing { since, .. } => *since + ms(self.settings.clear_delay_ms),
             Phase::Rising { risen, since, .. } => *since + GARBAGE_ROW_TIME * (*risen as u32 + 1),
-            Phase::Entry { since } => *since + ms(self.settings.entry_delay_ms),
+            Phase::Entry { since } => *since + self.entry_delay(),
             Phase::Over => return None,
         };
         Some(self.time_limit().map_or(phase, |limit| phase.min(limit)))
+    }
+
+    /// How long it takes from one piece to the next.
+    fn entry_delay(&self) -> Duration {
+        match self.mode {
+            GameMode::Classic => classic::entry_delay(&self.current),
+            _ => ms(self.settings.entry_delay_ms),
+        }
     }
 
     fn set_time(&mut self, now: Duration) {
@@ -227,6 +259,18 @@ impl Game {
         let passed = self.time.saturating_sub(*since);
         let delay = ms(self.settings.clear_delay_ms);
         Some((rows, passed.div_duration_f32(delay).min(1.0)))
+    }
+
+    /// What the player has done so far.
+    pub fn tally(&self) -> &Tally {
+        &self.tally
+    }
+
+    /// How many pieces of a kind have come in, the one in play included.
+    pub fn dealt(&self, kind: usize) -> u32 {
+        // By the rules of the console, a game is over when a piece has not found any room.
+        let has_not_locked = matches!(self.phase, Phase::Falling | Phase::Over);
+        self.tally.pieces[kind] + u32::from(has_not_locked && self.current.kind == kind)
     }
 
     pub fn receive_attack(&mut self, attack: GarbageAttack) {
@@ -275,6 +319,7 @@ impl Game {
             GameMode::Sprint => Some(self.settings.sprint_goal),
             GameMode::Ultra
             | GameMode::Endless
+            | GameMode::Classic
             | GameMode::Zen
             | GameMode::Challenge
             | GameMode::Versus => None,

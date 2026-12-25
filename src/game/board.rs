@@ -44,6 +44,11 @@ impl Board {
         }
     }
 
+    /// Cuts off what sticks out above the visible field.
+    pub fn clear_buffer(&mut self) {
+        self.0[..BUFFER_HEIGHT].fill([EMPTY; BOARD_WIDTH]);
+    }
+
     /// Whether nothing remains once `rows` are gone.
     pub fn is_empty_without(&self, rows: &[usize]) -> bool {
         (0..BOARD_HEIGHT).all(|row| rows.contains(&row) || self.0[row] == [EMPTY; BOARD_WIDTH])

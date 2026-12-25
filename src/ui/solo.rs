@@ -65,7 +65,7 @@ pub fn run(console: &mut Console, mode: GameMode, records: &mut Records) -> io::
 fn can_end_any_time(mode: GameMode) -> bool {
     matches!(
         mode,
-        GameMode::Marathon | GameMode::Endless | GameMode::Challenge
+        GameMode::Marathon | GameMode::Endless | GameMode::Classic | GameMode::Challenge
     )
 }
 
@@ -76,7 +76,7 @@ fn play(
     mut opponent: Option<&mut Opponent>,
 ) -> io::Result<End> {
     let mode = session.game.mode;
-    let keys = key_hints(&console.settings, "Pause");
+    let keys = key_hints(&session.game, "Pause");
     let mut has_begun = false;
     let mut last_seconds = seconds_left(&session.game);
     let mut last_view = None;
@@ -132,7 +132,8 @@ fn play(
                 return Ok(end);
             }
             // All that can be changed during a game.
-            session.game.settings.handling = console.settings.handling;
+            let settings = console.settings.in_mode(mode);
+            session.game.settings.handling = settings.handling;
             console.audio.resume_bgm();
             session.resume();
             last_view = None;
@@ -383,7 +384,7 @@ mod tests {
         for mode in GameMode::ALL {
             let is_long = matches!(
                 mode,
-                GameMode::Marathon | GameMode::Endless | GameMode::Challenge
+                GameMode::Marathon | GameMode::Endless | GameMode::Classic | GameMode::Challenge
             );
             let mut game = Game::new(mode, &Settings::default());
             for (score, expected) in [(0, false), (1, is_long)] {

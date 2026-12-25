@@ -1,5 +1,7 @@
 //! How whole games play out. Time only passes when a test says so.
 
+mod classic;
+
 use std::ops::Range;
 
 use rand::rngs::StdRng;
@@ -26,10 +28,24 @@ pub(crate) fn clear_first_line(game: &mut Game) -> Duration {
             col,
             ..Piece::new(kind)
         };
-        game.press(Action::HardDrop, now);
+        put_down(game, now);
     }
     assert!(matches!(game.phase, Phase::Clearing { .. }));
     now
+}
+
+/// Locks the piece in play right below where it is.
+fn put_down(game: &mut Game, now: Duration) -> Vec<Event> {
+    let action = if game.mode == GameMode::Classic {
+        // There is no quicker way than to push it against the ground.
+        game.current = game.ghost();
+        Action::SoftDrop
+    } else {
+        Action::HardDrop
+    };
+    let events = game.press(action, now);
+    game.release(action, now);
+    events
 }
 
 /// A game in which this has just happened.
@@ -154,12 +170,12 @@ impl Run {
 
     /// Drops the piece in play. Returns what came of it.
     fn drop(&mut self) -> Lock {
-        let events = self.tap(Action::HardDrop);
+        let events = put_down(&mut self.game, self.now);
         let lock = events.into_iter().find_map(|event| match event {
             Event::Locked(lock) => Some(lock),
             _ => None,
         });
-        lock.expect("a hard drop locks the piece")
+        lock.expect("that locks the piece")
     }
 
     /// Fills the lowest rows except for a gap. One block on top of them prevents an all clear.
@@ -1456,7 +1472,9 @@ fn random_games_stay_consistent() {
                     assert!(deadline > run.now, "busy loop in {phase:?}, {settings:?}");
                 }
             }
-            if game.phase == Phase::Falling {
+            // On the console, a piece may still find some room as long as it does not lock.
+            let is_stuck = mode == GameMode::Classic && !game.board.fits(&game.current);
+            if game.phase == Phase::Falling && !is_stuck {
                 assert!(game.board.fits(&game.current));
                 assert!(game.board.fits(&game.ghost()));
                 // The opponent has to work it out from the visible rows.
@@ -1467,7 +1485,7 @@ fn random_games_stay_consistent() {
                 }
                 assert!(game.board.full_rows().is_empty());
             }
-            assert_eq!(game.next_queue.len() as u32, settings.next_count);
+            assert_eq!(game.next_queue.len() as u32, game.settings.next_count);
             assert_eq!(game.snapshot().board.len(), BOARD_WIDTH * VISIBLE_HEIGHT);
             if game.phase == Phase::Over {
                 break;
@@ -1498,7 +1516,9 @@ fn recorded(mode: GameMode, settings: &Settings) -> Vec<(BoardSnapshot, u32, Opt
 fn settings_only_have_an_effect_on_the_modes_that_offer_them() {
     let modes = GameMode::ALL.map(|mode| (mode, Setting::for_mode(mode).concat()));
     let solo = modes.iter().filter(|(mode, _)| *mode != GameMode::Versus);
-    let everywhere = |setting| solo.clone().all(|(_, offered)| offered.contains(setting));
+    // Except for Classic, where next to nothing is up for choice.
+    let modern = solo.clone().filter(|(mode, _)| *mode != GameMode::Classic);
+    let everywhere = |setting| modern.clone().all(|(_, offered)| offered.contains(setting));
     for (mode, offered) in solo.clone() {
         let standard = recorded(*mode, &Settings::default());
         for setting in solo.clone().flat_map(|(_, offered)| offered) {
@@ -1519,10 +1539,14 @@ fn every_mode_goes_on_after_a_line_clear() {
     for mode in GameMode::ALL {
         let mut run = Run::new(mode, no_anim());
         run.clear(4);
-        run.wait(ENTRY_MS);
-        // A new piece takes a full second for its first row.
-        let spawn = Piece::new(run.game.current.kind);
-        run.wait(999);
+        // How long it takes until the next piece is there, and then for its first row.
+        let (entry_ms, row_ms) = match mode {
+            GameMode::Classic => (475, 799),
+            _ => (ENTRY_MS, 1000),
+        };
+        run.wait(entry_ms);
+        let spawn = mode.new_piece(run.game.current.kind);
+        run.wait(row_ms - 1);
         assert_eq!(
             (&run.game.phase, run.game.current),
             (&Phase::Falling, spawn)
@@ -1530,7 +1554,7 @@ fn every_mode_goes_on_after_a_line_clear() {
         run.wait(1);
         assert_eq!(run.game.current.row, spawn.row + 1, "{mode:?}");
         let (action, age) = run.game.last_action().unwrap();
-        assert_eq!((action.lines, age), (4, ms(ENTRY_MS + 1000)));
+        assert_eq!((action.lines, age), (4, ms(entry_ms + row_ms)));
     }
 }
 

@@ -11,7 +11,7 @@ use std::time::Duration;
 use super::board::Field;
 use super::letters::Font;
 use super::panel::Tone;
-use crate::game::{BOARD_WIDTH, HardDrop, VISIBLE_HEIGHT};
+use crate::game::{BOARD_WIDTH, HardDrop, Piece, VISIBLE_HEIGHT};
 
 /// What a text is written with.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -109,7 +109,7 @@ pub trait Surface {
 
     /// Draws a piece whose blocks begin there and have this many pixels in every direction. It is grey
     /// if it cannot be used at the moment.
-    fn piece(&mut self, place: (i32, i32), block: i32, kind: usize, is_usable: bool);
+    fn piece(&mut self, place: (i32, i32), block: i32, piece: &Piece, is_usable: bool);
 
     /// Tells where pieces come and go, whatever they look like.
     fn reserve(&mut self, _corner: (i32, i32), _size: (i32, i32)) {}
@@ -133,6 +133,18 @@ pub trait Surface {
     /// How much of a change can be seen, from 0 to 1, that has happened this long ago.
     fn progress(&mut self, _age: Duration) -> f32 {
         1.0
+    }
+
+    /// Fills a rectangle.
+    fn bar(&mut self, (x, y): (i32, i32), (width, height): (i32, i32), ink: Ink) {
+        let is_filled = |line: i32| (y..y + height).contains(&line);
+        for row in y.div_euclid(2)..(y + height + 1).div_euclid(2) {
+            let [upper, lower] = [2 * row, 2 * row + 1].map(is_filled);
+            let parts = 3 * usize::from(upper) + 12 * usize::from(lower);
+            for x in x..x + width {
+                self.quarters(x, row, parts, ink);
+            }
+        }
     }
 
     /// Shows garbage that is on its way as a bar whose lower left corner is there, with a block for
