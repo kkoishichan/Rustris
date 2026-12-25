@@ -3,7 +3,7 @@
 use super::Act;
 use super::brush::Brush;
 use super::motion::Phase;
-use super::scenery::{Landscape, Sun, glare, horizon};
+use super::scenery::{Landscape, Site, Sun, glare, horizon, opposite};
 use super::{hole, solo, title};
 use crate::game::GameMode;
 use crate::render::MainMenu;
@@ -37,10 +37,27 @@ pub fn landscape(about: &MainMenu, size: (i32, i32)) -> Landscape {
     if mode == GameMode::Challenge {
         make_room_for_palace(&mut sun, horizon, size);
     }
-    Landscape {
+    let mut landscape = Landscape {
         horizon,
         ..Landscape::new(mode, level, sun, size)
+    };
+    if mode == GameMode::Classic {
+        let scale = scale_for(size);
+        let title = room.title..room.title + title::height(scale);
+        // Everything is in the middle, so it ends as far from the right edge as it begins from the left
+        // one.
+        let edge = |row| {
+            let start = if title.contains(&row) {
+                (size.0 - title::width(scale)) / 2
+            } else {
+                room.left_edge(about, size.0, row)?
+            };
+            Some(size.0 - start)
+        };
+        let best = opposite(&sun, size.0);
+        landscape.winter.cathedral = Site::beside((size.0, horizon), best, edge);
     }
+    landscape
 }
 
 /// The hole is on the left of the mode as well, but it hovers above the sea.
@@ -105,28 +122,62 @@ pub fn draw_behind(brush: &mut Brush, act: &Phase<Act>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::fancy::outline::Outline;
+    use crate::render::fancy::scenery::Place;
     use crate::render::fancy::tests::home;
+    use crate::render::{Panel, Screen};
+
+    const SIZES: [(i32, i32); 6] = [
+        (80, 48),
+        (100, 68),
+        (125, 126),
+        (160, 100),
+        (200, 120),
+        (251, 126),
+    ];
+
+    fn place_of_title(size: (i32, i32)) -> Place {
+        let scale = scale_for(size);
+        let [width, height] = [title::width(scale), title::height(scale)];
+        let left = (size.0 - width) / 2;
+        ((left, Room::new(size).title), (width, height))
+    }
 
     /// Both are red.
     #[test]
     fn the_moon_is_never_behind_the_title() {
-        for size in [
-            (80, 48),
-            (100, 68),
-            (125, 126),
-            (160, 100),
-            (200, 120),
-            (251, 126),
-        ] {
+        for size in SIZES {
             let landscape = landscape(&home(GameMode::Challenge), size);
             let picture = landscape.paint(size, 0, &[]).picture;
-            let (scale, top) = (scale_for(size), Room::new(size).title);
-            let left = (size.0 - title::width(scale)) / 2;
-            for y in top..top + title::height(scale) {
+            let ((left, top), (_, height)) = place_of_title(size);
+            for y in top..top + height {
                 let mut colors = (left..size.0).map(|x| picture.color_at(x, y));
                 let is_free = colors.all(|color| color != Some(landscape.look.sun));
                 assert!(is_free, "{y} in {size:?}");
             }
+        }
+    }
+
+    /// So nothing of it has to get lost in the haze.
+    #[test]
+    fn the_cathedral_is_never_behind_words() {
+        for size in SIZES {
+            let about = MainMenu {
+                objective: "The rules of 1989",
+                best: "Best 112,480",
+                ..home(GameMode::Classic)
+            };
+            let Landscape {
+                horizon, winter, ..
+            } = landscape(&about, size);
+            let menu = Panel::new("").item((), "Classic");
+            let mut words = Outline::of(&Screen::Main(about, menu.at(())), size).places;
+            words.push(place_of_title(size));
+            // What is below the horizon can only be in front of its image.
+            words.retain(|((_, y), _)| *y < horizon);
+            assert!(words.len() > 1, "{size:?}");
+            let site = winter.cathedral;
+            assert_eq!(site.behind(horizon, &words), site, "{size:?}");
         }
     }
 }

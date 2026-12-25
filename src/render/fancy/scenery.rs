@@ -3,6 +3,8 @@
 //! All of it consists of areas with a single colour. When something moves, only their edges change, so
 //! that even a slow terminal can keep up.
 
+mod aurora;
+mod cathedral;
 mod city;
 mod fleet;
 mod garden;
@@ -13,17 +15,23 @@ mod oasis;
 mod palace;
 mod path;
 mod river;
+mod rocket;
 mod sea;
 mod space;
+mod winter;
 
 use super::color::Rgb;
-use super::look::{Look, PAPER};
+use super::look::{Look, PAPER, northern_lights};
 use super::motion::wave;
 use super::picture::Picture;
 use crate::game::GameMode;
 use crate::render::noise::{noise, pick};
+pub use cathedral::Site;
 use garden::PETALS;
+pub use rocket::FLIGHT_STEPS;
 use space::Space;
+use winter::Winter;
+pub use winter::opposite;
 
 /// Steps of these sizes, without whole numbers, spread any number of things evenly over a plane.
 const SPREAD: [f32; 2] = [0.754_877_7, 0.569_840_3];
@@ -105,7 +113,8 @@ pub struct Landscape {
     pub look: Look,
     /// How much light it has lost, from 0 to 1.
     pub dimmed: f32,
-    /// How red the sun gets on its way down, from 0 to 1. Words can be in front of it there.
+    /// How red the sun gets on its way down, from 0 to 1. Words can be in front of it there. If it is
+    /// the moon, it is how much of its light gets lost in thin clouds, no matter where it is.
     pub haze: f32,
     pub sun: Sun,
     /// The first row of pixels below the sky. The higher it is, the smaller is everything in front of
@@ -122,6 +131,8 @@ pub struct Landscape {
     pub lights: usize,
     /// What there is around the black hole.
     pub space: Space,
+    /// What there is by the frozen river.
+    pub winter: Winter,
 }
 
 impl Landscape {
@@ -133,6 +144,7 @@ impl Landscape {
             // In front of the palace, windows are the only lights.
             GameMode::Sprint | GameMode::Ultra | GameMode::Zen | GameMode::Challenge => 0,
         };
+        let horizon = horizon(height);
         Self {
             place,
             level,
@@ -140,7 +152,7 @@ impl Landscape {
             dimmed: 0.0,
             haze: 0.0,
             sun,
-            horizon: horizon(height),
+            horizon,
             is_eclipsed: false,
             stars: stars as usize,
             bloom: 1.0,
@@ -148,6 +160,7 @@ impl Landscape {
             windows: [12, 12],
             lights: 7,
             space: Space::new(width, &sun),
+            winter: Winter::new((width, horizon), &sun),
         }
     }
 
@@ -167,7 +180,6 @@ impl Landscape {
         let mut view = View {
             picture: Picture::new(width, sky(self, (width, height), rings)),
             look,
-            haze: self.haze,
             sun: self.sun,
             unit: self.horizon as f32 / (HORIZON * HEIGHT),
             width,
@@ -180,19 +192,29 @@ impl Landscape {
         if is_hole {
             view.space(self, tick, rings);
         }
+        if self.place == GameMode::Classic {
+            // They come from behind the horizon beside the cathedral.
+            let Site { x, height, .. } = self.winter.cathedral;
+            let start = x - (1.64 * height) as i32;
+            view.aurora(start, northern_lights(self.level), self.winter.lights, tick);
+        }
         let sky: Vec<_> = stars.iter().map(|star| view.color_of(star)).collect();
         if !is_hole {
-            view.disc(self.is_eclipsed);
+            view.disc(self.is_eclipsed, |y| sunlight(self, y, height));
+        }
+        if self.place == GameMode::Classic && !self.is_eclipsed {
+            view.seas();
         }
         if matches!(self.place, GameMode::Marathon | GameMode::Ultra) && !self.is_eclipsed {
             view.clouds(tick / 3);
         }
         let mut lights = Vec::new();
         match self.place {
-            GameMode::Marathon | GameMode::Classic => view.mountains(),
+            GameMode::Marathon => view.mountains(),
             GameMode::Sprint => view.oasis(),
             GameMode::Ultra => view.sea(),
             GameMode::Endless => {}
+            GameMode::Classic => lights = view.winter(self),
             GameMode::Zen => view.garden(self.bloom, self.petals, tick),
             GameMode::Challenge => lights = view.palace(self.lights),
             GameMode::Versus => lights = view.city(self.windows),
@@ -287,19 +309,19 @@ impl Painting {
 }
 
 /// What the light of the sun looks like in a row of pixels: the lower it is, the redder it gets.
-fn sunlight(look: &Look, haze: f32, y: i32, height: i32) -> Rgb {
-    let low = ((y as f32 / height as f32 - 0.26) / 0.14).clamp(0.0, 1.0);
+fn sunlight(landscape: &Landscape, y: i32, height: i32) -> Rgb {
+    let Landscape { look, haze, .. } = landscape;
+    let low = match landscape.place {
+        GameMode::Classic => 1.0,
+        _ => ((y as f32 / height as f32 - 0.26) / 0.14).clamp(0.0, 1.0),
+    };
     look.sun.mix(look.glow, haze * (5.0 * low).round() / 5.0)
 }
 
 /// The pixels of a sky, in which the sun has a halo of flat rings.
 fn sky(landscape: &Landscape, (width, height): (i32, i32), rings: &[Ring]) -> Vec<Rgb> {
     let Landscape {
-        look,
-        sun,
-        horizon,
-        haze,
-        ..
+        look, sun, horizon, ..
     } = landscape;
     let outer = RING_NIGHTS.map(|part| look.glow.mix(look.night, part));
     let edges = RINGS.map(|part| part * *horizon as f32 / HORIZON);
@@ -307,7 +329,7 @@ fn sky(landscape: &Landscape, (width, height): (i32, i32), rings: &[Ring]) -> Ve
     let color = |(x, y)| {
         let distance = sun.distance(x, y) - sun.radius as f32;
         let tone = match edges.iter().filter(|edge| distance > **edge).count() {
-            0 => look.glow.mix(sunlight(look, *haze, y, height), 0.3),
+            0 => look.glow.mix(sunlight(landscape, y, height), 0.3),
             1 => look.glow,
             ring => outer[ring - 2],
         };
@@ -346,7 +368,6 @@ struct View {
     horizon: i32,
     /// Where the waves on the water are.
     wave: f32,
-    haze: f32,
 }
 
 impl View {
@@ -384,8 +405,8 @@ impl View {
         stars.filter(is_far).collect()
     }
 
-    /// While the game is paused, the sun is eclipsed.
-    fn disc(&mut self, is_eclipsed: bool) {
+    /// While the game is paused, the sun is eclipsed. `light` tells its colour in a row of pixels.
+    fn disc(&mut self, is_eclipsed: bool, light: impl Fn(i32) -> Rgb) {
         let Sun {
             x: left,
             y: top,
@@ -394,7 +415,7 @@ impl View {
         let size = radius as f32;
         let shadow = self.look.night.mix(self.look.ink, 0.6);
         for y in top - radius..top + radius {
-            let light = sunlight(&self.look, self.haze, y, self.height);
+            let light = light(y);
             for x in left - radius..left + radius {
                 let [dx, dy] = self.sun.offset(x, y);
                 if dx.hypot(dy) < size {
@@ -402,6 +423,32 @@ impl View {
                     let is_dark = is_eclipsed && !is_rim;
                     self.picture.dot(x, y, if is_dark { shadow } else { light });
                 }
+            }
+        }
+    }
+
+    /// The dark spots on the moon.
+    fn seas(&mut self) {
+        // Where the middle of each of them is and how far it reaches, as a part of the radius.
+        const SEAS: [[f32; 3]; 8] = [
+            [-0.3, -0.42, 0.3],
+            [-0.58, 0.0, 0.26],
+            [-0.32, 0.3, 0.2],
+            [0.2, -0.36, 0.18],
+            [0.38, -0.08, 0.2],
+            [0.6, 0.12, 0.14],
+            [0.36, 0.26, 0.11],
+            [0.68, -0.34, 0.09],
+        ];
+        let Sun { x, y, radius } = self.sun;
+        let tone = self.look.glow;
+        for (y, x) in
+            (y - radius..y + radius).flat_map(|y| (x - radius..x + radius).map(move |x| (y, x)))
+        {
+            let [dx, dy] = self.sun.offset(x, y).map(|way| way / radius as f32);
+            let is_dark = |[x, y, reach]: &[f32; 3]| (dx - x).hypot(dy - y) < *reach;
+            if SEAS.iter().any(is_dark) {
+                self.picture.blend(x, y, tone, 0.2);
             }
         }
     }

@@ -5,7 +5,7 @@ use super::brush::Brush;
 use super::hole;
 use super::look::{BLOSSOM, piece_color};
 use super::motion::{Clock, Phase};
-use super::scenery::{Landscape, Ring, Sun, horizon};
+use super::scenery::{Landscape, Ring, Site, Sun, horizon, opposite};
 use crate::game::{BOARD_WIDTH, EMPTY, Game, GameMode, Progress, VISIBLE_HEIGHT};
 use crate::render::noise::noise;
 use crate::render::pages::solo::Room;
@@ -16,6 +16,9 @@ use crate::render::{Ending, SoloState};
 const DIMMED: [f32; 2] = [0.4, 0.47];
 /// The same in space, where it is dark anyway. Glowing gas would look like dust without its light.
 const DIMMED_SPACE: f32 = 0.12;
+const DIMMED_WINTER: f32 = 0.28;
+/// How much of the moon gets lost behind thin clouds if there is something to read in front of it.
+const VEIL: f32 = 0.5;
 /// How far above the sea the middle of a black hole is, as a multiple of its radius.
 pub const ABOVE_SEA: f32 = 1.85;
 /// How strong its light and the one of the lanterns are when the game has been lost, and after a
@@ -38,8 +41,20 @@ const FLIGHT_STEPS: i32 = 40;
 
 /// On the left of whatever is in the middle of a window.
 pub fn sun(mode: GameMode, size: (i32, i32), height: f32) -> Sun {
-    let radius = (0.12 * size.1 as f32).round() as i32;
-    let x = (size.0 - 21 * Room::new(size, mode).block) / 4;
+    let room = Room::new(size, mode);
+    let x = (size.0 - 21 * room.block) / 4;
+    let radius = |part: f32| (part * size.1 as f32).round() as i32;
+    let (x, radius) = match mode {
+        GameMode::Classic => {
+            // A moon in a clear sky looks smaller than a sun that is low. Where it can, it goes out of
+            // the way of the counts and of the number above them.
+            let radius = radius(0.085);
+            let [lines, counts, ..] = room.sides_of_console().map(|((x, _), _)| x);
+            let free = lines.min(counts) - radius - 1;
+            (x.min(free).max(radius / 3), radius)
+        }
+        _ => (x, radius(0.12)),
+    };
     Sun::new(x, horizon(size.1), radius, height)
 }
 
@@ -108,6 +123,33 @@ pub fn landscape(game: &Game, state: &SoloState, size: (i32, i32)) -> Landscape 
                 Some(Ending::Record) => BLAZE,
                 _ => [space.heat, space.flame],
             };
+        }
+        GameMode::Classic => {
+            landscape.dimmed = DIMMED_WINTER;
+            let words = room.sides_of_console();
+            // Then the moon is behind them.
+            let is_free = words[0].0.0.min(words[1].0.0) > sun.x + sun.radius;
+            landscape.haze = if is_free { 0.0 } else { VEIL };
+            let winter = &mut landscape.winter;
+            winter.rocket.points = game.score;
+            winter.lights = match ending(state) {
+                Some(Ending::Lost) => 0.45,
+                Some(Ending::Record) => 1.3,
+                _ => 1.0,
+            };
+            // It is never behind the board or the next piece.
+            let [.., name, next, _] = words;
+            let edge = |row| {
+                let is_beside = (name.0.1..next.0.1 + next.1.1).contains(&row);
+                Some(if is_beside {
+                    next.0.0 + next.1.0.max(name.1.0)
+                } else {
+                    room.x + room.width()
+                })
+            };
+            let window = (size.0, landscape.horizon);
+            winter.cathedral = Site::beside(window, opposite(&sun, size.0), edge);
+            winter.give_way(window.1, &words);
         }
         GameMode::Zen => landscape.bloom = (0.3 + 0.007 * game.lines as f32).min(1.0),
         _ => {}
@@ -294,6 +336,35 @@ mod tests {
             assert!(radii.is_sorted(), "{radii:?} in {size:?}");
             assert_eq!(radii[19], radii[20]);
         }
+    }
+
+    /// It is the brightest of all lights in a clear night, and there are a lot of numbers on the left.
+    #[test]
+    fn the_moon_goes_out_of_the_way_of_numbers() {
+        let mut game = Game::new(GameMode::Classic, &Settings::default());
+        for size in [(251, 126), (190, 96), (160, 100), (125, 62), (100, 68)] {
+            let [lines, counts, ..] = Room::new(size, game.mode).sides_of_console();
+            for count in 0..10 {
+                game.lines = count;
+                let Landscape { sun, haze, .. } = landscape(&game, &PLAYING, size);
+                assert!(sun.x + sun.radius < lines.0.0.min(counts.0.0), "{size:?}");
+                assert_eq!(haze, 0.0);
+            }
+        }
+        // Where it cannot, there are clouds in front of it.
+        assert_eq!(landscape(&game, &PLAYING, (84, 126)).haze, VEIL);
+    }
+
+    #[test]
+    fn northern_lights_show_how_a_game_has_ended() {
+        let menu = Panel::new("").item((), "Menu");
+        let game = Game::new(GameMode::Classic, &Settings::default());
+        let lights = |state| landscape(&game, &state, (251, 126)).winter.lights;
+        let [lost, record] = [Ending::Lost, Ending::Record].map(|ending| {
+            let menu = menu.at(());
+            lights(SoloState::Over { ending, menu })
+        });
+        assert!(lost < lights(PLAYING) && lights(PLAYING) < record);
     }
 
     #[test]

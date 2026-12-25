@@ -28,7 +28,7 @@ use brush::Brush;
 use motion::{Clock, Phase};
 use outline::Outline;
 use picture::Glass;
-use scenery::{Landscape, Painting, Ring};
+use scenery::{FLIGHT_STEPS, Landscape, Painting, Ring};
 
 /// Columns and rows of the smallest window that has enough room.
 pub const MIN_SIZE: (usize, usize) = (80, 24);
@@ -108,6 +108,16 @@ impl Fancy {
         if landscape.place == GameMode::Endless {
             let Outline { places, boards, .. } = Outline::of(screen, size);
             (landscape.space.in_front, landscape.space.boards) = (places, boards);
+        }
+        // Something is called out from time to time while somebody plays. Nothing should change because
+        // of it.
+        if landscape.place == GameMode::Classic && !screen.is_playing() {
+            let words = Outline::of(screen, size).places;
+            landscape.winter.give_way(landscape.horizon, &words);
+        }
+        if landscape.place == GameMode::Classic && current == Act::SoloOver {
+            let step = clock.step(act.age(now), FLIGHT_STEPS);
+            landscape.winter.rocket.flight = Some(step.unwrap_or(FLIGHT_STEPS));
         }
         let rings = match screen {
             Screen::Solo(game, SoloState::Playing { .. }) => solo::rings(game, &mut clock),

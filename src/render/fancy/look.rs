@@ -114,6 +114,10 @@ fn between<T>(table: &[T], place: f32) -> (&T, &T, f32) {
     (&table[step], &table[step + 1], place - step as f32)
 }
 
+pub fn northern_lights(level: u32) -> [Rgb; 2] {
+    NORTHERN_LIGHTS[level as usize % NORTHERN_LIGHTS.len()]
+}
+
 pub fn piece_color(kind: usize) -> Rgb {
     PIECES.get(kind).copied().unwrap_or(STONE)
 }
@@ -166,8 +170,33 @@ const SPACE: [Look; 4] = [
     Look::hex([0xffd0dc, 0x5c2090, 0x090726, 0x2c185e, 0x070510]),
     Look::hex([0xe4f6ff, 0x1c3f94, 0x030c1c, 0x0a3358, 0x02070f]),
 ];
-/// Snow under a clear night sky.
-const WINTER: Look = Look::hex([0xf2fbff, 0x4a86b8, 0x0b2140, 0x24507a, 0x050d1a]);
+/// A clear winter night, in which the moon shines on the snow.
+const WINTER: [Look; 10] = [
+    Look::hex([0xeef5ff, 0x354e6c, 0x0b1a38, 0x53637c, 0x050a18]),
+    Look::hex([0xf2f7f0, 0x40544e, 0x0a1c30, 0x57666b, 0x040b16]),
+    Look::hex([0xf6f0ff, 0x504266, 0x14163a, 0x615c7b, 0x080919]),
+    Look::hex([0xeef7fa, 0x36525e, 0x0a1a3a, 0x536577, 0x040a18]),
+    Look::hex([0xf2f7fa, 0x39525e, 0x101934, 0x576475, 0x070a17]),
+    Look::hex([0xf0f2ff, 0x3a3e6d, 0x0f163a, 0x575c7d, 0x060919]),
+    Look::hex([0xf2f4fa, 0x424b62, 0x111a34, 0x5b6276, 0x070a17]),
+    Look::hex([0xf6f1fa, 0x463453, 0x14153a, 0x5e5874, 0x080818]),
+    Look::hex([0xf4f3ff, 0x4c3c55, 0x0e183c, 0x5d5c76, 0x060a19]),
+    Look::hex([0xfaf4f0, 0x51464d, 0x151734, 0x635f6d, 0x080917]),
+];
+/// The northern lights in it: their lower edge, and what is above that. As on the console, every level
+/// has two colours of its own, and they come again after ten levels.
+const NORTHERN_LIGHTS: [[Rgb; 2]; WINTER.len()] = [
+    [Rgb::hex(0x7fd4ff), Rgb::hex(0x2f6bff)],
+    [Rgb::hex(0xc8f070), Rgb::hex(0x2fae5a)],
+    [Rgb::hex(0xff9fd2), Rgb::hex(0xc23bb0)],
+    [Rgb::hex(0x8ff0a0), Rgb::hex(0x2f7ae0)],
+    [Rgb::hex(0x7ff0c0), Rgb::hex(0xd0345c)],
+    [Rgb::hex(0x8a86ff), Rgb::hex(0x5fe8b8)],
+    [Rgb::hex(0xb8c4d8), Rgb::hex(0xc8404a)],
+    [Rgb::hex(0xc04a5c), Rgb::hex(0x7a48d0)],
+    [Rgb::hex(0xff6a5c), Rgb::hex(0x3f6ae8)],
+    [Rgb::hex(0xffb05a), Rgb::hex(0xe0483c)],
+];
 /// A garden in the light of the moon.
 const GARDEN: Look = Look::hex([0xfff4d8, 0x7fae92, 0x123a3a, 0x1b4a44, 0x06171a]);
 /// The palace of a king who lives in a mountain.
@@ -191,7 +220,7 @@ impl Look {
         match mode {
             GameMode::Marathon => Self::at_level(level),
             GameMode::Endless => Self::in_space(hole::nearness(level)),
-            GameMode::Classic => WINTER,
+            GameMode::Classic => WINTER[level as usize % WINTER.len()],
             GameMode::Sprint => DESERT,
             GameMode::Ultra => SEA,
             GameMode::Zen => GARDEN,

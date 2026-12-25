@@ -8,6 +8,13 @@ pub fn noise(seed: u32, place: usize) -> f32 {
     (n >> 40) as f32 / (1 << 24) as f32
 }
 
+/// The same between whole numbers, on a line without corners.
+pub fn smooth(seed: u32, place: f32) -> f32 {
+    let (from, part) = (place.floor(), place - place.floor());
+    let [low, high] = [from, from + 1.0].map(|place| noise(seed, place as i64 as usize));
+    low + (high - low) * part * part * (3.0 - 2.0 * part)
+}
+
 /// One of the numbers below `count` in the same way.
 pub fn pick(seed: u32, place: usize, count: usize) -> usize {
     (noise(seed, place) * count as f32) as usize
@@ -16,6 +23,17 @@ pub fn pick(seed: u32, place: usize, count: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn there_are_no_steps_between_whole_numbers() {
+        for place in [-3, 0, 7] {
+            let [left, there, right] =
+                [-0.001, 0.0, 0.001].map(|way| smooth(1, place as f32 + way));
+            assert_eq!(there, noise(1, place as usize));
+            assert!((left - there).abs() < 0.001 && (right - there).abs() < 0.001);
+        }
+        assert_eq!(smooth(1, 7.5), (noise(1, 7) + noise(1, 8)) / 2.0);
+    }
 
     #[test]
     fn noise_is_spread_evenly() {

@@ -183,6 +183,32 @@ impl Room {
         Some(self.sides[0] - width)
     }
 
+    /// What is on both sides of the board all the time by the rules of the console, and in the end what
+    /// is called out there: corners and sizes.
+    pub fn sides_of_console(&self) -> [((i32, i32), (i32, i32)); 5] {
+        let (font, next, stage) = (self.font, self.next(), self.stage());
+        let [left, right] = self.sides;
+        let block = piece_block(self.block);
+        let number = match self.others {
+            Others::Stacked => font.width("Lines"),
+            _ => font.width("Lines 149"),
+        };
+        let counts = 4 * COUNTED_BLOCK + space(font) + font.width("49");
+        [
+            (
+                (left - number, self.number.0),
+                (number, self.y - self.number.0),
+            ),
+            ((left - counts, self.y), (counts, self.floor() - self.y)),
+            ((right, self.y), (font.width("Next"), font.height())),
+            ((right, self.y + next.head()), (4 * block, 2 * block)),
+            (
+                (right, stage.place.1),
+                (font.width("Double +300"), font.height()),
+            ),
+        ]
+    }
+
     /// Where something is called out if there is no room beside the board. Where the window ends, there
     /// is only one line for that and for the keys.
     fn line_below(&self) -> i32 {
@@ -260,6 +286,9 @@ impl Room {
 pub const fn piece_distance(block: i32) -> i32 {
     3 * block
 }
+
+/// Pieces that are only counted are smaller than the next one, which matters more.
+const COUNTED_BLOCK: i32 = 2;
 
 /// How many pixels the blocks of a piece have that is not on a board.
 pub fn piece_block(block: i32) -> i32 {
@@ -525,8 +554,7 @@ fn draw_queues(u: &mut dyn Surface, room: &Room, game: &Game) {
 /// How many pieces of each kind have come in, spread over the height of the board. The console keeps
 /// count of that as well.
 fn draw_counts(u: &mut dyn Surface, room: &Room, game: &Game) {
-    /// They are smaller than the next piece, which matters more.
-    const BLOCK: i32 = 2;
+    const BLOCK: i32 = COUNTED_BLOCK;
     if game.mode != GameMode::Classic || room.is_narrow() {
         return;
     }
