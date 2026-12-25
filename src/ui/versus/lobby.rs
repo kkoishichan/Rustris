@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::KeyCode;
 
 use super::prompt::{self, Address};
-use super::{CALM_POLL_INTERVAL, Exit, Failure, duel, message, wait_for};
+use super::{CALM_POLL_INTERVAL, Exit, Failure, POLL_INTERVAL, duel, message, wait_for};
 use crate::audio::Sfx;
 use crate::game::Settings;
 use crate::net::{self, Connecting, Connection, Handshake, Listener, NetError};
@@ -19,7 +19,7 @@ const JOIN_TITLE: &str = "JOIN GAME";
 /// How long a peer may take to introduce itself. Anything can connect to an open port.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How many may do so at the same time. Beyond that, the one who has taken longest has to go. A friend
-/// needs a third of a second, so this leaves room for hundreds of others in every second.
+/// needs less than a tenth of a second, so this leaves room for a thousand others in every second.
 const MAX_GUESTS: usize = 128;
 
 pub fn host(
@@ -101,7 +101,13 @@ fn wait_for_client(
         };
         let screen = Screen::Lobby(lobby, page.at(stays));
         console.show_news(&screen, (stays, error.clone()), &mut last_view)?;
-        let answer = console.listen(&page, &mut stays, CALM_POLL_INTERVAL)?;
+        // A friend has to be through before strangers have taken every place.
+        let interval = if guests.is_empty() {
+            CALM_POLL_INTERVAL
+        } else {
+            POLL_INTERVAL
+        };
+        let answer = console.listen(&page, &mut stays, interval)?;
         if let Some((KeyCode::Esc, _) | (KeyCode::Enter, false)) = answer {
             console.audio.play(Sfx::MenuBack);
             return Ok(None);
