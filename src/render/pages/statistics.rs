@@ -214,7 +214,7 @@ impl Way {
             // The title of the page is among everything else. There is as much air at the edges of the
             // window as on other pages.
             Head::Side => Place {
-                y: sheet.title.0..window - sheet.title.0,
+                y: sheet.top..window - sheet.top,
                 ..sheet.place.clone()
             },
             // Nothing is below it that would have to be far away.
@@ -405,14 +405,13 @@ fn draw_results(
 fn divide(size: (i32, i32)) -> Option<(Sheet, i32, Way)> {
     const GRIDS: [(i32, i32); 5] = [(4, 1), (2, 2), (2, 1), (1, 2), (1, 1)];
     let sheets = Sheet::all(size, [&Note::default(), &Note::default()]);
-    let kinds = [Font::Small, Font::Plain].into_iter();
     // A page that is not quite in the middle is still better than another font.
-    let kinds = kinds.flat_map(|font| [false, true].map(|may_be_higher| (font, may_be_higher)));
+    let kinds = Sheet::kinds(&sheets)
+        .flat_map(|sheets| [false, true].map(|may_be_higher| (sheets, may_be_higher)));
     let kinds = kinds.flat_map(|kind| GRIDS.map(|grid| (kind, grid)));
-    let ways = kinds.flat_map(|((font, may_be_higher), grid)| {
-        let sheets = sheets.iter().filter(move |sheet| sheet.font == font);
-        sheets.flat_map(move |sheet| {
-            let ways = Way::all(size.0, font, grid);
+    let ways = kinds.flat_map(|((sheets, may_be_higher), grid)| {
+        sheets.iter().flat_map(move |sheet| {
+            let ways = Way::all(size.0, sheet.font, grid);
             ways.map(move |way| (sheet, way.top(sheet, size, may_be_higher), way))
         })
     });

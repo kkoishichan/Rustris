@@ -98,7 +98,10 @@ impl Place {
 struct Sheet {
     /// For everything but the title.
     font: Font,
-    title: (i32, Font),
+    /// What the title is written in, if there is room for it.
+    title: Option<Font>,
+    /// How far the page is from the upper and from the lower edge of the window.
+    top: i32,
     /// What is free for whatever the page is about.
     place: Place,
     /// Where the notes begin, and what is in each of their lines.
@@ -111,44 +114,60 @@ impl Sheet {
     /// The ways to divide a window of this size, the most beautiful one first.
     fn all(size: (i32, i32), notes: [&Note; 2]) -> Vec<Self> {
         /// The title, everything else, and how far the place has to be away from what is below it.
-        const WAYS: [([Font; 2], i32); 7] = [
-            ([Font::Large, Font::Small], 8),
-            ([Font::Large, Font::Small], 4),
-            ([Font::Small, Font::Small], 4),
-            ([Font::Small, Font::Small], 2),
-            ([Font::Small, Font::Small], 0),
-            ([Font::Small, Font::Plain], 0),
-            ([Font::Plain, Font::Plain], 0),
+        const WAYS: [((Option<Font>, Font), i32); 8] = [
+            ((Some(Font::Large), Font::Small), 8),
+            ((Some(Font::Large), Font::Small), 4),
+            ((Some(Font::Small), Font::Small), 4),
+            ((Some(Font::Small), Font::Small), 2),
+            ((Some(Font::Small), Font::Small), 0),
+            // Whoever has come here knows what page this is.
+            ((None, Font::Small), 0),
+            ((Some(Font::Small), Font::Plain), 0),
+            ((Some(Font::Plain), Font::Plain), 0),
         ];
         let short = notes.map(Note::shortened);
-        let ways = WAYS.iter().map(|&(fonts, margin)| {
+        // Below it are the numbers of a game during a break, and somebody has to say that it is one.
+        let needs_title = !notes[0].is_empty();
+        let ways = WAYS.iter();
+        let ways = ways.filter(|((title, _), _)| title.is_some() || !needs_title);
+        let ways = ways.map(|&(fonts, margin)| {
             // Only what matters most is said before there are smaller letters.
-            let is_tight = fonts[1] != Font::Plain && margin == 0;
+            let is_tight = fonts.1 != Font::Plain && margin == 0;
             let notes = if is_tight { short.each_ref() } else { notes };
             (fonts, margin, notes)
         });
-        let ways = ways.filter(|([_, font], _, notes)| {
+        let ways = ways.filter(|((_, font), _, notes)| {
             *font == Font::Plain || notes.iter().all(|note| note.fits(*font, size.0))
         });
         let sheets = ways.map(|(fonts, margin, notes)| Self::new(size, fonts, margin, notes));
         sheets.collect()
     }
 
+    /// Those that only differ in how much room there is between everything are together. A page tries
+    /// whatever else it can do with these before it goes without its title or takes another font.
+    fn kinds(sheets: &[Self]) -> impl Iterator<Item = &[Self]> {
+        sheets.chunk_by(|one, other| {
+            one.font == other.font && one.title.is_some() == other.title.is_some()
+        })
+    }
+
     fn new(
         (width, height): (i32, i32),
-        [title, font]: [Font; 2],
+        (title, font): (Option<Font>, Font),
         margin: i32,
         notes: [&Note; 2],
     ) -> Self {
         // Where the title begins, and how far it is from there to what is below it.
         let (top, above) = match title {
-            Font::Plain => (0, 2),
+            Some(Font::Plain) => (0, 2),
             // Where there is little room, it is as high as possible.
-            Font::Small if margin < 4 => (2, 4),
-            Font::Small => (height / 28 * 2, 4),
-            Font::Large => ((height / 14 * 2 - 10).max(2), 8),
+            Some(Font::Small) if margin < 4 => (2, 4),
+            Some(Font::Small) => (height / 28 * 2, 4),
+            Some(Font::Large) => ((height / 14 * 2 - 10).max(2), 8),
+            // The pane around the first line begins above its words.
+            None => (2, 2),
         };
-        let title_end = top + title.height();
+        let title_end = top + title.map_or(0, Font::height);
         // With some air at the edges of the window, and as much of it at the bottom as at the top.
         let air = if font == Font::Plain { 1 } else { 2 };
         let bottom = height - top;
@@ -162,7 +181,8 @@ impl Sheet {
         let [about, note] = rows;
         Self {
             font,
-            title: (top, title),
+            title,
+            top,
             place: Place {
                 x: air..width - air,
                 y: title_end + heights[0] + above..bottom - heights[1] - margin,
@@ -176,9 +196,10 @@ impl Sheet {
     }
 
     fn draw(&self, u: &mut dyn Surface, menu: Menu) {
-        let (y, font) = self.title;
-        let (width, _) = u.size();
-        write_title(u, (0, y), width, font, menu);
+        if let Some(font) = self.title {
+            let (width, _) = u.size();
+            write_title(u, (0, self.top), width, font, menu);
+        }
         for (y, rows) in &self.notes {
             menu::write_rows(u, *y, rows, self.font);
         }

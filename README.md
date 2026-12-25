@@ -42,7 +42,7 @@ Everything is drawn with `█` and with halves and quarters of it: blocks, lands
 | Windows Terminal | Settings > Profile > Appearance |
 | iTerm2 | Profiles > Text > Character/Line spacing: 100% |
 
-The window should have at least 80 columns and 24 rows. A smaller one, down to 34 columns and 23 rows, is good enough for a game, but there is no [fancy style](#styles) in it, and a match does not show all of your opponent's side: with fewer than 71 columns, there is only your own board. In a larger one, there is more to see. From 120 columns and 35 rows on, nearly everything is written in pixel letters. Blocks grow in two steps and are twice as large from 94 columns and 51 rows on (with 134 columns, 47 rows are enough), in a match from 190 columns and 47 rows on.
+The window should have at least 80 columns and 24 rows. A smaller one, down to 34 columns and 23 rows, is good enough for a game, but there is no [fancy style](#styles) in it, and a match does not show all of your opponent's side: with fewer than 71 columns, there is only your own board. In a larger one, there is more to see. From 120 columns and 31 rows on, nearly everything is written in pixel letters. Blocks grow in two steps and are twice as large from 94 columns and 51 rows on (with 134 columns, 47 rows are enough), in a match from 190 columns and 47 rows on.
 
 With a Chinese, Japanese or Korean locale, GNU screen tears titles and pictures apart, because it takes lines and blocks for twice as wide as they are. The line `cjkwidth off` in `~/.screenrc` cures that.
 

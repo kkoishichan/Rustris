@@ -74,6 +74,10 @@ impl Note {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.texts.is_empty()
+    }
+
     /// Only what has to be there.
     pub fn shortened(&self) -> Self {
         let texts = self.texts.get(self.needed.clone()).unwrap_or_default();
@@ -692,7 +696,7 @@ impl<'a> Plan<'a> {
                 })
             })
         });
-        first_or_last(ways, |(_, plan)| plan.fits_across && plan.fits_down())
+        first_or_last(ways, |(_, plan)| plan.fits())
     }
 
     /// The same in another place that is as wide, with all distances that there can be between its
@@ -796,9 +800,9 @@ impl<'a> Plan<'a> {
         [head, columns]
     }
 
-    /// Whether the place has enough rows for it.
-    fn fits_down(&self) -> bool {
-        self.place.has_room_for(self.heights().iter().sum())
+    /// Whether the place has enough room for it.
+    fn fits(&self) -> bool {
+        self.fits_across && self.place.has_room_for(self.heights().iter().sum())
     }
 
     /// Where it begins and ends.
@@ -833,10 +837,14 @@ pub fn draw(u: &mut dyn Surface, menu: Menu, [about, note]: [Option<Note>; 2]) {
     let about = about.unwrap_or_default();
     let note = note.unwrap_or_else(|| Note::of_lines(&lines[end..]));
     let sheets = Sheet::all(u.size(), [&about, &note]);
-    let places = sheets.iter().map(|sheet| (sheet.font, sheet.place.clone()));
-    let places: Vec<_> = places.collect();
-    if let Some((i, plan)) = Plan::find(menu, end, &places, false) {
-        sheets[i].draw(u, menu);
+    let plans = Sheet::kinds(&sheets).filter_map(|sheets| {
+        let places = sheets.iter().map(|sheet| (sheet.font, sheet.place.clone()));
+        let places: Vec<_> = places.collect();
+        let (i, plan) = Plan::find(menu, end, &places, false)?;
+        Some((&sheets[i], plan))
+    });
+    if let Some((sheet, plan)) = first_or_last(plans, |(_, plan)| plan.fits()) {
+        sheet.draw(u, menu);
         plan.draw(u);
     }
 }

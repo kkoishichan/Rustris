@@ -420,7 +420,7 @@ fn a_new_opponent_is_called_out() {
 #[test]
 fn the_font_of_the_terminal_is_only_for_small_windows() {
     show_all(&[1], |screen| {
-        for size in [
+        let sizes = [
             (251, 63),
             (251, 31),
             (200, 50),
@@ -428,7 +428,10 @@ fn the_font_of_the_terminal_is_only_for_small_windows() {
             (125, 63),
             (125, 40),
             (84, 63),
-        ] {
+        ];
+        // Pages without boards have more room for words.
+        let small = (!matches!(screen, Screen::Duel(..))).then_some((125, 31));
+        for size in sizes.into_iter().chain(small) {
             for (thing, _) in Sketch::of(screen, size).things {
                 let Thing::Text(text, Font::Plain, _) = thing else {
                     continue;
@@ -493,12 +496,24 @@ fn titles_are_in_the_middle() {
             | Screen::Solo(_, SoloState::Paused(menu)) => &menu.content.title,
             _ => return,
         };
-        for width in WIDTHS {
-            let sketch = Sketch::of(screen, (width, 48));
+        let sizes = [24, 48].map(|rows| WIDTHS.map(|width| (width, rows)));
+        for size in sizes.into_iter().flatten() {
+            let sketch = Sketch::of(screen, size);
+            if !sketch.shows(title) {
+                // Somebody has to say that a game is paused. Other titles make room for larger letters,
+                // but not so that something else touches the edge of the window.
+                let mut things = sketch.things.iter();
+                let is_better = things.all(|(thing, area)| {
+                    !matches!(thing, Thing::Text(_, Font::Plain, _)) && area.y.start >= 2
+                });
+                let is_paused = matches!(screen, Screen::Solo(..));
+                assert!(is_better && !is_paused, "{title} in {size:?}");
+                continue;
+            }
             let Range { start, end } = sketch.place_of(title).x;
             assert!(
-                (start + end - 2 * width as i32).abs() <= 2,
-                "{title} in {width}"
+                (start + end - 2 * size.0 as i32).abs() <= 2,
+                "{title} in {size:?}"
             );
         }
     });
@@ -536,7 +551,7 @@ fn the_lobby_shows_the_way_back_if_there_is_room() {
         }
         for (size, font, has_way_back) in [
             ((34, 23), Font::Plain, true),
-            ((80, 24), Font::Plain, true),
+            ((80, 24), Font::Small, false),
             ((100, 30), Font::Small, false),
             ((120, 28), Font::Small, false),
             ((120, 36), Font::Small, false),

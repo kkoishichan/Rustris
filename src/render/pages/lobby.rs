@@ -20,8 +20,10 @@ fn divide(size: (i32, i32), ip: &str) -> Option<(Sheet, (Font, i32), bool)> {
     let sheets = Sheet::all(size, [&Note::default(), &note]);
     let addresses = Font::ALL.into_iter();
     let addresses = addresses.filter(|font| font.width(ip) <= size.0 - 4);
-    let ways: Vec<_> = addresses
-        .flat_map(|address| {
+    let kinds = Sheet::kinds(&sheets);
+    let kinds = kinds.flat_map(|sheets| addresses.clone().map(move |address| (sheets, address)));
+    let ways: Vec<_> = kinds
+        .flat_map(|(sheets, address)| {
             // It is larger than everything else, if that is possible.
             let sheets = sheets.iter().filter(move |sheet| match sheet.font {
                 Font::Plain => address != Font::Large,
@@ -45,8 +47,7 @@ fn divide(size: (i32, i32), ip: &str) -> Option<(Sheet, (Font, i32), bool)> {
     });
     let (alone, whole) = (alone?, whole?);
     // The way back is only there if no letters have to be smaller because of it. Esc leads there, too.
-    let fonts =
-        |(sheet, (address, _)): &(&Sheet, (Font, i32))| (sheet.title.1, sheet.font, *address);
+    let fonts = |(sheet, (address, _)): &(&Sheet, (Font, i32))| (sheet.title, sheet.font, *address);
     let has_way_back = fonts(whole) == fonts(alone);
     let &(sheet, way) = if has_way_back { whole } else { alone };
     Some((sheet.clone(), way, has_way_back))
