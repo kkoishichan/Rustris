@@ -57,16 +57,11 @@ impl Keyboard {
             self.follows_keys |= pressed_at.is_some_and(|at| now - at >= MIN_PRESS);
             return None;
         }
-        let repeated = if self.reports_releases && is_followed(code) {
-            // Not every terminal tells a repetition from a press. But if another key was pressed in
-            // between, Up and Down come from the wheel of the mouse, and may never get released.
-            let is_wheel = matches!(code, KeyCode::Up | KeyCode::Down)
-                && event.kind == KeyEventKind::Press
-                && pressed_at.is_none();
-            !self.down.insert(code) && !is_wheel
-        } else {
-            event.kind == KeyEventKind::Repeat
-        };
+        let was_down = self.reports_releases && is_followed(code) && !self.down.insert(code);
+        // Not every terminal tells a repetition from a press. But if another key was pressed in
+        // between, Up and Down come from the wheel of the mouse, and may never get released.
+        let is_wheel = matches!(code, KeyCode::Up | KeyCode::Down) && pressed_at.is_none();
+        let repeated = event.kind == KeyEventKind::Repeat || (was_down && !is_wheel);
         if !repeated {
             self.last = Some((code, now));
         }
@@ -81,7 +76,8 @@ impl Keyboard {
         self.follows_keys
     }
 
-    /// For when releases may go unnoticed, because the keyboard belongs to another window.
+    /// For when releases may go unnoticed, because the keyboard belongs to another window, or never
+    /// come, because a text has been pasted.
     pub fn release_all(&mut self) {
         self.down.clear();
     }
@@ -207,16 +203,16 @@ mod tests {
     }
 
     #[test]
-    fn a_first_repetition_counts_as_a_press_that_lasts() {
+    fn a_first_repetition_proves_it_as_well() {
         let mut keyboard = Keyboard::default();
         read(&mut keyboard, LEFT, KeyEventKind::Press);
-        assert_eq!(read(&mut keyboard, LEFT, KeyEventKind::Repeat), press(LEFT));
-        assert!(keyboard.is_down(LEFT));
+        assert!(!keyboard.is_down(LEFT));
         assert!(
             read(&mut keyboard, LEFT, KeyEventKind::Repeat)
                 .unwrap()
                 .repeated
         );
+        assert!(keyboard.is_down(LEFT));
     }
 
     #[test]
@@ -257,11 +253,11 @@ mod tests {
         for code in [space, KeyCode::Up] {
             assert_eq!(read(&mut keyboard, code, KeyEventKind::Press), press(code));
         }
-        assert!(
-            read(&mut keyboard, space, KeyEventKind::Press)
-                .unwrap()
-                .repeated
-        );
+        // Without another key in between, Up does not come from the wheel.
+        for code in [KeyCode::Up, space] {
+            let again = read(&mut keyboard, code, KeyEventKind::Press);
+            assert!(again.unwrap().repeated, "{code:?}");
+        }
     }
 
     #[test]

@@ -228,6 +228,7 @@ fn play(
             Some(key) if is_menu_key(key.code) && !key.repeated => {
                 console.audio.play(Sfx::Pause);
                 options = Some(Options::default());
+                console.settle_key(key.code);
             }
             Some(key) => {
                 send_attacks(session.press(key, console), conn);
@@ -369,6 +370,8 @@ impl Rematch {
             Panel::toned("YOU LOSE", Tone::Alert)
         };
         let page = match self.lost_peer {
+            // Why that is so only helps those who cannot connect.
+            Some(NetError::Io(_)) => page.status("Connection lost", Tone::Alert),
             Some(e) => page.status(&text::net_error(e), Tone::Alert),
             None if self.we_asked => page.status("Awaiting reply", Tone::Normal),
             None if self.they_asked => page.status("Opponent ready!", Tone::Highlight),
@@ -542,6 +545,14 @@ mod tests {
             (
                 rematch(false, false, Some(NetError::InvalidMessage)),
                 &["Not Rustris", "Menu"],
+            ),
+            (
+                rematch(
+                    false,
+                    false,
+                    Some(NetError::Io(io::ErrorKind::HostUnreachable)),
+                ),
+                &["Connection lost", "Menu"],
             ),
         ] {
             // In two lines, so that they can be large.

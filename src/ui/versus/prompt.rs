@@ -159,6 +159,8 @@ fn fill_in<T>(
                 }
             },
             (_, Item::Edit(field)) => {
+                // Nobody ever lets go of the keys of a text that has been pasted.
+                console.terminal.release_keys();
                 match key {
                     KeyCode::Backspace => drop(address.text(field).pop()),
                     KeyCode::Delete => address.text(field).clear(),

@@ -10,6 +10,8 @@ use crate::terminal::{Key, MAX_REPEAT_INTERVAL, MAX_REPEAT_INTERVAL_WITH_RELEASE
 /// How long the game waits for the player before it starts, and after a pause, during which the board
 /// was out of sight.
 const READY_TIME: Duration = Duration::from_secs(1);
+/// How long a game has to go on after a pause before it waits again after the next one.
+const TIME_BETWEEN_WAITS: Duration = Duration::from_secs(10);
 
 /// The most important keys during a game, where Esc does what `esc` says.
 pub fn key_hints(settings: &Settings, esc: &str) -> String {
@@ -81,16 +83,19 @@ impl Session {
 
     /// Lets the game go on with the next key, or after a moment.
     pub fn resume(&mut self) {
-        // In a race, each pause would give time to think for free. Pieces fall slowly there anyway.
-        let wait = if self.game.mode.is_race() {
+        let Some(now) = self.paused.take() else {
+            return;
+        };
+        // Pausing again and again would give time to think for free. In a race, that goes for each
+        // pause, and pieces fall slowly there anyway.
+        let is_another = !self.resumed.is_zero() && now - self.resumed < TIME_BETWEEN_WAITS;
+        let wait = if self.game.mode.is_race() || is_another {
             Duration::ZERO
         } else {
             READY_TIME
         };
-        if let Some(now) = self.paused.take() {
-            self.resumed = now;
-            self.started = Instant::now() + wait - now;
-        }
+        self.resumed = now;
+        self.started = Instant::now() + wait - now;
     }
 
     /// Lets the game run up to the present.
@@ -328,6 +333,21 @@ mod tests {
             session.resume();
             std::thread::sleep(Duration::from_millis(5));
             assert!(session.now() > at, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn pausing_again_and_again_is_of_no_use() {
+        let mut session = session();
+        for (secs, waits) in [(5, true), (3, false), (9, false), (11, true), (1, false)] {
+            session.started = Instant::now() - session.resumed - Duration::from_secs(secs);
+            session.pause();
+            session.resume();
+            assert_eq!(session.is_waiting(), waits, "{secs} s after the last one");
+            // Another pause does not make that moment any longer.
+            session.pause();
+            session.resume();
+            assert!(!session.is_waiting());
         }
     }
 

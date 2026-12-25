@@ -11,6 +11,7 @@ mod signals;
 #[cfg(unix)]
 mod stderr;
 
+use std::env;
 use std::fmt;
 use std::io::{self, Write as _};
 use std::mem;
@@ -85,7 +86,8 @@ pub struct Terminal {
     allows_colors: bool,
     has_colors: bool,
     keyboard: Keyboard,
-    focused: bool,
+    /// Nothing if nobody knows: see `tells_focus`.
+    focused: Option<bool>,
     has_mouse: bool,
 }
 
@@ -133,7 +135,7 @@ impl Terminal {
             allows_colors,
             has_colors: allows_colors,
             keyboard: Keyboard::default(),
-            focused: true,
+            focused: tells_focus().then_some(true),
             has_mouse: false,
         };
         terminal.update_size();
@@ -238,7 +240,7 @@ impl Terminal {
         let mut key = None;
         match self.next_event(timeout)? {
             Some(Event::Key(event)) => {
-                self.focused = true;
+                self.focused = self.focused.map(|_| true);
                 key = self.keyboard.read(&event, Instant::now());
                 let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
                 match key.map(|key| key.code) {
@@ -263,9 +265,9 @@ impl Terminal {
                 #[cfg(unix)]
                 io::stdout().write_all(b"\x1b[c")?;
             }
-            Some(Event::FocusGained) => self.focused = true,
+            Some(Event::FocusGained) => self.focused = Some(true),
             Some(Event::FocusLost) => {
-                self.focused = false;
+                self.focused = Some(false);
                 self.keyboard.release_all();
             }
             _ => {}
@@ -286,9 +288,9 @@ impl Terminal {
         Ok(())
     }
 
-    /// Calls the player back from another window.
+    /// Calls the player back from another window, or in case there is one if the terminal cannot tell.
     pub fn ring(&self) -> io::Result<()> {
-        if self.focused {
+        if self.focused == Some(true) {
             return Ok(());
         }
         let mut stdout = io::stdout();
@@ -308,12 +310,12 @@ impl Terminal {
 
     /// Whether the player can type here. Terminals that cannot tell are assumed to have the keyboard.
     pub fn has_focus(&self) -> bool {
-        self.focused
+        self.focused != Some(false)
     }
 
     /// Whether the player can see the frame as well.
     pub fn is_usable(&self) -> bool {
-        self.focused && too_small(self.shown.min_size, self.size).is_none()
+        self.has_focus() && too_small(self.shown.min_size, self.size).is_none()
     }
 
     /// Whether a key is being held. Always `false` in terminals that cannot tell.
@@ -325,6 +327,19 @@ impl Terminal {
     pub fn follows_keys(&self) -> bool {
         self.keyboard.follows_keys()
     }
+
+    /// From now on, no key counts as being held.
+    pub fn release_keys(&mut self) {
+        self.keyboard.release_all();
+    }
+}
+
+/// Whether the terminal says when the player goes to another window. Unless they are set to, tmux and
+/// GNU screen do not, but they tell the programs in them that they are there.
+fn tells_focus() -> bool {
+    ["TMUX", "STY"]
+        .iter()
+        .all(|name| env::var_os(name).is_none())
 }
 
 impl Drop for Terminal {

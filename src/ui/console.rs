@@ -103,10 +103,10 @@ impl MenuKeys {
             *cursor = item;
             return None;
         }
-        // Holding a key can adjust a value on and on, but not flip a switch, confirm or leave more than
-        // once.
+        // Holding a key can adjust an amount on and on, but not flip a switch, turn to another mode,
+        // confirm or leave more than once.
         let is_arrow = matches!(code, KeyCode::Left | KeyCode::Right);
-        let counts = !repeated || is_text || (is_arrow && !menu.is_switch(*cursor));
+        let counts = !repeated || is_text || (is_arrow && menu.is_amount(*cursor));
         counts.then_some((code, *cursor))
     }
 }
@@ -323,9 +323,19 @@ mod tests {
         assert_eq!(chosen(&audio), expected);
     }
 
+    fn amount() -> Value {
+        Value::Amount {
+            text: "5".to_string(),
+            widest: "10",
+            part: 0.5,
+        }
+    }
+
     #[test]
     fn menus_ignore_what_is_not_meant_for_them() {
-        let menu = Panel::new("").item(1, "One").item(2, "Two");
+        let menu = Panel::new("")
+            .choice(1, "One", amount(), false)
+            .item(2, "Two");
         let mut keys = MenuKeys::default();
         let mut cursor = 1;
         let mut apply = |code, repeated| {
@@ -341,9 +351,12 @@ mod tests {
         assert_eq!(apply(KeyCode::Enter, false), (Some(1), 1));
         // Held a moment too long. This is not the answer to the next question.
         assert_eq!(apply(KeyCode::Enter, true), (None, 1));
-        // Values change on and on.
+        // Amounts change on and on, and nothing else does.
         assert_eq!(apply(KeyCode::Right, false), (Some(1), 1));
         assert_eq!(apply(KeyCode::Right, true), (Some(1), 1));
+        assert_eq!(apply(KeyCode::Down, false), (None, 2));
+        assert_eq!(apply(KeyCode::Right, false), (Some(2), 2));
+        assert_eq!(apply(KeyCode::Right, true), (None, 2));
     }
 
     #[test]
@@ -385,21 +398,21 @@ mod tests {
             let waits_longer = !repeated && remaining < MAX_REPEAT_INTERVAL;
             assert_eq!(keys.settled_at.unwrap() > at, waits_longer);
         }
-        // Whoever holds one key can still press another one.
+        // After a game, that takes longer for Enter. Whoever holds it can still press another key.
+        keys.settle();
         keys.settled_at = None;
-        keys.settle_key(KeyCode::Right);
         let mut apply = |code| {
             let repeated = false;
             keys.apply(Key { code, repeated }, &menu, &mut cursor)
         };
-        assert_eq!(apply(KeyCode::Right), None);
+        assert_eq!(apply(KeyCode::Enter), None);
         assert_eq!(apply(KeyCode::Esc), Some((KeyCode::Esc, 1)));
     }
 
     #[test]
     fn a_key_that_has_done_something_has_to_be_let_go() {
         let menu = Panel::new("")
-            .item(1, "One")
+            .choice(1, "One", amount(), false)
             .item(2, "Two")
             .item(3, "Three");
         let mut keys = MenuKeys::default();

@@ -113,6 +113,10 @@ fn play(
         if (wants_menu || !console.terminal.is_usable()) && !session.game.cleared() {
             session.pause();
             console.audio.pause_bgm();
+            // The press that has led to the pause does not end it.
+            if let Some(key) = key {
+                console.settle_key(key.code);
+            }
             if let Some(end) = pause(console, &session.game)? {
                 return Ok(end);
             }

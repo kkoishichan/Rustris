@@ -273,11 +273,11 @@ impl<T: Copy + PartialEq> Panel<T> {
         }
     }
 
-    /// Whether the cursor is on something with a few names as its values, such as On and Off.
-    pub fn is_switch(&self, cursor: T) -> bool {
+    /// Whether the cursor is on something with an amount as its value.
+    pub fn is_amount(&self, cursor: T) -> bool {
         let line = self.at(cursor).cursor;
         line.is_some_and(|line| match &self.content.lines[line] {
-            Line::Choice { value, .. } => matches!(value, Value::OneOf(..)),
+            Line::Choice { value, .. } => matches!(value, Value::Amount { .. }),
             _ => false,
         })
     }

@@ -21,12 +21,12 @@ pub struct Events {
 }
 
 impl Events {
-    /// The first event is made up. Once it is there, no change of the window size goes unnoticed any
-    /// more.
+    /// The first event is made up and does not mean anything. Once it is there, no change of the window
+    /// size goes unnoticed any more.
     pub fn start() -> Self {
         let (sender, receiver) = mpsc::sync_channel(CAPACITY);
         thread::spawn(move || {
-            let mut event = event::poll(Duration::ZERO).map(|_| Event::FocusGained);
+            let mut event = event::poll(Duration::ZERO).map(|_| Event::Paste(String::new()));
             loop {
                 let failed = event.is_err();
                 if sender.send(event).is_err() || failed {
