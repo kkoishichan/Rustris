@@ -125,7 +125,14 @@ mod tests {
                 }
             }
         }
-        his[notes.len()] / notes.iter().map(|note| note.length).sum::<f32>()
+        // Without any notes, nothing is his.
+        his[notes.len()] / notes.iter().map(|note| note.length).sum::<f32>().max(1.0)
+    }
+
+    #[test]
+    fn silence_is_not_the_peddler() {
+        assert_eq!(share_of_the_peddler("-:128"), 0.0);
+        assert_eq!(share_of_the_peddler(korobeiniki::PEDDLER.tune), 1.0);
     }
 
     /// There is no other theme than his. Whoever leaves it is on the way to it: that takes no longer than
