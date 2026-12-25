@@ -187,7 +187,7 @@ impl Standing {
                 };
                 let window = (size.0, landscape.horizon);
                 winter.cathedral = Site::beside(window, opposite(&sun, size.0), edge);
-                winter.give_way(window.1, &words);
+                landscape.give_way(words.to_vec());
             }
             // There are more blossoms with every line, but they never fill the sky.
             GameMode::Zen => landscape.bloom = (0.3 + 0.007 * self.lines as f32).min(1.0),
@@ -437,7 +437,7 @@ mod tests {
             game.lines = lines;
             let landscape = landscape(&game, &PLAYING, size);
             let blossom = BLOSSOM.mix(look.ink, landscape.dimmed);
-            let picture = landscape.paint(size, 0, &[]).picture;
+            let picture = landscape.at_rest(size).picture;
             let pixels = (0..size.1).flat_map(|y| (0..size.0).map(move |x| (x, y)));
             let colors = pixels.filter_map(|(x, y)| picture.color_at(x, y));
             colors.filter(|color| *color == blossom).count()

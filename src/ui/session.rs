@@ -487,8 +487,9 @@ mod tests {
                 if session.game.tally().total_pieces() > 0 {
                     break;
                 }
+                // The clock of the game stands still in between, however long that takes.
                 let time = Duration::from_millis(33);
-                session.started -= time;
+                session.paused = Some(press * time);
                 session.last_drop = session
                     .last_drop
                     .map(|(_, piece)| (Instant::now() - time, piece));

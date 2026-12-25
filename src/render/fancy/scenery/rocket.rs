@@ -3,8 +3,8 @@
 
 use super::super::color::Rgb;
 use super::layer::Layer;
-use super::winter::{WARM, haze, warmth};
-use super::{CALM, Place, Star, Sun, View};
+use super::light::{WARM, warmth};
+use super::{CALM, Place, Star, Sun, View, haze};
 use crate::render::noise::smooth;
 
 /// So many points are enough for each of the rockets, as on the console.

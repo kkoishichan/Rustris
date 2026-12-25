@@ -7,8 +7,8 @@ use super::super::hole::{self, Part, nearness};
 use super::super::look::{Flame, Look, gas};
 use super::fleet::Fleet;
 use super::layer::Layer;
-use super::mountains::{Range, Shape};
 use super::river::River;
+use super::towers::Towers;
 use super::{Landscape, Place, Ring, Sun, View};
 use crate::render::noise::noise;
 
@@ -76,7 +76,7 @@ impl View {
         let river = River::new(size, self.horizon, &self.sun, space.ford);
         let gas = gas(nearness(landscape.level));
         self.hole(gas, space.heat, &calm);
-        self.towers();
+        self.coast();
         self.ribbon(&river, gas, space.heat, &calm);
         self.lake(0.55);
         let mut clear = calm.clone();
@@ -126,7 +126,7 @@ impl View {
         const DENSE: f32 = 0.3;
         const HOT: f32 = 0.45;
         const HOTTEST: f32 = 0.72;
-        let (flame, width) = (Flame::new(), self.width);
+        let (flame, width, night) = (Flame::new(), self.width, self.look.night);
         for ((x, y), part) in self.pixels_of_ribbon(river) {
             // Where the gas is brighter than that, nobody can see it.
             let is_lost = matches!(
@@ -143,7 +143,12 @@ impl View {
             let color = color.mix(gas[0], 0.7 * way(HOT, HOTTEST));
             let color = color.mix(gas[1], way(HOTTEST, 1.0));
             let density = THIN + (1.0 - THIN) * way(0.0, DENSE);
-            let light = density * heat * (1.0 - CALM * calm.at(x, y));
+            // Close to words, it would get grey in front of the sky. Darker gas does not.
+            let near = calm.at(x, y);
+            let color = color.mix(gas[2], (1.6 * near).min(1.0));
+            // It loses as much of its light as the gas, so that it still ends in the same colour.
+            let color = night.mix(color, heat);
+            let light = density * (1.0 - CALM * near);
             self.picture.dot(x, y, behind.mix(color, light));
         }
     }
@@ -169,7 +174,7 @@ impl View {
 
     /// Mountains one behind the other, further and further away. The hole is above open water, so they
     /// only begin where its disc ends, and get higher from there on.
-    fn towers(&mut self) {
+    fn coast(&mut self) {
         let Look {
             glow,
             night,
@@ -192,13 +197,8 @@ impl View {
             ),
         ];
         for (seed, size, [first, low], tones) in ranges {
-            let range = Range {
-                seed,
-                foot: 0,
-                size,
-                shape: Shape::Round,
-            };
-            self.range(&range, tones, |x| {
+            let row = Towers { seed, size, tones };
+            self.towers(&row, |x| {
                 let part = ((x - start) / (end - start) - first) / (1.0 - first);
                 if part < 0.0 {
                     0.0
@@ -225,10 +225,11 @@ mod tests {
 
     /// The light of the river on its way from the horizon into the gas: what it looks like after such a
     /// part of that, and which pixel that is. There is something to read at these places.
-    fn ribbon(level: u32, words: &[Place]) -> impl Fn(f32) -> (Rgb, (i32, i32)) {
+    fn ribbon(level: u32, heat: f32, words: &[Place]) -> impl Fn(f32) -> (Rgb, (i32, i32)) {
         let mut landscape = Landscape::new(GameMode::Endless, level, HOLE, SIZE);
+        landscape.space.heat = heat;
         landscape.space.in_front = words.to_vec();
-        let picture = landscape.paint(SIZE, 0, &[]).picture;
+        let picture = landscape.at_rest(SIZE).picture;
         let river = River::new(SIZE, landscape.horizon, &HOLE, landscape.space.ford);
         let strands: Vec<Strand> = river.ribbon().collect();
         move |part| {
@@ -245,7 +246,7 @@ mod tests {
     fn light_of_the_river_turns_into_gas_bit_by_bit() {
         for level in [1, 10, 20] {
             let sky = Look::of(GameMode::Endless, level).night;
-            let ribbon = ribbon(level, &[]);
+            let ribbon = ribbon(level, 1.0, &[]);
             let color = |percent: i32| ribbon(percent as f32 / 100.0).0;
             // Out there, there are gaps in it.
             let mean = |tenth: i32| {
@@ -260,18 +261,31 @@ mod tests {
             // It is the light of lanterns, whatever colour the gas has.
             let Rgb([red, _, blue]) = color(45);
             assert!(red > blue + 60, "{red} {blue} at level {level}");
-            let (end, gas) = (color(100), gas(nearness(level))[1]);
-            let is_close = (0..3).all(|part| end.0[part].abs_diff(gas.0[part]) < 5);
-            assert!(is_close, "{end:?} instead of {gas:?}");
+            // When a game is lost, both of them get dark.
+            for heat in [0.45, 0.92, 1.0] {
+                let (end, _) = self::ribbon(level, heat, &[])(1.0);
+                let gas = sky.mix(gas(nearness(level))[1], heat);
+                let is_close = (0..3).all(|part| end.0[part].abs_diff(gas.0[part]) < 5);
+                assert!(is_close, "{end:?} instead of {gas:?} with {heat}");
+            }
         }
     }
 
     #[test]
     fn light_of_the_river_gives_way_to_words() {
         let sky = Look::of(GameMode::Endless, 1).night;
-        let (light, (x, y)) = ribbon(1, &[])(0.45);
-        let (lost, _) = ribbon(1, &[((x - 2, y - 2), (5, 5))])(0.45);
+        let (light, (x, y)) = ribbon(1, 1.0, &[])(0.45);
+        let (lost, _) = ribbon(1, 1.0, &[((x - 2, y - 2), (5, 5))])(0.45);
         let [light, lost] = [light, lost].map(|color| color.contrast(sky));
         assert!(light > 3.0 * lost, "{light} {lost}");
+    }
+
+    #[test]
+    fn hidden_light_is_a_part_of_all_of_it() {
+        let Landscape { horizon, space, .. } = Landscape::new(GameMode::Endless, 1, HOLE, SIZE);
+        let part = |edge: i32| hidden_light(SIZE, horizon, &HOLE, space.ford, |(x, _)| x >= edge);
+        assert_eq!([part(0), part(SIZE.0)], [1.0, 0.0]);
+        let half = part(HOLE.x + 3 * HOLE.radius);
+        assert!((0.2..0.8).contains(&half), "{half}");
     }
 }

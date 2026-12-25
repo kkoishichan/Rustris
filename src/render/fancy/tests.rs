@@ -187,19 +187,20 @@ fn pages_can_be_read_where_a_game_has_been_paused() {
     });
 }
 
-/// But the main page does not leave its sun behind words.
+/// But the main page does not leave its sun behind words, and a game that has been left is not there
+/// any more.
 #[test]
 fn only_a_game_keeps_its_place() {
     let menu = Panel::new("").item((), "");
+    let game = quiet_game(GameMode::Endless);
     for size in SIZES.into_iter().chain([(240, 48)]) {
         for mode in GameMode::ALL {
             let mut style = Fancy::default();
             let mut frame = Frame::new(size);
-            style.draw(
-                &mut frame,
-                &Screen::Main(home(mode), menu.at(())),
-                Duration::ZERO,
-            );
+            let main = Screen::Main(home(mode), menu.at(()));
+            for screen in [&playing(&game), &main] {
+                style.draw(&mut frame, screen, Duration::ZERO);
+            }
             let page = Screen::Settings(mode, 1, menu.at(()));
             style.draw(&mut frame, &page, REST);
             let expected = landscape(&page, (size.0 as i32, 2 * size.1 as i32), None, None);
@@ -429,7 +430,7 @@ fn lights(screen: &Screen, size: (usize, usize)) -> (Vec<(i32, i32)>, usize) {
         ..lit.clone()
     };
     let [lit, dark] = [lit, dark].map(|landscape| {
-        let painting = landscape.paint(window, 0, &[]);
+        let painting = landscape.at_rest(window);
         let mut picture = painting.picture.clone();
         painting.light_stars(&mut picture, &[], &[]);
         picture
@@ -761,7 +762,10 @@ fn a_match_against_a_bot_pauses_where_it_takes_place() {
     let menu = Panel::new("PAUSED").item((), "Resume");
     let pause = Screen::Solo(&game, SoloState::Paused(menu.at(())));
     for (width, height) in SIZES {
-        let place = |screen| landscape(screen, (width as i32, 2 * height as i32), None, None);
+        let place = |screen| Landscape {
+            words: Vec::new(),
+            ..landscape(screen, (width as i32, 2 * height as i32), None, None)
+        };
         assert!(place(&pause) == place(&in_play(&duel, false, "")));
     }
 }

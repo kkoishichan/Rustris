@@ -28,7 +28,7 @@ use brush::Brush;
 use motion::{Clock, Phase};
 use outline::Outline;
 use picture::Glass;
-use scenery::{FLIGHT_STEPS, Landscape, Painting, Ring};
+use scenery::{FLIGHT_STEPS, Lands, Landscape, Painting, Ring};
 use solo::Standing;
 
 /// Columns and rows of the smallest window that has enough room.
@@ -90,6 +90,12 @@ pub struct Fancy {
 }
 
 impl Fancy {
+    /// Whether what it has drawn last was of the same kind.
+    pub fn was_at(&self, screen: &Screen) -> bool {
+        let act = self.act.as_ref();
+        act.is_some_and(|act| act.current == Act::of(screen))
+    }
+
     pub fn draw(&mut self, frame: &mut Frame, screen: &Screen, now: Duration) {
         let (columns, rows) = frame.size();
         // Everything in here counts in pixels.
@@ -183,11 +189,7 @@ fn landscape(
         }
         // Something is called out from time to time while somebody plays. Nothing should change because
         // of it.
-        GameMode::Classic if !screen.is_playing() => {
-            landscape
-                .winter
-                .give_way(landscape.horizon, &outline().places);
-        }
+        _ if !screen.is_playing() => landscape.give_way(outline().places),
         _ => {}
     }
     landscape
@@ -241,6 +243,9 @@ struct Backdrop {
     painted: Option<(View, Painting)>,
     /// The same for the landscape before it, at a step of its clouds and waves.
     old: Option<(i32, Painting)>,
+    /// The land of both.
+    lands: Lands,
+    old_lands: Lands,
 }
 
 /// Everything that a picture of a landscape depends on: the landscape, a step of the clouds and waves,
@@ -257,6 +262,8 @@ impl Backdrop {
             sun,
             painted: None,
             old: None,
+            lands: Lands::default(),
+            old_lands: Lands::default(),
         }
     }
 
@@ -289,6 +296,7 @@ impl Backdrop {
             self.sun = Phase::new(next.sun.y, clock.now);
             self.landscape.change(next, clock.now);
             self.old = None;
+            self.old_lands = std::mem::take(&mut self.lands);
         } else {
             if next.sun.y != self.sun.current {
                 let from = self.sun_at(clock);
@@ -306,7 +314,7 @@ impl Backdrop {
         let view = (landscape, tick, rings);
         let mut painting = match self.painted.take() {
             Some((last, painting)) if last == view => painting,
-            _ => view.0.paint(self.size, tick, &view.2),
+            _ => view.0.paint(self.size, tick, &view.2, &mut self.lands),
         };
         self.painted = Some((view, painting.clone()));
         let wave = self.landscape.before.as_ref().zip(self.wave_step(clock));
@@ -317,7 +325,7 @@ impl Backdrop {
             let is_old = |x, y| before.sun.distance(x, y) >= radius;
             let old = match self.old.take() {
                 Some((last, old)) if last == tick => old,
-                _ => before.paint(self.size, tick, &[]),
+                _ => before.paint(self.size, tick, &[], &mut self.old_lands),
             };
             painting.keep(old.clone(), is_old);
             self.old = Some((tick, old));

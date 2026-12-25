@@ -33,6 +33,23 @@ pub fn cloud(seed: u32, [x, y]: [f32; 2]) -> f32 {
     upper + (lower - upper) * down
 }
 
+/// Heights with sharp ridges between valleys, from 0 to about 1. On the slopes of each of them, there
+/// are smaller ones, and so on, in so many steps.
+pub fn ridges(seed: u32, [mut x, mut y]: [f32; 2], details: u32) -> f32 {
+    let (mut sum, mut whole, mut part, mut weight) = (0.0, 0.0, 1.0, 1.0);
+    for step in 0..details {
+        let ridge = 1.0 - (2.0 * cloud(seed + step, [x, y]) - 1.0).abs();
+        let ridge = ridge * ridge;
+        sum += part * weight * ridge;
+        whole += part;
+        // Valleys stay smooth.
+        weight = (1.6 * ridge).min(1.0);
+        part *= 0.5;
+        (x, y) = (2.03 * x + 7.1, 2.03 * y + 3.3);
+    }
+    sum / whole
+}
+
 /// One of the numbers below `count` in the same way.
 pub fn pick(seed: u32, place: usize, count: usize) -> usize {
     (noise(seed, place) * count as f32) as usize

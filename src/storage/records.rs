@@ -343,4 +343,21 @@ pub mod tests {
         let saved = load(&dir.file());
         assert_eq!(scores(&saved, GameMode::Ultra), [2, 1]);
     }
+
+    /// Each of them adds its own to what the others have saved.
+    #[cfg(unix)]
+    #[test]
+    fn results_of_the_same_moment_are_all_there() {
+        let dir = TempDir::new("results");
+        std::thread::scope(|scope| {
+            for mode in RANKED_MODES {
+                let path = dir.file();
+                scope.spawn(move || save_one(&path, mode));
+            }
+        });
+        let records: Records = load(&dir.file());
+        for mode in RANKED_MODES {
+            assert_eq!(scores(&records, mode), [1], "{mode:?}");
+        }
+    }
 }

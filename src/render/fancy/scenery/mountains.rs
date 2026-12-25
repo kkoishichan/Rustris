@@ -1,160 +1,243 @@
-//! Mountains behind a lake.
+//! Mountains in the last light, behind a lake. There is a cabin on its shore.
 
-use super::super::color::Rgb;
-use super::super::look::Look;
-use super::{View, shore};
-use crate::render::noise::{noise, pick};
+use super::super::look::{Look, PAPER};
+use super::clouds::Cloud;
+use super::plants::Wood;
+use super::terrain::{Spot, Terrain};
+use super::water::Water;
+use super::{Place, Star, View, haze, opposite};
+use crate::render::noise::cloud;
 
-/// Mountains side by side.
-pub struct Range {
-    pub seed: u32,
-    /// How far below the horizon they begin.
-    pub foot: i32,
-    /// How high the highest ones are, and how far it is from one to the next.
-    pub size: [f32; 2],
-    pub shape: Shape,
-}
+const CLOUDS: [Cloud; 4] = [
+    Cloud::new(71, [0.09, 0.33], [26.0, 5.0]),
+    Cloud::new(72, [0.79, 0.44], [31.0, 6.0]),
+    Cloud::new(73, [0.97, 0.2], [22.0, 4.0]),
+    Cloud::new(74, [0.42, 0.66], [30.0, 4.0]),
+];
+/// The firs on the shore, and smaller ones behind them.
+const WOODS: [Wood; 2] = [
+    Wood {
+        seed: 44,
+        gap: [0.8, 2.5],
+        height: [3.0, 6.0],
+        behind: 1.6,
+        dark: 0.5,
+        shine: 0.12,
+    },
+    Wood {
+        seed: 41,
+        gap: [1.5, 5.0],
+        height: [4.5, 9.5],
+        behind: 0.0,
+        dark: 0.8,
+        shine: 0.3,
+    },
+];
 
-#[derive(Clone, Copy)]
-pub enum Shape {
-    /// With straight slopes and a rough ridge.
-    Pointed,
-    /// Steep, with round tops, as the sea leaves them where the rock is soft.
-    Round,
-}
-
-/// One of them, in pixels.
-struct Peak {
-    x: f32,
-    height: f32,
-    /// How far away from its top it ends, or would end if its slopes were straight.
-    reach: f32,
-}
-
-impl Shape {
-    /// How high such a mountain is, as a part of its height, so far away from its top.
-    fn height_at(self, away: f32) -> f32 {
-        match self {
-            Self::Pointed => 1.0 - away,
-            Self::Round => (-away.powi(3)).exp(),
-        }
-    }
+/// How high a hill is so far away from its top, as a part of its height.
+fn hill(away: f32, reach: f32) -> f32 {
+    (-(away / reach).powi(2)).exp()
 }
 
 impl View {
-    pub(super) fn mountains(&mut self) {
+    /// Returns the lights of the cabin.
+    pub(super) fn mountains(&mut self, words: &[Place], drift: i32) -> Vec<Star> {
+        self.clouds(&CLOUDS, drift);
+        // The highest one is opposite the sun, which goes down in a valley.
+        let summit = opposite(&self.sun, self.width);
+        self.far_mountains();
+        self.snowy(self.sun.x, 0.0, |right| {
+            3.0 * hill(right, 60.0)
+                + 25.0 * hill(right + 23.0, 9.5)
+                + 15.0 * hill(right - 24.0, 9.0)
+        });
+        // It is about as wide as high on both sides.
+        let rows = (8..34).map(|up| {
+            let (y, reach) = (up as f32 * self.unit, (34 - up) as f32 * self.unit);
+            let middle = summit as f32;
+            (self.horizon - y as i32, [middle - reach, middle + reach])
+        });
+        let lost = haze(rows, words);
+        // In a narrow window, it would stand in front of the sun.
+        let apart = (summit - self.sun.x) as f32 / self.unit;
+        self.snowy(summit, lost, |right| {
+            let height = 9.0 * hill(right, 60.0)
+                + 30.0 * hill(right, 15.0)
+                + 15.0 * hill(right + 23.0, 13.0)
+                + 14.0 * hill(right - 33.0, 18.0);
+            height * (1.0 - hill(right + apart, 15.0))
+        });
+        self.wooded_hills();
+        self.mist(61, 7.0, 0.7);
+        for wood in &WOODS {
+            self.wood(wood);
+        }
+        let cabin = summit - (3.0 * self.unit) as i32;
+        let mut lights = self.cabin(cabin, words);
+        self.water(&Water {
+            dark: [0.42, 0.86],
+            rough: 2.2,
+            glitter: 0.9,
+        });
+        let lamp = self.jetty(cabin - (5.0 * self.unit) as i32, words);
+        self.lamplight(&lights, 0.55);
+        self.lamplight(&[lamp], 1.0);
+        self.reeds((2.0 * self.unit) as i32, [15.0, 17.0]);
+        lights.push(lamp);
+        lights
+    }
+
+    /// So far away that only their outline is left.
+    fn far_mountains(&mut self) {
+        let Look { glow, night, .. } = self.look;
+        let tones = [night.mix(glow, 0.3), night.mix(glow, 0.36)];
+        for x in 0..self.width {
+            let [right, away] =
+                [self.width / 2, self.sun.x].map(|from| (x - from) as f32 / self.unit);
+            let wave = |right: f32| cloud(31, [right / 15.0, 0.5]);
+            let height = 9.0 + 7.0 * wave(right) + 3.0 * cloud(32, [right / 5.0, 0.5]);
+            let height = height * (1.0 - 0.72 * hill(away, 24.0));
+            let is_sunny = wave(right + 1.5) > wave(right);
+            let top = self.horizon - (height * self.unit).round() as i32;
+            self.column(x, top, tones[usize::from(is_sunny)]);
+        }
+    }
+
+    /// Mountains under snow, as high as `crest` says. So much of them gets lost in the haze.
+    fn snowy(&mut self, middle: i32, lost: f32, crest: impl Fn(f32) -> f32) {
         let Look {
-            glow, night, land, ..
+            sun, glow, night, ..
         } = self.look;
-        let far = glow.mix(night, 0.66);
-        let range = |seed, foot, size| Range {
-            seed,
-            foot,
-            size,
-            shape: Shape::Pointed,
+        let rocks = [0.95, 0.84, 0.7, 0.56].map(|part| glow.mix(night, part));
+        let snow = sun.mix(PAPER, 0.2).mix(glow, 0.4);
+        let snow = [0.7, 0.48, 0.22, 0.0].map(|part| snow.mix(night, part));
+        let haze = glow.mix(night, 0.55);
+        // After sunset, there is only the light of the sky.
+        let is_dark = self.light().strength == 0.0;
+        let lost = lost.max(if is_dark { 0.4 } else { 0.0 });
+        let range = Terrain {
+            seed: 11,
+            middle,
+            foot: 1.0,
+            gap: 20.0,
+            depth: 46.0,
+            tilt: 9.0,
+            rough: 0.7,
+            details: 4,
         };
-        let everywhere = |_| 1.0;
-        self.range(
-            &range(60, 3, [31.0, 34.0]),
-            [far.mix(night, 0.45), far],
-            everywhere,
-        );
-        self.range(
-            &range(47, 5, [19.0, 24.0]),
-            [land, land.mix(glow, 0.17)],
-            everywhere,
-        );
-        self.firs();
-        self.lake(0.62);
+        self.terrain(&range, crest, |spot: &Spot| {
+            let rag = 7.0 * (cloud(99, [spot.right / 2.2, spot.behind / 3.0]) - 0.5);
+            let is_snow = spot.height > 9.0 + rag;
+            let color = if is_snow { snow } else { rocks }[spot.side];
+            let deep = (5.0 * (1.0 - spot.height / 12.0).clamp(0.0, 1.0)).ceil() / 5.0;
+            color.mix(haze, 0.55 * deep).mix(night, lost)
+        });
     }
 
-    /// Their side towards the sun is a little brighter. `part_at` tells how much of its height a
-    /// mountain has whose top is in this column.
-    pub(super) fn range(
-        &mut self,
-        range: &Range,
-        [shady, sunny]: [Rgb; 2],
-        part_at: impl Fn(f32) -> f32,
-    ) {
-        let (unit, middle) = (self.unit, self.width as f32 / 2.0);
-        let ([height, gap], seed) = (range.size, range.seed);
-        let mut x = middle - 260.0 * unit;
-        let mut peaks = Vec::new();
-        for i in 0_usize.. {
-            let between =
-                |place, low: f32, high: f32| low + (high - low) * noise(seed, 3 * i + place);
-            if x > middle + 260.0 * unit {
-                break;
-            }
-            let height = height * unit * part_at(x);
-            let (height, reach) = match range.shape {
-                Shape::Pointed => {
-                    let height = height * between(0, 0.5, 1.0);
-                    (height, height / between(1, 0.72, 1.0))
-                }
-                Shape::Round => (
-                    height * between(0, 0.3, 1.0),
-                    gap * unit * between(1, 0.4, 0.75),
-                ),
-            };
-            if height > 0.0 {
-                peaks.push(Peak { x, height, reach });
-            }
-            x += gap * unit * between(2, 0.7, 1.3);
-        }
-        // Where the two sides meet, from the top down.
-        let mut ridge = vec![0.0_f32];
-        for i in 0..self.height as usize {
-            let step = pick(seed + 1, i, 3) as f32 - 1.0;
-            ridge.push((ridge[i] + step).clamp(-4.0, 4.0));
-        }
-        let base = (self.horizon + range.foot) as f32;
-        for x in 0..self.width {
-            let height_of = |peak: &Peak| {
-                let away = (x as f32 - peak.x).abs() / peak.reach;
-                peak.height * range.shape.height_at(away)
-            };
-            let highest = peaks
-                .iter()
-                .max_by(|a, b| height_of(a).total_cmp(&height_of(b)));
-            let Some(peak) = highest else {
-                return;
-            };
-            let summit = base - peak.height;
-            let top = (base - height_of(peak)).round() as i32;
-            for y in top.max(0)..self.height {
-                let below = ((y as f32 - summit) as usize).min(ridge.len() - 1);
-                let edge = match range.shape {
-                    Shape::Pointed => ridge[below] * unit,
-                    Shape::Round => 0.4 * ridge[below] * unit,
-                };
-                let is_left = x as f32 - peak.x < edge;
-                let is_sunny = is_left == ((self.sun.x as f32) < peak.x);
-                self.picture.dot(x, y, if is_sunny { sunny } else { shady });
-            }
+    fn wooded_hills(&mut self) {
+        let Look {
+            glow, land, ink, ..
+        } = self.look;
+        let tones = [
+            land.mix(ink, 0.55),
+            land.mix(ink, 0.35),
+            land.mix(ink, 0.12),
+            land.mix(glow, 0.15),
+        ];
+        let hills = Terrain {
+            seed: 23,
+            middle: self.width / 2,
+            foot: 1.5,
+            gap: 11.8,
+            depth: 30.0,
+            tilt: 3.0,
+            rough: 0.7,
+            details: 3,
+        };
+        let half = self.width as f32 / 2.0 / self.unit;
+        self.terrain(
+            &hills,
+            |right| 4.0 + 10.0 * (right.abs() / half).min(1.0).powf(1.6),
+            |spot| tones[spot.side],
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::*;
+    use crate::render::fancy::color::Rgb;
+
+    const SIZE: (i32, i32) = (251, 126);
+    const SUN: Sun = Sun {
+        x: 41,
+        y: 62,
+        radius: 15,
+    };
+
+    fn landscape(sun: Sun) -> Landscape {
+        Landscape::new(GameMode::Marathon, 1, sun, SIZE)
+    }
+
+    /// How bright the summit is on the whole.
+    fn snow(landscape: &Landscape) -> f32 {
+        let picture = landscape.at_rest(SIZE).picture;
+        let middle = opposite(&landscape.sun, SIZE.0);
+        let pixels = (middle - 12..middle + 12).flat_map(|x| (30..50).map(move |y| (x, y)));
+        let lights = pixels.map(|(x, y)| picture.color_at(x, y).unwrap().light());
+        lights.sum()
+    }
+
+    /// Mountains are on both sides of it, but none is in front of it before it goes down.
+    #[test]
+    fn the_sun_is_in_a_valley() {
+        for size in [(251, 126), (125, 62), (160, 100), (80, 48)] {
+            let horizon = horizon(size.1);
+            let radius = horizon / 6;
+            let sun = Sun::new((size.0 / 6).max(radius), horizon, radius, 0.45);
+            let landscape = Landscape::new(GameMode::Marathon, 1, sun, size);
+            let picture = landscape.at_rest(size).picture;
+            let color = |up: i32| picture.color_at(sun.x, sun.y - up);
+            let sky = [0, radius - 2].map(color);
+            assert_eq!(sky, [Some(landscape.look.sun); 2], "{size:?}");
         }
     }
 
-    fn firs(&mut self) {
-        let base = self.horizon;
-        let ground = |x| shore(base, x);
-        for x in 0..self.width {
-            self.column(x, ground(x), self.look.ink);
+    #[test]
+    fn snow_gives_way_to_words() {
+        let mut landscape = landscape(SUN);
+        let bright = snow(&landscape);
+        let middle = opposite(&SUN, SIZE.0);
+        landscape.give_way(vec![((middle - 20, 30), (40, 12))]);
+        assert!(snow(&landscape) < 0.6 * bright);
+    }
+
+    #[test]
+    fn snow_is_darker_after_sunset() {
+        let night = landscape(Sun { y: 100, ..SUN });
+        assert!(snow(&night) < 0.75 * snow(&landscape(SUN)));
+    }
+
+    /// They fall on the water as well.
+    #[test]
+    fn there_is_light_in_the_cabin() {
+        let painting = landscape(SUN).at_rest(SIZE);
+        let summit = opposite(&SUN, SIZE.0);
+        let lamps: Vec<_> = painting
+            .stars
+            .iter()
+            .filter(|star| WINDOW_LIGHTS.contains(&star.color))
+            .collect();
+        assert!(lamps.len() >= 4);
+        for lamp in lamps {
+            assert!((summit - 45..summit + 30).contains(&lamp.x) && lamp.y < painting_horizon());
+            let below = painting.picture.color_at(lamp.x, painting_horizon() + 5);
+            let Rgb([red, _, blue]) = below.unwrap();
+            assert!(red > blue, "{lamp:?}");
         }
-        let mut x = 1;
-        for i in 0.. {
-            if x >= self.width {
-                break;
-            }
-            if noise(41, i) < 0.6 {
-                let height = ((4 + pick(42, i, 5)) as f32 * self.unit) as i32;
-                for row in 0..height {
-                    let half = (0.3 * row as f32 + 0.5 * (row % 3) as f32) as i32;
-                    let left = (x - half, ground(x) - height + row);
-                    self.picture.paint(left, (2 * half + 1, 1), self.look.ink);
-                }
-            }
-            x += 2 + pick(43, i, 4) as i32;
-        }
+    }
+
+    fn painting_horizon() -> i32 {
+        horizon(SIZE.1)
     }
 }

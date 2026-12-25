@@ -1,12 +1,20 @@
 //! The open sea.
 
 use super::super::look::Look;
+use super::clouds::Cloud;
 use super::{MIRRORED, View};
 use crate::render::noise::pick;
 
+const CLOUDS: [Cloud; 3] = [
+    Cloud::new(81, [0.3, 0.3], [30.0, 6.0]),
+    Cloud::new(82, [0.86, 0.4], [26.0, 7.0]),
+    Cloud::new(83, [0.6, 0.7], [34.0, 4.5]),
+];
+
 impl View {
     /// The sun leaves a way on it, and small waves catch some of its light.
-    pub(super) fn sea(&mut self) {
+    pub(super) fn sea(&mut self, drift: i32) {
+        self.clouds(&CLOUDS, drift);
         // How much of the sky the water mirrors in the distance. The rest gets lost between the waves.
         const MIRROR: f32 = 0.24;
         let Look {

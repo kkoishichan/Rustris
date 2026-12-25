@@ -24,7 +24,7 @@ const PULL: f32 = 2.4;
 /// hole's shadow. So when the hole rises a little, only the end of the ribbon goes along. If that is
 /// high above the water, it is further: the ribbon goes at least so many columns to the left for each
 /// row.
-const ASCENT: f32 = 5.0;
+const START: f32 = 5.0;
 const STEEPEST: f32 = 2.2;
 /// Half its width in the end, as a part of the radius of the hole's shadow. It is as thin as the river
 /// at first.
@@ -55,6 +55,8 @@ pub struct River {
     /// water.
     far: Path,
     pub over_water: f32,
+    /// The same until its light leaves the water, which stays where it is when the hole rises.
+    pub on_water: f32,
     /// The radius of the hole's shadow.
     radius: f32,
 }
@@ -95,7 +97,7 @@ impl River {
         let start = if is_up {
             let [x, y] = arm(hole, 0.0);
             let least = x + STEEPEST * (horizon + LIFT * deep - y);
-            let usual = hole.x as f32 + ASCENT * hole.radius as f32;
+            let usual = hole.x as f32 + START * hole.radius as f32;
             usual.max(least).min(first - 4.0)
         } else {
             hole.x as f32
@@ -116,6 +118,7 @@ impl River {
             half: 0.24,
             far: Path::default(),
             over_water: 1.0,
+            on_water: 1.0,
             radius: hole.radius as f32,
         };
         river.flow(is_up.then_some(hole));
@@ -134,7 +137,8 @@ impl River {
             path.add(middle, [0, 1].map(|axis| bank[axis] - middle[axis]));
         }
         if let Some(hole) = hole {
-            let mut water = path.length();
+            let on_water = path.length();
+            let mut over_water = on_water;
             let Bend { down, x, .. } = self.bends[0];
             let ends = [[x, self.horizon + down], arm(hole, 0.0)];
             let rise = curve(ends, [0.0, steepness(ends[1], arm(hole, 0.03))]);
@@ -142,10 +146,11 @@ impl River {
             for place in places.chain(parts(2 * STEPS).skip(1).map(|part| arm(hole, part))) {
                 path.add(place, [0.0; 2]);
                 if place[1] >= self.horizon {
-                    water = path.length();
+                    over_water = path.length();
                 }
             }
-            self.over_water = water / path.length();
+            self.over_water = over_water / path.length();
+            self.on_water = on_water / path.length();
         }
         self.far = path;
     }

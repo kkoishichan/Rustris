@@ -4,20 +4,27 @@
 //! change, so that even a slow terminal can keep up. Northern lights take more than that.
 
 mod aurora;
+mod cabin;
 mod cathedral;
 mod city;
+mod clouds;
 mod fleet;
 mod garden;
 mod lantern;
 mod layer;
+mod light;
 mod mountains;
 mod oasis;
 mod palace;
 mod path;
+mod plants;
 mod river;
 mod rocket;
 mod sea;
 mod space;
+mod terrain;
+mod towers;
+mod water;
 mod winter;
 
 use super::color::Rgb;
@@ -32,8 +39,8 @@ use garden::PETALS;
 pub use rocket::FLIGHT_STEPS;
 use space::Space;
 pub use space::hidden_light;
+pub use terrain::Lands;
 use winter::Winter;
-pub use winter::opposite;
 
 /// Steps of these sizes, without whole numbers, spread any number of things evenly over a plane.
 const SPREAD: [f32; 2] = [0.754_877_7, 0.569_840_3];
@@ -137,6 +144,8 @@ pub struct Landscape {
     pub space: Space,
     /// What there is by the frozen river.
     pub winter: Winter,
+    /// What there is to read in front of it.
+    pub words: Vec<Place>,
 }
 
 impl Landscape {
@@ -165,7 +174,16 @@ impl Landscape {
             lights: 7,
             space: Space::new(width),
             winter: Winter::new((width, horizon), &sun),
+            words: Vec::new(),
         }
+    }
+
+    /// Everything gets calmer behind words.
+    pub fn give_way(&mut self, words: Vec<Place>) {
+        if self.place == GameMode::Classic {
+            self.winter.give_way(self.horizon, &words);
+        }
+        self.words = words;
     }
 
     /// Whether it is the same as another one, except for the time of day.
@@ -186,8 +204,26 @@ impl Landscape {
         light(self) == light(other) && place(self) == place(other)
     }
 
-    /// Paints it into a window of this size. `tick` counts the steps of what goes on all the time.
-    pub fn paint(&self, (width, height): (i32, i32), tick: i32, rings: &[Ring]) -> Painting {
+    /// What it looks like while nothing moves.
+    #[cfg(test)]
+    pub fn at_rest(&self, size: (i32, i32)) -> Painting {
+        self.at_step(size, 0)
+    }
+
+    #[cfg(test)]
+    fn at_step(&self, size: (i32, i32), tick: i32) -> Painting {
+        self.paint(size, tick, &[], &mut Lands::default())
+    }
+
+    /// Paints it into a window of this size. `tick` counts the steps of what goes on all the time, and
+    /// what took long to work out for the last one is in `lands`.
+    pub fn paint(
+        &self,
+        (width, height): (i32, i32),
+        tick: i32,
+        rings: &[Ring],
+        lands: &mut Lands,
+    ) -> Painting {
         let look = self.look;
         let mut view = View {
             picture: Picture::new(width, sky(self, (width, height), rings)),
@@ -197,7 +233,9 @@ impl Landscape {
             width,
             height,
             horizon: self.horizon,
+            tick,
             wave: wave(tick),
+            lands: std::mem::take(lands).of(self, (width, height)),
         };
         let mut stars = view.stars(self.stars, tick);
         let is_hole = self.place == GameMode::Endless;
@@ -205,7 +243,7 @@ impl Landscape {
             // They come from behind the horizon beside the cathedral.
             let Site { x, height, .. } = self.winter.cathedral;
             let start = x - (1.64 * height) as i32;
-            view.aurora(start, northern_lights(self.level), &self.winter, tick);
+            view.aurora(start, northern_lights(self.level), self, tick);
         }
         let sky: Vec<_> = stars.iter().map(|star| view.color_of(star)).collect();
         if !is_hole {
@@ -214,14 +252,11 @@ impl Landscape {
         if self.place == GameMode::Classic && !self.is_eclipsed {
             view.seas();
         }
-        if matches!(self.place, GameMode::Marathon | GameMode::Ultra) && !self.is_eclipsed {
-            view.clouds(tick / 3);
-        }
         let mut lights = Vec::new();
         match self.place {
-            GameMode::Marathon => view.mountains(),
+            GameMode::Marathon => lights = view.mountains(&self.words, tick / 3),
             GameMode::Sprint => view.oasis(),
-            GameMode::Ultra => view.sea(),
+            GameMode::Ultra => view.sea(tick / 3),
             GameMode::Endless => view.space(self, tick, rings),
             GameMode::Classic => lights = view.winter(self),
             GameMode::Zen => view.garden(self.bloom, self.petals, tick),
@@ -235,6 +270,7 @@ impl Landscape {
         for star in &mut stars {
             star.brightness *= 1.0 - self.dimmed;
         }
+        *lands = view.lands;
         let mut picture = view.picture;
         if self.dimmed > 0.0 {
             picture.shade((0, 0), (width, height), look.ink, self.dimmed);
@@ -335,7 +371,11 @@ fn sky(landscape: &Landscape, (width, height): (i32, i32), rings: &[Ring]) -> Ve
         look, sun, horizon, ..
     } = landscape;
     let outer = RING_NIGHTS.map(|part| look.glow.mix(look.night, part));
-    let edges = RINGS.map(|part| part * *horizon as f32 / HORIZON);
+    let mut edges = RINGS.map(|part| part * *horizon as f32 / HORIZON);
+    if landscape.place == GameMode::Endless {
+        // Above the disc of a small hole, there would only be a thin line of the first ring.
+        edges[0] = edges[0].min(0.5 * sun.radius as f32);
+    }
     let pixels = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
     let color = |(x, y)| {
         let distance = sun.distance(x, y) - sun.radius as f32;
@@ -354,6 +394,32 @@ fn sky(landscape: &Landscape, (width, height): (i32, i32), rings: &[Ring]) -> Ve
 /// How far from the middle of a sun with this radius nothing bright can be read.
 pub fn glare(radius: i32, horizon: i32) -> i32 {
     (HALO_WIDTH * (radius as f32 + RINGS[1] * horizon as f32 / HORIZON)).ceil() as i32
+}
+
+/// The column opposite the sun, where there is something else to look at. Both are as far away from the
+/// middle of the window.
+pub fn opposite(sun: &Sun, width: i32) -> i32 {
+    width - (0.87 * sun.x as f32) as i32
+}
+
+/// How much of something gets lost in the haze if words are in front of it. The more of it they hide,
+/// the further away it seems to be. `shape` tells for its rows of pixels where it begins and ends
+/// there.
+pub fn haze(shape: impl Iterator<Item = (i32, [f32; 2])>, words: &[Place]) -> f32 {
+    const MOST: f32 = 0.65;
+    /// From this part of it on, it does not get any fainter.
+    const ENOUGH: f32 = 0.15;
+    let [mut whole, mut hidden] = [0.0; 2];
+    for (y, [start, end]) in shape {
+        whole += end - start;
+        for ((x, top), (width, height)) in words {
+            if (*top..top + height).contains(&y) {
+                let [left, right] = [*x, x + width].map(|x| x as f32);
+                hidden += (right.min(end) - left.max(start)).max(0.0);
+            }
+        }
+    }
+    MOST * (hidden / (ENOUGH * whole)).min(1.0)
 }
 
 /// The usual horizon in a window with so many rows of pixels.
@@ -377,8 +443,11 @@ struct View {
     width: i32,
     height: i32,
     horizon: i32,
+    /// Counts the steps of what goes on all the time.
+    tick: i32,
     /// Where the waves on the water are.
     wave: f32,
+    lands: Lands,
 }
 
 impl View {
@@ -460,26 +529,6 @@ impl View {
             let is_dark = |[x, y, reach]: &[f32; 3]| (dx - x).hypot(dy - y) < *reach;
             if SEAS.iter().any(is_dark) {
                 self.picture.blend(x, y, tone, 0.2);
-            }
-        }
-    }
-
-    /// Flat stripes that drift over the sky.
-    fn clouds(&mut self, drift: i32) {
-        const CLOUDS: [[f32; 4]; 4] = [
-            [-2.9, 0.15, 2.3, 0.4],
-            [0.7, 0.5, 2.6, 0.4],
-            [-1.3, -1.35, 1.7, 0.3],
-            [1.6, -0.8, 1.9, 0.3],
-        ];
-        for [dx, dy, length, strength] in CLOUDS {
-            let [dx, dy, length] =
-                [dx, dy, length].map(|part| (part * self.sun.radius as f32) as i32);
-            // Where they leave the window, they come back on the other side.
-            let x = (self.sun.x + dx + length + drift).rem_euclid(self.width + length) - length;
-            for x in x..x + length {
-                self.picture
-                    .blend(x, self.sun.y + dy, self.look.glow, strength);
             }
         }
     }

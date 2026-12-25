@@ -107,7 +107,7 @@ impl<'a> Fleet<'a> {
     fn far_away(&self, number: usize) -> (i32, i32) {
         let [way, side] = spread(63, number, 1.0);
         let side = (2.0 * side - 1.0) * (1.0 + number as f32 / 30.0).min(2.4);
-        let [x, y] = self.river.light(way * self.river.over_water, side);
+        let [x, y] = self.river.light(way * self.river.on_water, side);
         (x as i32, y as i32)
     }
 
@@ -310,14 +310,20 @@ mod tests {
         River::new(SIZE, 80, &HOLE, 157)
     }
 
+    /// The same after so many lines. The hole rises along with them.
+    fn river_after(lines: usize) -> River {
+        let y = HOLE.y - lines as i32 % 10 / 2;
+        River::new(SIZE, 80, &Sun { y, ..HOLE }, 157)
+    }
+
     /// During a level, nothing else changes, and one can always see it. When the river is full, it
     /// takes the place of an old one.
     #[test]
     fn every_line_lights_a_lantern() {
         for lines in (1..200).filter(|lines| lines % 10 > 0) {
-            let river = river();
-            let [before, after] =
-                [lines - 1, lines].map(|lines| Fleet::new(&river, &space(lines, Some(HIDDEN))));
+            let rivers = [lines - 1, lines].map(river_after);
+            let fleet = |river, lines| Fleet::new(river, &space(lines, Some(HIDDEN)));
+            let [before, after] = [fleet(&rivers[0], lines - 1), fleet(&rivers[1], lines)];
             let [old, new] = [&before, &after].map(|fleet| fleet.lanterns(0, &[]));
             let places = |fleet: &Fleet| -> Vec<_> {
                 fleet.sparks.iter().map(|spark| spark.place).collect()

@@ -324,4 +324,21 @@ pub mod tests {
         assert_eq!((settings.level, settings.next_count), (1, 6));
         assert_eq!(style, Some(Style::Terminal));
     }
+
+    /// Each game leaves alone what others have changed, even if they do so right now.
+    #[cfg(unix)]
+    #[test]
+    fn changes_of_the_same_moment_are_all_there() {
+        let dir = TempDir::new("changes");
+        let changes = Setting::RULES.iter().map(|rule| with_changed(*rule));
+        let games: Vec<_> = changes.map(|change| (open(&dir), change)).collect();
+        std::thread::scope(|scope| {
+            for (mut file, change) in games {
+                scope.spawn(move || file.update(preferences(change)));
+            }
+        });
+        let saved = text(&dir);
+        let count = saved.matches(':').count();
+        assert_eq!(count, Setting::RULES.len(), "{saved}");
+    }
 }

@@ -4,8 +4,8 @@ use std::f32::consts::PI;
 use std::ops::RangeInclusive;
 
 use super::super::color::Rgb;
-use super::winter::{Moonlight, haze};
-use super::{CALM, Place, Star, View, WINDOW_LIGHTS};
+use super::light::Light;
+use super::{CALM, Place, Star, View, WINDOW_LIGHTS, haze};
 
 /// How high it is if there is enough room, as a part of the sky, and how high it is at least.
 const HIGHEST: f32 = 0.74;
@@ -195,7 +195,7 @@ impl Skin {
 
 impl View {
     /// Returns its lights.
-    pub(super) fn cathedral(&mut self, site: &Site, light: &Moonlight) -> Vec<Star> {
+    pub(super) fn cathedral(&mut self, site: &Site, light: &Light) -> Vec<Star> {
         let ground = (site.x, self.ground());
         for tower in &TOWERS {
             self.walls(ground, site.height, tower, light);
@@ -217,7 +217,7 @@ impl View {
         lit.map(window).collect()
     }
 
-    fn walls(&mut self, (middle, base): (i32, i32), size: f32, tower: &Tower, light: &Moonlight) {
+    fn walls(&mut self, (middle, base): (i32, i32), size: f32, tower: &Tower, light: &Light) {
         let length = |part: f32| (part * size).round() as i32;
         let x = middle + length(tower.x);
         let half = length(tower.half).max(1);
@@ -236,7 +236,7 @@ impl View {
     }
 
     /// The dome of a tower and the cross on it.
-    fn dome(&mut self, (middle, base): (i32, i32), size: f32, tower: &Tower, light: &Moonlight) {
+    fn dome(&mut self, (middle, base): (i32, i32), size: f32, tower: &Tower, light: &Light) {
         let length = |part: f32| (part * size).round() as i32;
         let x = middle + length(tower.x);
         let base = base - length(tower.wall);
@@ -276,7 +276,7 @@ impl View {
     }
 
     /// It goes around all towers and has arches. Snow lies on its roof.
-    fn gallery(&mut self, (middle, base): (i32, i32), size: f32, light: &Moonlight) {
+    fn gallery(&mut self, (middle, base): (i32, i32), size: f32, light: &Light) {
         let [half, high, roof] = [0.52, 0.09, 0.05].map(|part| (part * size).round() as i32);
         let shadow = light.on(STONE, 0).mix(self.look.ink, 0.45);
         for right in -half..=half {

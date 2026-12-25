@@ -200,7 +200,7 @@ mod tests {
     }
 
     fn painted(landscape: &Landscape, size: (i32, i32)) -> Picture {
-        let painting = landscape.paint(size, 0, &[]);
+        let painting = landscape.at_rest(size);
         let mut picture = painting.picture.clone();
         painting.light_stars(&mut picture, &[], &[]);
         picture
@@ -311,7 +311,7 @@ mod tests {
     fn lights_of_the_palace_do_not_pretend_to_be_something_else() {
         let size = (160, 100);
         let landscape = palace(2, size);
-        let (dark, lit) = (landscape.paint(size, 0, &[]), painted(&landscape, size));
+        let (dark, lit) = (landscape.at_rest(size), painted(&landscape, size));
         let is_light = |(x, y): &(i32, i32)| lit.color_at(*x, *y) != dark.picture.color_at(*x, *y);
         let (x, y) = pixels_of(size).find(is_light).unwrap();
         let is_lit = |draw: &dyn Fn(&mut Picture), words: &[(i32, i32)]| {

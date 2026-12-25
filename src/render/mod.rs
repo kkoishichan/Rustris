@@ -74,8 +74,11 @@ impl Painter {
             self.fancy.is_alone = self.is_alone;
             self.fancy.draw(frame, screen, now);
         } else {
-            // By the time it is back, something else may be going on.
-            self.fancy = Fancy::default();
+            // By the time it is back, something else may be going on. On the same page, it may only be
+            // away for a moment: the window is too small, or the player tries the other style.
+            if !self.fancy.was_at(screen) {
+                self.fancy = Fancy::default();
+            }
             self.plain.draw(frame, screen);
         }
         frame.min_size = plain::MIN_SIZE;

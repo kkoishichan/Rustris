@@ -24,8 +24,9 @@ const LEAN: f32 = PI / 10.0;
 /// `SMALL` pixels to each side, that would be narrower than a pixel, so the gas begins further inside.
 const INNER: [f32; 2] = [1.9, 2.45];
 const SMALL: i32 = 10;
-/// Where the gas ends: in the arch, and in front of the hole.
-const OUTER: [f32; 2] = [4.4, 5.8];
+/// Where the gas ends: in the arch, and in front of the hole. Even if the first one was only a little
+/// larger, a single pixel would stand on top of the arch at some sizes.
+const OUTER: [f32; 2] = [4.38, 5.8];
 /// The same for both ends of the disc. On the right, the gas comes towards us and is brighter, so one
 /// can see more of it.
 const ENDS: [f32; 2] = [7.6, 9.0];
@@ -391,5 +392,41 @@ mod tests {
         let rows = small.y - small.radius..small.y + small.radius;
         assert!(40 <= rows.start && rows.end <= 60, "{small:?}");
         assert_eq!(place(false, &|_| Some(0)), None);
+    }
+
+    /// Neither on top of the arch, nor on top of any brighter part of it.
+    #[test]
+    fn no_pixel_stands_alone_on_top_of_the_arch() {
+        for radius in 5..=24 {
+            let hole = Sun { radius, ..HOLE };
+            for darkest in 0..TONES.len() {
+                let is_bright = |place| matches!(part_at(&hole, place), Some(Part::Gas(tone)) if tone <= darkest);
+                let width = |y: i32| (0..200).filter(|x| is_bright((*x, y))).count();
+                let top = (0..hole.y).map(width).find(|width| *width > 0);
+                assert!(
+                    top >= Some(3),
+                    "{top:?} of tone {darkest} with radius {radius}"
+                );
+            }
+        }
+    }
+
+    /// Only crumbs of it would be left there.
+    #[test]
+    fn nothing_of_a_small_hole_is_below_its_disc() {
+        for radius in 3..10 {
+            let hole = Sun { radius, ..HOLE };
+            for x in 0..200 {
+                let column = (hole.y..100).map(|y| part_at(&hole, (x, y)));
+                let below = column
+                    .skip_while(|it| !is_gas(*it))
+                    .skip_while(|it| is_gas(*it));
+                assert_eq!(
+                    below.flatten().count(),
+                    0,
+                    "column {x} with radius {radius}"
+                );
+            }
+        }
     }
 }

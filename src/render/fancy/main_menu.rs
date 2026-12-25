@@ -1,7 +1,5 @@
 //! The main page is a poster for every mode.
 
-use std::ops::Range;
-
 use super::Act;
 use super::brush::Brush;
 use super::motion::Phase;
@@ -81,15 +79,15 @@ fn space(about: &MainMenu, size: (i32, i32)) -> Landscape {
     /// window then, if it is a pixel closer to the water, and if no words hide how the light of the
     /// river gets onto its disc.
     const CUT: f32 = 0.33;
-    const HIGHER: f32 = 0.2;
-    const HIDDEN: f32 = 6.0;
+    const HIGHER: f32 = 0.35;
+    const HIDDEN: f32 = 10.0;
     let (width, height) = size;
     let room = Room::new(size);
     let words = left_edges(about, size);
     let edge = |row: i32| Some((*words.get(row as usize)?)? - GAP);
     let largest = solo::largest_hole(height) * solo::growth(about.level);
     let largest = largest.min(0.1 * width as f32);
-    // `floor` is a row of which it is right above.
+    // It is above the row `floor`, as close to that as words allow.
     let hole_above = |floor: i32| {
         let margin = (0..floor).filter_map(edge).min().unwrap_or(width / 3);
         let best = |radius: f32| {
@@ -104,32 +102,34 @@ fn space(about: &MainMenu, size: (i32, i32)) -> Landscape {
     let below = (room.about..room.items).find(|row| edge(*row).is_none());
     let below = below.unwrap_or(room.items);
     let is_hidden = |(x, y)| y < below && edge(y).is_some_and(|edge| edge <= x);
-    let worth = |horizon: i32, floor: i32, hole: &Sun| {
+    let worth = |horizon: i32, hole: &Sun| {
         let radius = hole.radius as f32;
         // Nobody misses the tip of the disc.
         let cut = (2.5 * radius - hole.x as f32).max(0.0);
         // A little less water does not matter, but a lot does.
         let lower = (horizon - usual).max(0) as f32;
         let loss = 0.7 * lower * lower / height as f32;
+        let lowest = horizon as f32 - solo::ABOVE_WATER * radius;
+        let higher = (lowest.round() - hole.y as f32).max(0.0);
         let hidden = hidden_light(size, horizon, hole, ford, is_hidden);
-        radius - loss - CUT * cut - HIGHER * (horizon - floor) as f32 - HIDDEN * hidden
+        radius - loss - CUT * cut - HIGHER * higher - HIDDEN * hidden
     };
-    let place_in = |horizons: Range<i32>| {
-        // There may be more room for it above those words than beside them.
-        let places =
-            horizons.flat_map(|horizon| [horizon, room.about].map(|floor| (horizon, floor)));
-        let holes = places.filter_map(|(horizon, floor)| {
-            let hole = hole_above(floor)?;
-            Some((worth(horizon, floor, &hole), (horizon, hole)))
-        });
-        // The first one of the best.
-        let best = holes.reduce(|a, b| if b.0 > a.0 { b } else { a });
-        best.map(|(_, place)| place)
+    let end = if room.columns() > 1 {
+        room.items
+    } else {
+        (LOWEST * height as f32) as i32
     };
-    let last = (LOWEST * height as f32) as i32;
-    let items = if room.columns() > 1 { room.items } else { last };
-    let place = place_in(below..items).or_else(|| place_in(items..last + 1));
-    let (horizon, hole) = place.unwrap_or_else(|| (usual, solo::sunset(about.mode.mode, size)));
+    // There may be more room for it above those words than beside them.
+    let places =
+        (below..end).flat_map(|horizon| [horizon, room.about].map(|floor| (horizon, floor)));
+    let holes = places.filter_map(|(horizon, floor)| {
+        let hole = hole_above(floor)?;
+        Some((worth(horizon, &hole), (horizon, hole)))
+    });
+    // The first one of the best.
+    let best = holes.reduce(|a, b| if b.0 > a.0 { b } else { a });
+    let nowhere = || (usual, solo::sunset(about.mode.mode, size));
+    let (horizon, hole) = best.map_or_else(nowhere, |(_, place)| place);
     let mut landscape = Landscape {
         horizon,
         ..Landscape::new(about.mode.mode, about.level, hole, size)
@@ -195,7 +195,7 @@ mod tests {
     fn the_moon_is_never_behind_the_title() {
         for size in SIZES {
             let landscape = landscape(&home(GameMode::Challenge), size);
-            let picture = landscape.paint(size, 0, &[]).picture;
+            let picture = landscape.at_rest(size).picture;
             let ((left, top), (_, height)) = place_of_title(size);
             for y in top..top + height {
                 let mut colors = (left..size.0).map(|x| picture.color_at(x, y));
@@ -241,7 +241,9 @@ mod tests {
     #[test]
     fn the_river_is_never_lost_behind_words() {
         let low = [(100, 62), (120, 80), (125, 62), (160, 80), (200, 72)];
-        for size in SIZES.into_iter().chain(low) {
+        // There is a lot of room above the words, but that is far away from the water.
+        let high = [(149, 172), (158, 190), (182, 204), (209, 206), (213, 240)];
+        for size in SIZES.into_iter().chain(low).chain(high) {
             let about = MainMenu {
                 objective: "As long as you can",
                 best: "Best 1,312,480",
@@ -260,6 +262,7 @@ mod tests {
             } else {
                 let hidden = hidden_light(size, horizon, &sun, space.ford, is_hidden);
                 assert!(hidden < 0.5, "{hidden} in {size:?}");
+                assert!(horizon - sun.y < 3 * sun.radius, "{size:?}");
             }
         }
     }

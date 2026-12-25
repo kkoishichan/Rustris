@@ -439,6 +439,57 @@ fn a_style_forgets_what_was_there_before_another_one() {
     assert!(back == fresh);
 }
 
+/// A window can be too small for a moment, or the player has a look at the other style.
+#[test]
+fn a_page_is_the_same_after_another_style() {
+    const SIZE: (usize, usize) = (100, 34);
+    let game = quiet_game(GameMode::Endless);
+    let menu = Panel::new("").item((), "");
+    let about = MainMenu {
+        mode: resting(GameMode::Classic),
+        level: 0,
+        objective: "",
+        best: "",
+        alert: "",
+    };
+    let main = Screen::Main(about, menu.at(()));
+    let pause = Screen::Solo(&game, SoloState::Paused(menu.at(())));
+    let settings = Screen::Settings(game.mode, game.level, menu.at(()));
+    let records = Screen::Records(resting(GameMode::Classic), &[], menu.at(()));
+    let help = Screen::Controls(menu.at(()), &[]);
+    for (before, page) in [
+        (&pause, &settings),
+        (&pause, &help),
+        (&main, &records),
+        (&main, &help),
+    ] {
+        let ways = [
+            (Style::Fancy, SIZE),
+            (Style::Fancy, (79, 24)),
+            (Style::Terminal, SIZE),
+        ];
+        let [usual, small, other] = ways.map(|(style, size)| {
+            let mut painter = Painter::new(Style::Fancy);
+            // So the waves stand still.
+            painter.is_alone = true;
+            let mut frame = Frame::new(SIZE);
+            let steps = [
+                (before, Style::Fancy, SIZE),
+                (page, Style::Fancy, SIZE),
+                (page, style, size),
+                (page, Style::Fancy, SIZE),
+            ];
+            for (i, (screen, style, size)) in (0..).zip(steps) {
+                painter.style = style;
+                frame = Frame::new(size);
+                painter.draw(&mut frame, screen, Duration::from_secs(10 * i));
+            }
+            frame.rows().flatten().copied().collect::<Vec<_>>()
+        });
+        assert!(small == usual && other == usual);
+    }
+}
+
 #[test]
 fn every_state_of_a_game_can_be_drawn() {
     const ACTIONS: [Action; 5] = [
