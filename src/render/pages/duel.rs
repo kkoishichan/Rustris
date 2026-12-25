@@ -302,6 +302,15 @@ impl Room {
         self.boards[1] - self.boards[0] - self.board_width()
     }
 
+    /// The most columns that numbers in the middle can take beside this name. They are above the boards,
+    /// so they do not have to stay between these.
+    fn width_beside(&self, name: &str) -> i32 {
+        let between = self.between_boards();
+        let name = self.font.width(name) + gap_beside(self.font);
+        let more = self.size.0 - self.axis() - between / 2 - name;
+        between + 2 * more.max(0)
+    }
+
     /// Where something is written that ends with the same row as the numbers.
     fn above_boards(&self, font: Font) -> i32 {
         let (y, largest) = self.number;
@@ -661,7 +670,8 @@ fn draw_wins(u: &mut dyn Surface, room: &Room, wins: [u32; 2]) -> i32 {
     let (_, largest) = room.number;
     let fonts = largest.and_smaller().iter().copied();
     // There can be any number of matches.
-    let Some(font) = first_or_last(fonts, |font| 2 * half(*font) <= room.between_boards()) else {
+    let most = room.width_beside("Opponent");
+    let Some(font) = first_or_last(fonts, |font| 2 * half(*font) <= most) else {
         return 0;
     };
     let (y, gap) = (room.above_boards(font), gap_beside(font));
@@ -678,11 +688,7 @@ fn draw_wins(u: &mut dyn Surface, room: &Room, wins: [u32; 2]) -> i32 {
 fn draw_points(u: &mut dyn Surface, room: &Room, points: u32) -> i32 {
     let texts = [text::grouped(points), points.to_string()];
     let texts = texts.each_ref().map(String::as_str);
-    let width = room.between_boards() - 2;
-    // It is above the boards, so it can take some of their columns, up to the longest name.
-    let name = room.font.width("Level 20") + gap_beside(room.font);
-    let free = room.size.0 - room.axis() - name - width / 2 - 1;
-    let (width, (_, largest)) = (width + 2 * free.max(0), room.number);
+    let (width, (_, largest)) = (room.width_beside("Level 20") - 2, room.number);
     let (points, font) = within(width, &texts, largest);
     let place = (room.axis() - width / 2, room.above_boards(font));
     u.write_centered(place, width, points, font, Ink::Normal);

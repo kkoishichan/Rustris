@@ -926,6 +926,36 @@ fn boards_stay_where_they_are() {
     }
 }
 
+/// Two players can meet again and again.
+#[test]
+fn many_wins_are_written_like_a_few() {
+    let game = quiet_game(GameMode::Versus);
+    let opponent = game.snapshot();
+    for size in [
+        (95, 50),
+        (100, 31),
+        (125, 31),
+        (125, 63),
+        (160, 50),
+        (251, 63),
+    ] {
+        let font_of = |wins: u32| {
+            let duel = Duel {
+                wins: Some([wins, 0]),
+                ..duel(&game, &opponent)
+            };
+            let sketch = Sketch::of(&in_play(&duel, false), size);
+            let mut fonts = sketch.things.iter().filter_map(|(thing, _)| match thing {
+                Thing::Text(text, font, _) if *text == wins.to_string() => Some(*font),
+                _ => None,
+            });
+            fonts.next()
+        };
+        assert_eq!(font_of(1234), font_of(1), "in {size:?}");
+        assert!(font_of(1).is_some_and(|font| font != Font::Plain));
+    }
+}
+
 /// Both players are in the same situation, with pieces that look the same from both sides.
 #[test]
 fn a_match_is_its_own_mirror_image() {
