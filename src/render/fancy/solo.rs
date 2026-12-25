@@ -2,10 +2,10 @@
 
 use super::Act;
 use super::brush::Brush;
-use super::hole;
 use super::look::{BLOSSOM, piece_color};
 use super::motion::{Clock, Phase};
 use super::scenery::{Landscape, Ring, Site, Sun, horizon, opposite};
+use super::{duel, hole};
 use crate::game::{BOARD_WIDTH, EMPTY, Game, GameMode, Progress, VISIBLE_HEIGHT};
 use crate::render::noise::noise;
 use crate::render::pages::solo::Room;
@@ -19,9 +19,9 @@ const DIMMED_SPACE: f32 = 0.3;
 const DIMMED_WINTER: f32 = 0.28;
 /// How much of the moon gets lost behind thin clouds if there is something to read in front of it.
 const VEIL: f32 = 0.5;
-/// How far above the water the middle of a black hole is, as a multiple of its radius. The lower end of
-/// its disc nearly touches that.
-pub const ABOVE_WATER: f32 = 1.5;
+/// How far above the water the middle of a black hole is, as a multiple of its radius. There is just a
+/// little sky below the lower end of its disc.
+pub const ABOVE_WATER: f32 = 1.65;
 /// How strong its light and the one of the lanterns are during a game, when that has been lost, and
 /// after a record.
 const GLOW: [f32; 2] = [0.92, 0.96];
@@ -60,9 +60,14 @@ pub fn sun(mode: GameMode, size: (i32, i32), height: f32) -> Sun {
     Sun::new(x, horizon(size.1), radius, height)
 }
 
-/// The radius of the shadow that a black hole has at a level, if there is enough room.
-pub fn size_of_hole(level: u32, height: i32) -> f32 {
-    (0.1 + 0.05 * hole::nearness(level)) * height as f32
+/// The radius of the shadow of a black hole when it is as near as it can be, and how much of that there
+/// is at a level.
+pub fn largest_hole(height: i32) -> f32 {
+    0.15 * height as f32
+}
+
+pub fn growth(level: u32) -> f32 {
+    0.7 + 0.3 * hole::nearness(level)
 }
 
 /// On the left of the board as well, above the water. `rise` is how much of a level has been completed.
@@ -74,10 +79,12 @@ fn black_hole(level: u32, size: (i32, i32), rise: f32) -> Sun {
     let way = 0.03 * height;
     let best = |radius: f32| {
         let y = horizon(size.1) as f32 - ABOVE_WATER * radius - way;
-        [(left - 1.75 * radius).max(1.1 * radius), y]
+        [(left - 1.75 * radius).max(hole::MARGIN * radius), y]
     };
-    let largest = size_of_hole(level, size.1).min(left / 2.6);
-    let highest = hole::beside(largest, false, best, |row| room.left_edge(row));
+    let place = |radius: f32| hole::beside(radius, false, best, |row| room.left_edge(row));
+    // If there is little room, it is smaller all the time, but it still comes nearer.
+    let nearest = place(largest_hole(size.1).min(left / 2.6));
+    let highest = nearest.and_then(|hole| place(hole.radius as f32 * growth(level)));
     highest.map_or_else(
         || sunset(GameMode::Endless, size),
         |highest| Sun {
@@ -92,80 +99,108 @@ pub fn sunset(mode: GameMode, size: (i32, i32)) -> Sun {
     sun(mode, size, SUNSET)
 }
 
-pub fn landscape(game: &Game, state: &SoloState, size: (i32, i32)) -> Landscape {
-    let height = sun_height(game, state);
-    let sun = match game.mode {
-        GameMode::Endless => black_hole(game.level, size, (game.lines % 10) as f32 / 10.0),
-        _ => sun(game.mode, size, height),
-    };
-    let room = Room::new(size, game.mode);
-    let mut landscape = Landscape {
-        dimmed: DIMMED[usize::from(room.has_high_numbers())],
-        haze: HAZE,
-        is_eclipsed: matches!(state, SoloState::Paused(_)),
-        // They would stand still in the air.
-        petals: 0,
-        ..Landscape::new(game.mode, game.level, sun, size)
-    };
-    // There are more of them with every line, but they never fill the sky.
-    match game.mode {
-        GameMode::Endless => {
-            let is_record = ending(state) == Some(Ending::Record);
-            landscape.dimmed = DIMMED_SPACE * if is_record { 0.75 } else { 1.0 };
-            let space = &mut landscape.space;
-            space.lines = game.lines as usize;
-            space.ford = room.x + 13 * room.block;
-            space.hidden = Some(room.front());
-            [space.heat, space.flame] = match ending(state) {
-                Some(Ending::Lost) => EMBERS,
-                Some(Ending::Record) => BLAZE,
-                _ => GLOW,
-            };
-        }
-        GameMode::Classic => {
-            landscape.dimmed = DIMMED_WINTER;
-            let words = room.sides_of_console();
-            // Then the moon is behind them.
-            let is_free = words[0].0.0.min(words[1].0.0) > sun.x + sun.radius;
-            landscape.haze = if is_free { 0.0 } else { VEIL };
-            let winter = &mut landscape.winter;
-            winter.rocket.points = game.score;
-            winter.lights = match ending(state) {
-                Some(Ending::Lost) => 0.45,
-                Some(Ending::Record) => 1.3,
-                _ => 1.0,
-            };
-            // It is never behind the board or the next piece.
-            let [.., name, next, _] = words;
-            let edge = |row| {
-                let is_beside = (name.0.1..next.0.1 + next.1.1).contains(&row);
-                Some(if is_beside {
-                    next.0.0 + next.1.0.max(name.1.0)
-                } else {
-                    room.x + room.width()
-                })
-            };
-            let window = (size.0, landscape.horizon);
-            winter.cathedral = Site::beside(window, opposite(&sun, size.0), edge);
-            winter.give_way(window.1, &words);
-        }
-        GameMode::Zen => landscape.bloom = (0.3 + 0.007 * game.lines as f32).min(1.0),
-        _ => {}
-    }
-    landscape
+/// How a game stands, as far as its landscape tells.
+#[derive(Clone, Copy)]
+pub struct Standing {
+    mode: GameMode,
+    level: u32,
+    lines: u32,
+    score: u32,
+    /// How high the sun is, from 0 to 1.
+    height: f32,
+    ending: Option<Ending>,
+    is_paused: bool,
 }
 
-fn ending(state: &SoloState) -> Option<Ending> {
-    match state {
-        SoloState::Over { ending, .. } => Some(*ending),
-        _ => None,
+impl Standing {
+    pub fn of(game: &Game, state: &SoloState) -> Self {
+        let ending = match state {
+            SoloState::Over { ending, .. } => Some(*ending),
+            _ => None,
+        };
+        Self {
+            mode: game.mode,
+            level: game.level,
+            lines: game.lines,
+            score: game.score,
+            height: sun_height(game, ending),
+            ending,
+            is_paused: matches!(state, SoloState::Paused(_)),
+        }
+    }
+
+    pub fn landscape(&self, size: (i32, i32)) -> Landscape {
+        let Self { mode, ending, .. } = *self;
+        // A match against a bot has a pause, and stays where it is.
+        if mode.is_match() {
+            return duel::palace(self.level, size);
+        }
+        let sun = match mode {
+            GameMode::Endless => black_hole(self.level, size, (self.lines % 10) as f32 / 10.0),
+            _ => sun(mode, size, self.height),
+        };
+        let room = Room::new(size, mode);
+        let mut landscape = Landscape {
+            dimmed: DIMMED[usize::from(room.has_high_numbers())],
+            haze: HAZE,
+            is_eclipsed: self.is_paused,
+            // They would stand still in the air.
+            petals: 0,
+            ..Landscape::new(mode, self.level, sun, size)
+        };
+        match mode {
+            GameMode::Endless => {
+                let is_record = ending == Some(Ending::Record);
+                landscape.dimmed = DIMMED_SPACE * if is_record { 0.75 } else { 1.0 };
+                let space = &mut landscape.space;
+                space.lines = self.lines as usize;
+                space.ford = room.x + 13 * room.block;
+                space.hidden = Some(room.front());
+                [space.heat, space.flame] = match ending {
+                    Some(Ending::Lost) => EMBERS,
+                    Some(Ending::Record) => BLAZE,
+                    _ => GLOW,
+                };
+            }
+            GameMode::Classic => {
+                landscape.dimmed = DIMMED_WINTER;
+                let words = room.sides_of_console();
+                // Then the moon is behind them.
+                let is_free = words[0].0.0.min(words[1].0.0) > sun.x + sun.radius;
+                landscape.haze = if is_free { 0.0 } else { VEIL };
+                let winter = &mut landscape.winter;
+                winter.rocket.build(self.score);
+                winter.lights = match ending {
+                    Some(Ending::Lost) => 0.45,
+                    Some(Ending::Record) => 1.3,
+                    _ => 1.0,
+                };
+                // It is never behind the board or the next piece.
+                let [.., name, next, _] = words;
+                let edge = |row| {
+                    let is_beside = (name.0.1..next.0.1 + next.1.1).contains(&row);
+                    Some(if is_beside {
+                        next.0.0 + next.1.0.max(name.1.0)
+                    } else {
+                        room.x + room.width()
+                    })
+                };
+                let window = (size.0, landscape.horizon);
+                winter.cathedral = Site::beside(window, opposite(&sun, size.0), edge);
+                winter.give_way(window.1, &words);
+            }
+            // There are more blossoms with every line, but they never fill the sky.
+            GameMode::Zen => landscape.bloom = (0.3 + 0.007 * self.lines as f32).min(1.0),
+            _ => {}
+        }
+        landscape
     }
 }
 
 /// From 0 to 1.
-fn sun_height(game: &Game, state: &SoloState) -> f32 {
+fn sun_height(game: &Game, ending: Option<Ending>) -> f32 {
     let Progress { level, goal } = Progress::of(game);
-    match ending(state) {
+    match ending {
         Some(Ending::Record) => 1.0,
         Some(Ending::Lost) => SUNSET,
         // It is the clock: when it has sunk into the sea, the time is up.
@@ -275,6 +310,10 @@ mod tests {
         keys: "",
     };
 
+    fn landscape(game: &Game, state: &SoloState, size: (i32, i32)) -> Landscape {
+        Standing::of(game, state).landscape(size)
+    }
+
     /// It rises along with the lines, but it is the clock of Ultra.
     #[test]
     fn the_sun_shows_how_far_the_player_is() {
@@ -313,7 +352,7 @@ mod tests {
             menu: menu.at(()),
         };
         let mut game = Game::new(GameMode::Endless, &Settings::default());
-        for size in [(251, 126), (125, 126), (125, 62), (80, 48)] {
+        for size in [(251, 126), (125, 126), (125, 62), (84, 126), (80, 48)] {
             let mut radii = Vec::new();
             for level in 1..=21 {
                 let mut at = |lines, state| {
@@ -332,6 +371,7 @@ mod tests {
                 radii.push(start.sun.radius);
             }
             assert!(radii.is_sorted(), "{radii:?} in {size:?}");
+            assert!(radii[0] < radii[19], "{radii:?} in {size:?}");
             assert_eq!(radii[19], radii[20]);
         }
     }

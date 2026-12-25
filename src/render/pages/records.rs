@@ -180,7 +180,7 @@ impl Honours {
 
 pub fn draw(u: &mut dyn Surface, slide: ModeSlide, records: &[ScoreRecord], menu: Menu) {
     let (size, mode) = (u.size(), slide.mode);
-    let sheets = Sheet::all(size, [&Note::default(), &Note::default()]);
+    let sheets = Sheet::all(size, [&Note::default(), &Note::default()], menu);
     let ways = sheets.iter().flat_map(|sheet| {
         let honours = Honours::all(size.0, sheet.font, mode, records);
         honours.map(move |honours| (sheet, honours))

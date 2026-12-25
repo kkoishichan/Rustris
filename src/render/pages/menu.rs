@@ -20,8 +20,8 @@ pub type Row = Vec<(String, Ink)>;
 pub struct Note {
     /// Every text in parts, so that they can be one below the other in a narrow window.
     texts: Vec<(Vec<String>, Ink)>,
-    /// How many of them are there in any case, even if there is little room.
-    least: usize,
+    /// Which of them are there in any case, even if there is little room.
+    needed: Range<usize>,
     /// Whether it says something else for every item. Nothing should move when it does.
     is_changing: bool,
 }
@@ -39,6 +39,14 @@ impl Note {
         }
     }
 
+    /// The same, but the last text always finds a place.
+    pub fn ending_with_a_fact(texts: &[&[&str]]) -> Self {
+        Self {
+            needed: texts.len().saturating_sub(1)..texts.len(),
+            ..Self::of(texts)
+        }
+    }
+
     /// The number that counts, and others.
     pub fn of_numbers(number: String, others: &[String]) -> Self {
         Self {
@@ -46,7 +54,7 @@ impl Note {
                 (vec![number], Ink::Normal),
                 (vec![others.join("   ")], Ink::Muted),
             ],
-            least: 2,
+            needed: 0..2,
             is_changing: false,
         }
     }
@@ -61,16 +69,18 @@ impl Note {
         Self {
             texts: texts.collect(),
             // The default of a setting matters less than what it does.
-            least: 1,
+            needed: 0..1,
             is_changing: lines.iter().any(|line| matches!(line, Line::Hint(_))),
         }
     }
 
     /// Only what has to be there.
     pub fn shortened(&self) -> Self {
+        let texts = self.texts.get(self.needed.clone()).unwrap_or_default();
         Self {
-            texts: self.texts.iter().take(self.least).cloned().collect(),
-            ..*self
+            texts: texts.to_vec(),
+            needed: 0..texts.len(),
+            is_changing: self.is_changing,
         }
     }
 
@@ -813,7 +823,7 @@ pub fn draw(u: &mut dyn Surface, menu: Menu, [about, note]: [Option<Note>; 2]) {
     let end = last.map_or(lines.len(), |last| last + 1);
     let about = about.unwrap_or_default();
     let note = note.unwrap_or_else(|| Note::of_lines(&lines[end..]));
-    let sheets = Sheet::all(u.size(), [&about, &note]);
+    let sheets = Sheet::all(u.size(), [&about, &note], menu);
     let places = sheets.iter().map(|sheet| (sheet.font, sheet.place.clone()));
     let places: Vec<_> = places.collect();
     if let Some((i, plan)) = Plan::find(menu, end, &places, false) {

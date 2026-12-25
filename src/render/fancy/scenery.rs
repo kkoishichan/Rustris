@@ -1,7 +1,7 @@
 //! What is behind everything else: a place for each mode, and a sun that shows how far the player is.
 //!
-//! All of it consists of areas with a single colour. When something moves, only their edges change, so
-//! that even a slow terminal can keep up.
+//! Nearly all of it consists of areas with a single colour. When something moves, only their edges
+//! change, so that even a slow terminal can keep up. Northern lights take more than that.
 
 mod aurora;
 mod cathedral;
@@ -31,6 +31,7 @@ pub use cathedral::Site;
 use garden::PETALS;
 pub use rocket::FLIGHT_STEPS;
 use space::Space;
+pub use space::hidden_light;
 use winter::Winter;
 pub use winter::opposite;
 
@@ -173,7 +174,15 @@ impl Landscape {
             let Sun { x, radius, .. } = landscape.sun;
             (landscape.place, x, radius, landscape.horizon)
         };
-        let light = |landscape: &Self| (landscape.look, landscape.space.heat);
+        let light = |landscape: &Self| {
+            let Self {
+                look,
+                space,
+                winter,
+                ..
+            } = landscape;
+            (*look, space.heat, winter.lights)
+        };
         light(self) == light(other) && place(self) == place(other)
     }
 
@@ -196,11 +205,11 @@ impl Landscape {
             // They come from behind the horizon beside the cathedral.
             let Site { x, height, .. } = self.winter.cathedral;
             let start = x - (1.64 * height) as i32;
-            view.aurora(start, northern_lights(self.level), self.winter.lights, tick);
+            view.aurora(start, northern_lights(self.level), &self.winter, tick);
         }
         let sky: Vec<_> = stars.iter().map(|star| view.color_of(star)).collect();
         if !is_hole {
-            view.disc(self.is_eclipsed, |y| sunlight(self, y, height));
+            view.disc(self);
         }
         if self.place == GameMode::Classic && !self.is_eclipsed {
             view.seas();
@@ -407,8 +416,8 @@ impl View {
         stars.filter(is_far).collect()
     }
 
-    /// While the game is paused, the sun is eclipsed. `light` tells its colour in a row of pixels.
-    fn disc(&mut self, is_eclipsed: bool, light: impl Fn(i32) -> Rgb) {
+    /// While the game is paused, the sun is eclipsed.
+    fn disc(&mut self, landscape: &Landscape) {
         let Sun {
             x: left,
             y: top,
@@ -417,12 +426,12 @@ impl View {
         let size = radius as f32;
         let shadow = self.look.night.mix(self.look.ink, 0.6);
         for y in top - radius..top + radius {
-            let light = light(y);
+            let light = sunlight(landscape, y, self.height);
             for x in left - radius..left + radius {
                 let [dx, dy] = self.sun.offset(x, y);
                 if dx.hypot(dy) < size {
                     let is_rim = (dx - 1.5).hypot(dy - 1.5) >= size - 0.6;
-                    let is_dark = is_eclipsed && !is_rim;
+                    let is_dark = landscape.is_eclipsed && !is_rim;
                     self.picture.dot(x, y, if is_dark { shadow } else { light });
                 }
             }

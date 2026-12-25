@@ -121,6 +121,12 @@ impl Font {
         self.height() + self.margin()
     }
 
+    /// This one and all that are smaller, the largest first.
+    pub fn and_smaller(self) -> &'static [Self] {
+        let i = Self::ALL.iter().position(|font| *font == self);
+        &Self::ALL[i.unwrap_or(0)..]
+    }
+
     /// The first of these fonts in which a text takes no more than so many columns, or the last one.
     pub fn fitting(fonts: &[Self], text: &str, width: i32) -> Self {
         let fits = |font: &&Self| font.width(text) <= width;

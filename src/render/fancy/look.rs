@@ -32,39 +32,30 @@ pub const RAINBOW: [Rgb; KIND_COUNT] = [
     PIECES[4], PIECES[5], PIECES[1], PIECES[3], PIECES[0], PIECES[6], PIECES[2],
 ];
 
-/// What the light of a flame in a lantern of paper looks like in the dark, from faint to blinding.
-const LANTERN: [Rgb; 8] = fire([
-    0x000000, 0x160808, 0x41190f, 0x823718, 0xc76524, 0xf6a346, 0xffd080, 0xffe8ac,
-]);
-/// How strong the light is that has these colours.
-const STRENGTHS: [f32; 8] = [0.0, 0.08, 0.2, 0.36, 0.54, 0.74, 0.9, 1.0];
+/// What the light of a flame in a lantern of paper looks like in the dark, from faint to blinding, and
+/// how strong it is then.
+const FLAME: [(f32, Rgb); 8] = [
+    (0.0, Rgb::BLACK),
+    (0.08, Rgb::hex(0x160808)),
+    (0.2, Rgb::hex(0x41190f)),
+    (0.36, Rgb::hex(0x823718)),
+    (0.54, Rgb::hex(0xc76524)),
+    (0.74, Rgb::hex(0xf6a346)),
+    (0.9, Rgb::hex(0xffd080)),
+    (1.0, Rgb::hex(0xffe8ac)),
+];
 /// So many steps are fine enough that nobody sees them.
 const TONES: usize = 40;
 
-const fn fire<const COUNT: usize>(codes: [u32; COUNT]) -> [Rgb; COUNT] {
-    let mut colors = [Rgb::BLACK; COUNT];
-    let mut i = 0;
-    while i < codes.len() {
-        colors[i] = Rgb::hex(codes[i]);
-        i += 1;
-    }
-    colors
-}
+/// All the colours that such a flame can have.
+pub struct Flame([Rgb; TONES + 1]);
 
-/// What glows, and which colours that has.
-#[derive(Clone, Debug)]
-pub struct Fire([Rgb; TONES + 1]);
-
-impl Fire {
-    pub fn of_lanterns() -> Self {
-        Self::new(LANTERN)
-    }
-
-    fn new(colors: [Rgb; 8]) -> Self {
+impl Flame {
+    pub fn new() -> Self {
         let tone = |i: usize| {
             let strength = i as f32 / TONES as f32;
-            let end = STRENGTHS.partition_point(|end| *end < strength).max(1);
-            let [low, high] = [end - 1, end].map(|i| (STRENGTHS[i], colors[i]));
+            let end = FLAME.partition_point(|(end, _)| *end < strength).max(1);
+            let [low, high] = [end - 1, end].map(|i| FLAME[i]);
             low.1.mix(high.1, (strength - low.0) / (high.0 - low.0))
         };
         Self(std::array::from_fn(tone))
@@ -72,12 +63,8 @@ impl Fire {
 
     /// What light of this strength adds to a colour.
     pub fn light(&self, strength: f32) -> Rgb {
-        self.0[tone(strength)]
+        self.0[(strength.clamp(0.0, 1.0) * TONES as f32 + 0.5) as usize]
     }
-}
-
-fn tone(strength: f32) -> usize {
-    (strength.clamp(0.0, 1.0) * TONES as f32 + 0.5) as usize
 }
 
 /// The two entries of a table between which a place from 0 to 1 is, and where it is between them.
@@ -85,6 +72,10 @@ fn between<T>(table: &[T], place: f32) -> (&T, &T, f32) {
     let place = place.clamp(0.0, 1.0) * (table.len() - 1) as f32;
     let step = (place as usize).min(table.len() - 2);
     (&table[step], &table[step + 1], place - step as f32)
+}
+
+const fn tones([a, b, c, d]: [u32; 4]) -> [Rgb; 4] {
+    [Rgb::hex(a), Rgb::hex(b), Rgb::hex(c), Rgb::hex(d)]
 }
 
 /// The gas around a black hole. How near that is goes from 0 to 1.
@@ -150,10 +141,10 @@ const SPACE: [Look; 4] = [
 ];
 /// The gas around it, from its brightest tone to the darkest one, at the same levels.
 const GAS: [[Rgb; 4]; SPACE.len()] = [
-    fire([0xfff0d2, 0xffc58c, 0xee8f80, 0x9a5a9c]),
-    fire([0xfff2dc, 0xffc8a4, 0xf48898, 0xa455ac]),
-    fire([0xfff4f8, 0xffc4de, 0xda8ade, 0x8258c0]),
-    fire([0xf8fdff, 0xc4e8ff, 0x80bcf4, 0x4a76cc]),
+    tones([0xfff0d2, 0xffc58c, 0xee8f80, 0x9a5a9c]),
+    tones([0xfff2dc, 0xffc8a4, 0xf48898, 0xa455ac]),
+    tones([0xfff4f8, 0xffc4de, 0xda8ade, 0x8258c0]),
+    tones([0xf8fdff, 0xc4e8ff, 0x80bcf4, 0x4a76cc]),
 ];
 /// A clear winter night, in which the moon shines on the snow.
 const WINTER: [Look; 10] = [

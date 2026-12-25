@@ -357,32 +357,24 @@ impl Way {
     }
 }
 
-/// What to write above the last results, and below them.
+/// What to write above the last results, and below them. Not every game has one that can be compared.
 fn about_results(mode: GameMode, results: &[u32]) -> (String, String) {
     let count = results.len() as u32;
     let sum: u64 = results.iter().map(|result| u64::from(*result)).sum();
     let Some(average) = sum.checked_div(count.into()) else {
-        return ("Last games".to_string(), "No results yet".to_string());
+        return ("Last results".to_string(), "None yet".to_string());
     };
     let average = average as u32;
-    match mode {
-        GameMode::Versus => (last(count, "match"), format!("Won {sum}")),
-        GameMode::Zen => (
-            "Lines per game".to_string(),
-            format!("Average {}", text::grouped(average)),
-        ),
-        _ => (
-            last(count, "game"),
-            format!("Average {}", text::value(average, mode)),
-        ),
-    }
-}
-
-fn last(count: u32, noun: &str) -> String {
-    match count {
+    let (noun, about) = match mode {
+        GameMode::Versus => ("result", format!("Won {sum}")),
+        GameMode::Zen => ("game", format!("{} each", text::count(average, "line"))),
+        _ => ("result", format!("Average {}", text::value(average, mode))),
+    };
+    let title = match count {
         1 => format!("Last {noun}"),
         _ => format!("Last {}", text::count(count, noun)),
-    }
+    };
+    (title, about)
 }
 
 /// Draws results side by side, the newest one on the right. The higher a column is, the better.
@@ -434,7 +426,7 @@ fn draw_results(
 
 pub fn draw(u: &mut dyn Surface, about: &Overview, menu: Menu) {
     let size = u.size();
-    let sheets = Sheet::all(size, [&Note::default(), &Note::default()]);
+    let sheets = Sheet::all(size, [&Note::default(), &Note::default()], menu);
     let [two, one, none] = Way::all(size.0, Font::Small);
     let plain = Way::all(size.0, Font::Plain).concat();
     // Charts need some air above and below them. Before there are smaller letters, nothing is said

@@ -377,6 +377,9 @@ fn only_the_rows_of_the_last_push_count() {
     let events = run.wait(1000);
     assert!(is_locked(&events));
     assert_eq!(run.game.score, left as u32);
+    // The key is still down, but the next piece falls by itself.
+    run.wait_for_lock();
+    assert_eq!(run.game.score, left as u32);
 
     // Whoever lets go before it locks gets nothing.
     let mut run = start_at(0);
@@ -387,6 +390,17 @@ fn only_the_rows_of_the_last_push_count() {
     run.release(Action::SoftDrop);
     run.wait_for_lock();
     assert_eq!(run.game.score, 0);
+}
+
+#[test]
+fn a_fast_piece_can_reach_the_ground_before_the_last_push_counts() {
+    for (level, rows, points) in [(29, 1, 0), (19, 1, 0), (18, 1, 1), (0, 1, 1), (0, 2, 2)] {
+        let mut run = start_at(level);
+        run.game.current = run.game.ghost().moved(-rows, 0);
+        run.press(Action::SoftDrop);
+        run.wait_for_lock();
+        assert_eq!(run.game.score, points, "level {level}, {rows} rows");
+    }
 }
 
 #[test]
@@ -415,6 +429,22 @@ fn a_held_direction_slides_like_on_the_console() {
 }
 
 #[test]
+fn a_slide_makes_up_for_a_program_that_wakes_up_late() {
+    let mut run = start_at(0);
+    while run.tap(Action::Left) == [Event::Moved] {}
+    run.press(Action::Right);
+    let late = ms(5);
+    let mut now = run.now;
+    while run.game.current.col < 8 {
+        now = run.game.next_deadline().unwrap() + late;
+        run.game.update(now);
+    }
+    // One column at once, one after 16 pictures, and five more.
+    let expected = ms(frames(16 + 5 * 6)) + late;
+    assert!(now.abs_diff(expected) <= ms(2), "{now:?}");
+}
+
+#[test]
 fn the_charge_outlasts_the_piece() {
     let mut run = start_at(0);
     run.press(Action::Left);
@@ -423,7 +453,10 @@ fn the_charge_outlasts_the_piece() {
     run.drop();
     run.wait(frames(10) + 1);
     assert_eq!(run.game.phase, Phase::Falling);
-    // It has already begun.
+    let entering = run.game.mode.new_piece(run.game.current.kind);
+    assert_eq!(run.game.current, entering);
+    // The console looks once per picture, so it begins with the next one.
+    run.wait(frames(1));
     let shifted = run.game.mode.new_piece(run.game.current.kind).col - run.game.current.col;
     assert_eq!(shifted, 1);
     run.wait(frames(6));
@@ -456,7 +489,8 @@ fn a_direction_pressed_between_pieces_goes_on_where_it_was() {
         run.press(Action::Left);
         run.wait(30);
         assert_eq!(run.game.current.col, 6);
-        let left = frames(16) - held_ms;
+        // The picture in which a key goes down does not count.
+        let left = frames(16) - held_ms.saturating_sub(frames(1));
         let waited = wait_for_a_step(&mut run);
         assert!(waited.abs_diff(left) <= 1, "{waited} ms after {held_ms} ms");
     }
@@ -470,7 +504,8 @@ fn at_a_wall_the_charge_is_complete() {
     run.press(Action::Left);
     run.drop();
     run.wait(30);
-    assert!(wait_for_a_step(&mut run) <= 1);
+    let waited = wait_for_a_step(&mut run);
+    assert!(waited.abs_diff(frames(1)) <= 1, "{waited} ms");
 }
 
 #[test]

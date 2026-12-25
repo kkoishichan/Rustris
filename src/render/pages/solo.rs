@@ -386,10 +386,9 @@ pub fn draw_game(
 ) {
     keep_board(u, game);
     let start = kept(u, start);
-    // After a pause, there are pieces on the board. They would be in front of the word, and the player
-    // has to see them.
-    let is_waiting = start.as_ref().is_some_and(|news| news.lasts.is_none());
-    let goes_on = is_waiting && !game.elapsed().is_zero();
+    let goes_on = start
+        .as_ref()
+        .is_some_and(|news| news.is_for_a_return(game));
     draw_board(u, room, game, start.as_ref().filter(|_| !goes_on));
     draw_queues(u, room, game);
     draw_numbers(u, room, numbers);
@@ -588,8 +587,11 @@ fn draw_counts(u: &mut dyn Surface, room: &Room, game: &Game) {
             let length = (count as f32 * scale).ceil() as i32;
             u.bar((end - length, y + 1), (length, 2), Ink::Muted);
         } else {
+            // There can be thousands of them in the end.
+            let count = count.to_string();
+            let (count, font) = within(end - 1, &[&count], font);
             let y = y + height - font.height();
-            u.write_right((end, y), &count.to_string(), font, Ink::Muted);
+            u.write_right((end, y), count, font, Ink::Muted);
         }
     }
 }
@@ -746,8 +748,7 @@ fn draw_numbers(u: &mut dyn Surface, room: &Room, numbers: &Numbers) {
 /// The first of some texts that takes no more than so many columns, and what it is written in. All of
 /// them come before smaller letters.
 pub fn within<'a>(columns: i32, texts: &[&'a str], font: Font) -> (&'a str, Font) {
-    let fonts = Font::ALL.into_iter();
-    let fonts = fonts.filter(|other| other.height() <= font.height());
+    let fonts = font.and_smaller().iter().copied();
     let mut ways = fonts.flat_map(|font| texts.iter().map(move |text| (*text, font)));
     let first = ways.find(|(text, font)| font.width(text) <= columns);
     // An opponent can claim anything.

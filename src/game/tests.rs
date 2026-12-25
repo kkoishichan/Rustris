@@ -35,7 +35,7 @@ pub(crate) fn clear_first_line(game: &mut Game) -> Duration {
 }
 
 /// Locks the piece in play right below where it is.
-fn put_down(game: &mut Game, now: Duration) -> Vec<Event> {
+pub(crate) fn put_down(game: &mut Game, now: Duration) -> Vec<Event> {
     let action = if game.mode == GameMode::Classic {
         // There is no quicker way than to push it against the ground.
         game.current = game.ghost();

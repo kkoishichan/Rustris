@@ -18,6 +18,7 @@ pub mod tests;
 use std::ops::Range;
 
 use super::letters::Font;
+use super::panel::Line;
 use super::surface::{Ink, Surface};
 use super::{DuelState, Menu, Screen, SoloState};
 use crate::game::GameMode;
@@ -31,7 +32,10 @@ pub fn draw(u: &mut dyn Surface, screen: &Screen) {
         Screen::Panel(menu) | Screen::Settings(_, _, menu) => menu::draw(u, *menu, [None, None]),
         Screen::Records(slide, records, menu) => records::draw(u, *slide, records, *menu),
         Screen::Statistics(about, menu) => statistics::draw(u, about, *menu),
-        Screen::Controls(menu, notes) => menu::draw(u, *menu, [None, Some(Note::of(notes))]),
+        Screen::Controls(menu, notes) => {
+            let note = Note::ending_with_a_fact(notes);
+            menu::draw(u, *menu, [None, Some(note)]);
+        }
         Screen::Lobby(lobby, menu) => lobby::draw(u, lobby, *menu),
         Screen::Solo(game, state) => solo::draw(u, game, state, keys),
         Screen::Duel(duel, state) => duel::draw(u, duel, state, keys),
@@ -163,6 +167,9 @@ impl Place {
     }
 }
 
+/// How many columns are free beside keys at both ends of a line.
+const EDGE: i32 = 4;
+
 /// What all pages have in common that are not about a game: a title at the top, at the bottom a line
 /// about the keys, and beside each of them there can be a note.
 #[derive(Clone)]
@@ -178,11 +185,13 @@ struct Sheet {
     /// How far the place is at least from what is below it. Without that, there is no line about the
     /// keys.
     margin: i32,
+    /// What there is about them at both ends of the title instead, where nothing else leads back.
+    keys: [String; 2],
 }
 
 impl Sheet {
     /// The ways to divide a window of this size, the most beautiful one first.
-    fn all(size: (i32, i32), notes: [&Note; 2]) -> Vec<Self> {
+    fn all(size: (i32, i32), notes: [&Note; 2], menu: Menu) -> Vec<Self> {
         /// The title, everything else, and how far the place has to be away from what is below it.
         const WAYS: [([Font; 2], i32); 8] = [
             ([Font::Large, Font::Small], 8),
@@ -190,7 +199,7 @@ impl Sheet {
             ([Font::Small, Font::Small], 4),
             ([Font::Small, Font::Small], 2),
             ([Font::Small, Font::Small], 1),
-            // Without the keys.
+            // Without a line about the keys.
             ([Font::Small, Font::Small], 0),
             ([Font::Small, Font::Plain], 2),
             ([Font::Plain, Font::Plain], 2),
@@ -204,8 +213,29 @@ impl Sheet {
         let ways = ways.filter(|([_, font], _, notes)| {
             *font == Font::Plain || notes.iter().all(|note| note.fits(*font, size.0))
         });
-        ways.map(|(fonts, margin, notes)| Self::new(size, fonts, margin, notes))
-            .collect()
+        let sheets = ways.map(|(fonts, margin, notes)| Self::new(size, fonts, margin, notes));
+        // The last item of a menu leads back as well.
+        if menu.content.lines.iter().any(Line::is_selectable) {
+            return sheets.collect();
+        }
+        let sheets = sheets.filter_map(|sheet| match sheet.margin {
+            0 => sheet.with_keys_beside_the_title(size.0, menu),
+            _ => Some(sheet),
+        });
+        sheets.collect()
+    }
+
+    /// Writes the last one of the keys to the right of the title and all others to the left, if there
+    /// is enough room for that.
+    fn with_keys_beside_the_title(self, width: i32, menu: Menu) -> Option<Self> {
+        let (_, font) = self.title;
+        let keys = &menu.content.keys;
+        let (first, last) = keys.rsplit_once("   ").unwrap_or(("", keys));
+        let keys = [first, last].map(str::to_string);
+        let widest = keys.iter().map(|text| font.width(text)).max();
+        let needed = EDGE + widest.unwrap_or(0) + menu::gap(font);
+        let free = (width - font.width(&menu.content.title)) / 2;
+        (needed <= free).then_some(Self { keys, ..self })
     }
 
     fn new(
@@ -257,6 +287,7 @@ impl Sheet {
                 (keys - heights[1] + lift, note),
             ],
             margin,
+            keys: Default::default(),
         }
     }
 
@@ -264,11 +295,12 @@ impl Sheet {
         let (title, ink) = (&menu.content.title, Ink::from(menu.content.tone));
         let (y, font) = self.title;
         let (width, _) = u.size();
-        let fonts = Font::ALL
-            .into_iter()
-            .filter(|other| other.height() <= font.height());
-        let font = Font::fitting(&fonts.collect::<Vec<_>>(), title, width - 4);
+        let font = Font::fitting(font.and_smaller(), title, width - 4);
         u.write_centered((0, y), width, title, font, ink);
+        let [first, last] = &self.keys;
+        u.write((EDGE, y), first, font, Ink::Quiet);
+        let x = width - EDGE - font.width(last);
+        u.write((x, y), last, font, Ink::Quiet);
         for (y, rows) in &self.notes {
             menu::write_rows(u, *y, rows, self.font);
         }

@@ -143,7 +143,13 @@ impl Game {
                 }),
         };
         let points = action.as_ref().map_or(0, |action| action.points);
-        self.score = self.score.saturating_add(points + self.pushed_rows);
+        // Whoever has let go before that gets nothing for the way down.
+        let pushed_rows = if self.held.is_dropping() {
+            self.pushed_rows
+        } else {
+            0
+        };
+        self.score = self.score.saturating_add(points + pushed_rows);
         let mut attack = None;
         let since = self.time;
 

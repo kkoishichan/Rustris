@@ -13,7 +13,7 @@ pub const UNRANKED: &str = "Unranked";
 pub const NO_RECORD: &str = "No record yet";
 pub const WAITING: &str = "Waiting for a player";
 /// For hosts who wait in vain.
-pub const FIREWALL_HINT: [&str; 3] = ["Nobody can join?", "Open this port", "in your firewall"];
+pub const FIREWALL_HINT: [&str; 2] = ["Nobody can join?", "Check your firewall"];
 
 pub fn time(time: Duration) -> String {
     let secs = time.as_secs();

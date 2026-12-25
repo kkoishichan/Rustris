@@ -1,9 +1,11 @@
 //! The main page is a poster for every mode.
 
+use std::ops::Range;
+
 use super::Act;
 use super::brush::Brush;
 use super::motion::Phase;
-use super::scenery::{Landscape, Site, Sun, glare, horizon, opposite};
+use super::scenery::{Landscape, Site, Sun, glare, hidden_light, horizon, opposite};
 use super::{hole, solo, title};
 use crate::game::GameMode;
 use crate::render::MainMenu;
@@ -67,54 +69,72 @@ fn left_edges(about: &MainMenu, size: (i32, i32)) -> Vec<Option<i32>> {
 }
 
 /// The hole is on the left as well, close to the water, and nothing of it is behind words. The horizon
-/// is where there is enough room for that. If possible, it is below what there is to say about the
-/// mode, which would hide most of the river.
+/// is where there is enough room for that, below what there is to say about the mode, which would hide
+/// most of the river. Items that are side by side would do so as well, so then it is above them if the
+/// hole finds a place that way.
 fn space(about: &MainMenu, size: (i32, i32)) -> Landscape {
     /// Pixels between the hole and the words.
     const GAP: i32 = 3;
     /// How low the horizon can be, as a part of the height.
     const LOWEST: f32 = 0.86;
-    /// By how many pixels the radius of the hole may be smaller if that saves it from being cut off by
-    /// a column, and if words do not hide then where the light gets onto its disc.
+    /// How many pixels smaller the radius of the hole may be if one more column of it is inside of the
+    /// window then, if it is a pixel closer to the water, and if no words hide how the light of the
+    /// river gets onto its disc.
     const CUT: f32 = 0.33;
-    const HIDDEN: f32 = 3.0;
+    const HIGHER: f32 = 0.2;
+    const HIDDEN: f32 = 6.0;
     let (width, height) = size;
     let room = Room::new(size);
     let words = left_edges(about, size);
     let edge = |row: i32| Some((*words.get(row as usize)?)? - GAP);
-    let largest = solo::size_of_hole(about.level, height).min(0.1 * width as f32);
-    let hole_above = |horizon: i32| {
-        let margin = (0..horizon).filter_map(edge).min().unwrap_or(width / 3);
+    let largest = solo::largest_hole(height) * solo::growth(about.level);
+    let largest = largest.min(0.1 * width as f32);
+    // `floor` is a row of which it is right above.
+    let hole_above = |floor: i32| {
+        let margin = (0..floor).filter_map(edge).min().unwrap_or(width / 3);
         let best = |radius: f32| {
-            let x = (margin as f32 - 3.6 * radius).max(3.0 * radius);
-            [x, horizon as f32 - solo::ABOVE_WATER * radius]
+            let [left, right] = hole::REACH.map(|reach| reach * radius);
+            let x = (margin as f32 - right).max(left);
+            [x, floor as f32 - solo::ABOVE_WATER * radius]
         };
-        Some((horizon, hole::beside(largest, true, best, edge)?))
+        hole::beside(largest, true, best, edge)
     };
     let usual = horizon(height);
-    let below = (room.about..usual).find(|row| edge(*row).is_none());
-    let below = below.unwrap_or(usual);
-    let places = below..=(LOWEST * height as f32) as i32;
-    let worth = |(horizon, hole): &(i32, Sun)| {
+    let ford = (width + room.width_of_items()) / 2;
+    let below = (room.about..room.items).find(|row| edge(*row).is_none());
+    let below = below.unwrap_or(room.items);
+    let is_hidden = |(x, y)| y < below && edge(y).is_some_and(|edge| edge <= x);
+    let worth = |horizon: i32, floor: i32, hole: &Sun| {
         let radius = hole.radius as f32;
         // Nobody misses the tip of the disc.
         let cut = (2.5 * radius - hole.x as f32).max(0.0);
-        let is_hidden = hole::arm(hole, 0.0)[1] < below as f32;
         // A little less water does not matter, but a lot does.
         let lower = (horizon - usual).max(0) as f32;
         let loss = 0.7 * lower * lower / height as f32;
-        radius - loss - CUT * cut - if is_hidden { HIDDEN } else { 0.0 }
+        let hidden = hidden_light(size, horizon, hole, ford, is_hidden);
+        radius - loss - CUT * cut - HIGHER * (horizon - floor) as f32 - HIDDEN * hidden
     };
-    // The first one of the best.
-    let place = places
-        .filter_map(hole_above)
-        .reduce(|a, b| if worth(&b) > worth(&a) { b } else { a });
+    let place_in = |horizons: Range<i32>| {
+        // There may be more room for it above those words than beside them.
+        let places =
+            horizons.flat_map(|horizon| [horizon, room.about].map(|floor| (horizon, floor)));
+        let holes = places.filter_map(|(horizon, floor)| {
+            let hole = hole_above(floor)?;
+            Some((worth(horizon, floor, &hole), (horizon, hole)))
+        });
+        // The first one of the best.
+        let best = holes.reduce(|a, b| if b.0 > a.0 { b } else { a });
+        best.map(|(_, place)| place)
+    };
+    let last = (LOWEST * height as f32) as i32;
+    let items = if room.columns() > 1 { room.items } else { last };
+    let place = place_in(below..items).or_else(|| place_in(items..last + 1));
     let (horizon, hole) = place.unwrap_or_else(|| (usual, solo::sunset(about.mode.mode, size)));
     let mut landscape = Landscape {
         horizon,
         ..Landscape::new(about.mode.mode, about.level, hole, size)
     };
-    landscape.space.ford = (width + room.width_of_items()) / 2;
+    landscape.space.ford = ford;
     landscape
 }
 
@@ -214,6 +234,33 @@ mod tests {
                 "{:?} {size:?}",
                 landscape.sun
             );
+        }
+    }
+
+    /// Where it gets onto the disc, and along the horizon.
+    #[test]
+    fn the_river_is_never_lost_behind_words() {
+        let low = [(100, 62), (120, 80), (125, 62), (160, 80), (200, 72)];
+        for size in SIZES.into_iter().chain(low) {
+            let about = MainMenu {
+                objective: "As long as you can",
+                best: "Best 1,312,480",
+                ..home(GameMode::Endless)
+            };
+            let Landscape {
+                horizon,
+                sun,
+                space,
+                ..
+            } = landscape(&about, size);
+            let words = left_edges(&about, size);
+            let is_hidden = |(x, y): (i32, i32)| words[y as usize].is_some_and(|edge| edge <= x);
+            if Room::new(size).columns() > 1 {
+                assert_eq!(words[horizon as usize], None, "{size:?}");
+            } else {
+                let hidden = hidden_light(size, horizon, &sun, space.ford, is_hidden);
+                assert!(hidden < 0.5, "{hidden} in {size:?}");
+            }
         }
     }
 

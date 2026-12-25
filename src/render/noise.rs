@@ -8,11 +8,29 @@ pub fn noise(seed: u32, place: usize) -> f32 {
     (n >> 40) as f32 / (1 << 24) as f32
 }
 
+/// Makes a way from 0 to 1 begin and end slowly.
+pub fn ease(part: f32) -> f32 {
+    part * part * (3.0 - 2.0 * part)
+}
+
 /// The same between whole numbers, on a line without corners.
 pub fn smooth(seed: u32, place: f32) -> f32 {
     let (from, part) = (place.floor(), place - place.floor());
     let [low, high] = [from, from + 1.0].map(|place| noise(seed, place as i64 as usize));
-    low + (high - low) * part * part * (3.0 - 2.0 * part)
+    low + (high - low) * ease(part)
+}
+
+/// The same on a plane.
+pub fn cloud(seed: u32, [x, y]: [f32; 2]) -> f32 {
+    let [left, top] = [x, y].map(f32::floor);
+    let [right, down] = [x - left, y - top].map(ease);
+    let at = |dx: i64, dy: i64| {
+        let place = (left as i64 + dx + 4000) * 8000 + top as i64 + dy;
+        noise(seed, place as usize)
+    };
+    let upper = at(0, 0) + (at(1, 0) - at(0, 0)) * right;
+    let lower = at(0, 1) + (at(1, 1) - at(0, 1)) * right;
+    upper + (lower - upper) * down
 }
 
 /// One of the numbers below `count` in the same way.
@@ -33,6 +51,13 @@ mod tests {
             assert!((left - there).abs() < 0.001 && (right - there).abs() < 0.001);
         }
         assert_eq!(smooth(1, 7.5), (noise(1, 7) + noise(1, 8)) / 2.0);
+        for [x, y] in [[-3.0, 2.0], [0.0, 0.0], [7.0, -5.0]] {
+            let there = cloud(1, [x, y]);
+            for way in [[-0.001, 0.0], [0.001, 0.0], [0.0, -0.001], [0.0, 0.001]] {
+                let beside = cloud(1, [x + way[0], y + way[1]]);
+                assert!((beside - there).abs() < 0.001);
+            }
+        }
     }
 
     #[test]

@@ -11,6 +11,8 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process;
+#[cfg(unix)]
+use std::{thread, time::Duration};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -59,6 +61,42 @@ fn save(path: &Path, content: &impl Serialize) -> io::Result<()> {
         let _ = fs::remove_file(&temporary);
     }
     result
+}
+
+/// Lets no other running game change a file until the result is dropped. Several of them can end at the
+/// same moment, such as when a window with many tabs is closed. Nobody waits where that is not
+/// possible, and never for longer than a second. It is better to lose what another game has just saved
+/// than to hang with it.
+#[cfg(unix)]
+fn lock(path: &Path) -> Option<File> {
+    use std::os::fd::AsRawFd;
+
+    unsafe extern "C" {
+        fn flock(file: i32, operation: i32) -> i32;
+    }
+    /// The same numbers on every system: for one process only, and without waiting.
+    const EXCLUSIVE: i32 = 2 | 4;
+    const PAUSE: Duration = Duration::from_millis(5);
+    // The file itself gets replaced, but its directory stays.
+    let dir = path.parent()?;
+    fs::create_dir_all(dir).ok()?;
+    let dir = File::open(dir).ok()?;
+    for _ in 0..200 {
+        // SAFETY: a plain system call with a file that is open.
+        if unsafe { flock(dir.as_raw_fd(), EXCLUSIVE) } == 0 {
+            return Some(dir);
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::WouldBlock {
+            break;
+        }
+        thread::sleep(PAUSE);
+    }
+    None
+}
+
+#[cfg(not(unix))]
+fn lock(_: &Path) -> Option<File> {
+    None
 }
 
 /// Where a symbolic link leads, even if nothing is there yet. Renaming would replace the link
@@ -161,6 +199,25 @@ mod tests {
         fs::create_dir_all(dir.file().join("directory")).unwrap();
         assert!(save(&dir.file(), &[1]).is_err());
         assert_eq!(dir.names(), ["file.json"]);
+    }
+
+    /// What another game has just saved would get lost otherwise.
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_saved_while_another_game_does_so() {
+        use crate::game::GameMode;
+
+        let dir = TempDir::new("lock");
+        let [records, settings] = ["records.json", "settings.json"].map(|name| dir.0.join(name));
+        let lock = lock(&records).expect("nobody else has it");
+        thread::scope(|scope| {
+            scope.spawn(|| records::tests::save_one(&records, GameMode::Ultra));
+            scope.spawn(|| preferences::tests::save_one(&settings));
+            thread::sleep(Duration::from_millis(60));
+            assert!(dir.names().is_empty(), "{:?}", dir.names());
+            drop(lock);
+        });
+        assert_eq!(dir.names(), ["records.json", "settings.json"]);
     }
 
     #[cfg(unix)]

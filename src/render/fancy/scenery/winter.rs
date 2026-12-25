@@ -6,7 +6,7 @@ use super::cathedral::{STONE, Site};
 use super::layer::Layer;
 use super::rocket::Rocket;
 use super::{CALM, Landscape, Place, Star, Sun, View, WINDOW_LIGHTS};
-use crate::render::noise::{noise, pick};
+use crate::render::noise::{cloud, noise, pick};
 
 /// The light of lamps, of windows and of fire.
 pub const WARM: Rgb = Rgb::hex(0xffb45a);
@@ -19,6 +19,8 @@ pub struct Winter {
     pub lights: f32,
     pub cathedral: Site,
     pub rocket: Rocket,
+    /// What there is to read in front of all that.
+    pub words: Vec<Place>,
 }
 
 impl Winter {
@@ -28,13 +30,15 @@ impl Winter {
             lights: 1.0,
             cathedral: Site::new((width, horizon), opposite(moon, width)),
             rocket: Rocket::new(moon),
+            words: Vec::new(),
         }
     }
 
-    /// Words that are in front of anything here have to be read.
+    /// Everything here gets darker behind words.
     pub fn give_way(&mut self, horizon: i32, words: &[Place]) {
         self.cathedral = self.cathedral.behind(horizon, words);
         self.rocket = self.rocket.behind(horizon, words);
+        self.words = words.to_vec();
     }
 }
 
@@ -340,17 +344,4 @@ impl View {
             }
         }
     }
-}
-
-/// Noise on a plane, without corners.
-fn cloud(seed: u32, [x, y]: [f32; 2]) -> f32 {
-    let [left, top] = [x, y].map(f32::floor);
-    let [right, down] = [x - left, y - top].map(|part| part * part * (3.0 - 2.0 * part));
-    let at = |dx: i64, dy: i64| {
-        let place = (left as i64 + dx + 4000) * 8000 + top as i64 + dy;
-        noise(seed, place as usize)
-    };
-    let upper = at(0, 0) + (at(1, 0) - at(0, 0)) * right;
-    let lower = at(0, 1) + (at(1, 1) - at(0, 1)) * right;
-    upper + (lower - upper) * down
 }

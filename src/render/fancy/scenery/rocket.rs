@@ -60,8 +60,8 @@ pub const FLIGHT_STEPS: i32 = 900;
 pub struct Rocket {
     /// The column of its middle.
     x: i32,
-    /// With more of them, it is larger.
-    pub points: u32,
+    /// Which of them it is, if there are enough points for any.
+    stage: Option<usize>,
     /// How many steps ago it has been launched, unless it stands on the ground.
     pub flight: Option<i32>,
     /// How much of it gets lost in the haze, from 0 to 1.
@@ -73,21 +73,25 @@ impl Rocket {
     pub fn new(moon: &Sun) -> Self {
         Self {
             x: moon.x + (0.12 * moon.x as f32).round() as i32,
-            points: 0,
+            stage: None,
             flight: None,
             haze: 0.0,
         }
     }
 
-    /// Which one it is, if there are enough points for any.
-    fn stage(&self) -> Option<usize> {
-        let count = POINTS.iter().filter(|least| self.points >= **least).count();
-        count.checked_sub(1)
+    /// With more points, it is larger.
+    pub fn build(&mut self, points: u32) {
+        let count = POINTS.iter().filter(|least| points >= **least).count();
+        self.stage = count.checked_sub(1);
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.stage.is_some()
     }
 
     /// Behind words, it has to be calm.
     pub fn behind(self, horizon: i32, words: &[Place]) -> Self {
-        let size = HEIGHTS[self.stage().unwrap_or(0)] * horizon as f32;
+        let size = HEIGHTS[self.stage.unwrap_or(0)] * horizon as f32;
         let ends = [-WIDEST, WIDEST].map(|part| self.x as f32 + part * size);
         let shape = (horizon - size as i32..horizon).map(|y| (y, ends));
         Self {
@@ -132,9 +136,8 @@ impl Flight {
 impl View {
     /// Where it stands, and what else there is.
     pub(super) fn launch_pad(&mut self, rocket: &Rocket, snow: Rgb) -> Star {
-        let Rocket { x, haze, .. } = *rocket;
+        let Rocket { x, stage, haze, .. } = *rocket;
         let base = self.horizon - (2.4 * self.unit).round() as i32;
-        let stage = rocket.stage();
         let size = HEIGHTS[stage.unwrap_or(0)] * self.horizon as f32;
         let mast = x + (0.34 * size).ceil() as i32 + 1;
         let top = base - (1.12 * size).round() as i32;
@@ -260,16 +263,15 @@ mod tests {
     use super::*;
 
     fn rocket(points: u32) -> Rocket {
-        Rocket {
-            points,
-            ..Rocket::new(&Sun::new(40, 80, 11, 1.0))
-        }
+        let mut rocket = Rocket::new(&Sun::new(40, 80, 11, 1.0));
+        rocket.build(points);
+        rocket
     }
 
     #[test]
     fn larger_rockets_need_more_points() {
         let stages = [29_999, 30_000, 49_999, 50_000, 70_000, 100_000, 120_000];
-        let stages = stages.map(|points| rocket(points).stage());
+        let stages = stages.map(|points| rocket(points).stage);
         let expected = [None, Some(0), Some(0), Some(1), Some(2), Some(3), Some(3)];
         assert_eq!(stages, expected);
         assert!(HEIGHTS.is_sorted());

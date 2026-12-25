@@ -111,13 +111,17 @@ fn contrasts_of(frame: &mut Frame, text: &str, font: Font, area: &Area) -> Vec<f
 
 /// The landscape goes on behind everything, but no words may get lost in it.
 fn lost_words(screen: &Screen, size: (usize, usize)) -> Vec<String> {
-    let mut frame = draw_at_rest(screen, size);
+    lost_words_in(&mut draw_at_rest(screen, size), screen, size)
+}
+
+/// The same if other screens have been there before.
+fn lost_words_in(frame: &mut Frame, screen: &Screen, size: (usize, usize)) -> Vec<String> {
     let mut flaws = Vec::new();
     for (thing, area) in Sketch::of(screen, size).things {
         let Thing::Text(text, font, ink) = thing else {
             continue;
         };
-        let contrasts = contrasts_of(&mut frame, &text, font, &area);
+        let contrasts = contrasts_of(frame, &text, font, &area);
         let mean = contrasts.iter().sum::<f32>() / contrasts.len() as f32;
         let least = match ink {
             Ink::Normal | Ink::Accent => 3.0,
@@ -125,7 +129,7 @@ fn lost_words(screen: &Screen, size: (usize, usize)) -> Vec<String> {
         };
         let lowest = contrasts.iter().copied().fold(f32::MAX, f32::min);
         if mean <= least || lowest <= 2.2 {
-            let place = landscape(screen, (size.0 as i32, 2 * size.1 as i32), None).place;
+            let place = landscape(screen, (size.0 as i32, 2 * size.1 as i32), None, None).place;
             flaws.push(format!(
                 "{text}: {mean:.2}, at worst {lowest:.2} in {size:?}, {place:?}"
             ));
@@ -136,24 +140,133 @@ fn lost_words(screen: &Screen, size: (usize, usize)) -> Vec<String> {
 
 #[test]
 fn everything_can_be_read_at_every_hour() {
-    let check = |size: (usize, usize), levels: &[u32]| {
-        let mut flaws = Vec::new();
-        show_all(levels, |screen| flaws.extend(lost_words(screen, size)));
-        flaws
-    };
     let hours: Vec<u32> = (1..=15).collect();
     // What is in front of the sun depends on the window.
     let sizes = SIZES.into_iter().chain([(84, 63), (125, 31), (125, 63)]);
-    let flaws = std::thread::scope(|scope| {
-        let checks = sizes.map(|size| {
-            // The colours do not, so the first and the last hour will do for others.
-            let levels = if size == SIZES[0] {
-                &hours[..]
-            } else {
-                &[1, 15]
-            };
-            scope.spawn(move || check(size, levels))
+    lost_in(sizes, |size| {
+        // The colours do not, so the first and the last hour will do for others.
+        let levels = if size == SIZES[0] {
+            &hours[..]
+        } else {
+            &[1, 15]
+        };
+        let mut flaws = Vec::new();
+        show_all(levels, |screen| flaws.extend(lost_words(screen, size)));
+        flaws
+    });
+}
+
+/// During a break, everything stays where it is, no matter what the player looks up. There is much more
+/// to read in front of it than during the game.
+#[test]
+fn pages_can_be_read_where_a_game_has_been_paused() {
+    let menu = Panel::new("PAUSED").item((), "Resume");
+    lost_in(SIZES.into_iter().chain([(125, 31), (125, 63)]), |size| {
+        let mut flaws = Vec::new();
+        show_all(&[1], |page| {
+            let modes = GameMode::ALL.into_iter().filter(|mode| match page {
+                Screen::Settings(there, ..) => there == mode && *mode != GameMode::Versus,
+                Screen::Controls(..) => *mode != GameMode::Versus,
+                _ => false,
+            });
+            for (mode, level) in modes.flat_map(|mode| [1, 10, 20].map(|level| (mode, level))) {
+                let mut game = quiet_game(mode);
+                (game.level, game.lines) = (level, 11 * level - 5);
+                let pause = Screen::Solo(&game, SoloState::Paused(menu.at(())));
+                let mut style = Fancy::default();
+                let mut frame = Frame::new(size);
+                style.draw(&mut frame, &pause, Duration::ZERO);
+                frame.clear(size);
+                style.draw(&mut frame, page, REST);
+                let landscape = style.backdrop.unwrap().landscape;
+                assert!(landscape.before.is_none(), "{mode:?} in {size:?}");
+                flaws.extend(lost_words_in(&mut frame, page, size));
+            }
         });
+        flaws
+    });
+}
+
+/// But the main page does not leave its sun behind words.
+#[test]
+fn only_a_game_keeps_its_place() {
+    let menu = Panel::new("").item((), "");
+    for size in SIZES.into_iter().chain([(240, 48)]) {
+        for mode in GameMode::ALL {
+            let mut style = Fancy::default();
+            let mut frame = Frame::new(size);
+            style.draw(
+                &mut frame,
+                &Screen::Main(home(mode), menu.at(())),
+                Duration::ZERO,
+            );
+            let page = Screen::Settings(mode, 1, menu.at(()));
+            style.draw(&mut frame, &page, REST);
+            let expected = landscape(&page, (size.0 as i32, 2 * size.1 as i32), None, None);
+            let there = style.backdrop.unwrap().landscape.current;
+            assert!(there == expected, "{mode:?} in {size:?}");
+        }
+    }
+}
+
+/// They are never the same for long, and every level has its own.
+#[test]
+fn everything_can_be_read_in_front_of_northern_lights() {
+    let menu = Panel::toned("GAME OVER", Tone::Alert)
+        .text("10th place")
+        .muted("Was 1,312,480")
+        .blank()
+        .item(true, "Retry")
+        .item(false, "Menu")
+        .menu_keys("R Retry   Esc Menu");
+    let start = Panel::new("").item((), "Classic");
+    lost_in(
+        [(84, 63), (125, 63), (200, 60), (320, 90), (426, 120)],
+        |size| {
+            let mut flaws = Vec::new();
+            for (level, minutes) in (0..10).flat_map(|level| (0..4).map(move |time| (level, time)))
+            {
+                let mut game = quiet_game(GameMode::Classic);
+                (game.level, game.lines) = (level, 10 * level);
+                let menu = menu.at(true);
+                let ending = Ending::Record;
+                let about = MainMenu {
+                    level,
+                    objective: "Like on an old console",
+                    best: "Best 1,312,480",
+                    ..home(GameMode::Classic)
+                };
+                for screen in [
+                    Screen::Main(about, start.at(())),
+                    playing(&game),
+                    Screen::Solo(&game, SoloState::Paused(menu)),
+                    Screen::Solo(&game, SoloState::Over { ending, menu }),
+                ] {
+                    let mut style = Fancy {
+                        act: Some(Phase::new(Act::of(&screen), Duration::ZERO)),
+                        drift: Duration::from_secs(97 * minutes),
+                        ..Fancy::default()
+                    };
+                    let mut frame = Frame::new(size);
+                    style.draw(&mut frame, &screen, REST);
+                    flaws.extend(lost_words_in(&mut frame, &screen, size));
+                }
+            }
+            flaws
+        },
+    );
+}
+
+/// Finds what cannot be read in windows of these sizes, all at the same time.
+fn lost_in(
+    sizes: impl IntoIterator<Item = (usize, usize)>,
+    check: impl Fn((usize, usize)) -> Vec<String> + Sync,
+) {
+    let flaws = std::thread::scope(|scope| {
+        let check = &check;
+        let checks = sizes
+            .into_iter()
+            .map(|size| scope.spawn(move || check(size)));
         let checks: Vec<_> = checks.collect();
         let flaws = checks.into_iter().flat_map(|check| check.join().unwrap());
         flaws.collect::<Vec<String>>()
@@ -180,20 +293,13 @@ fn show_space(level: u32, mut show: impl FnMut(&Screen)) {
 /// Its gas gets as bright as words.
 #[test]
 fn everything_can_be_read_near_a_black_hole() {
-    let flaws = std::thread::scope(|scope| {
-        let checks = SIZES.map(|size| {
-            scope.spawn(move || {
-                let mut flaws = Vec::new();
-                for level in 1..=20 {
-                    show_space(level, |screen| flaws.extend(lost_words(screen, size)));
-                }
-                flaws
-            })
-        });
-        let flaws = checks.into_iter().flat_map(|check| check.join().unwrap());
-        flaws.collect::<Vec<String>>()
+    lost_in(SIZES, |size| {
+        let mut flaws = Vec::new();
+        for level in 1..=20 {
+            show_space(level, |screen| flaws.extend(lost_words(screen, size)));
+        }
+        flaws
     });
-    assert!(flaws.is_empty(), "{}", flaws.join("\n"));
 }
 
 /// There, a record makes its gas white, but in a small window, the words are in front of it.
@@ -246,7 +352,7 @@ fn a_black_hole_can_be_seen_in_every_window() {
     for (width, height) in SIZES {
         for level in [1, 10, 20] {
             show_space(level, |screen| {
-                let landscape = landscape(screen, (width as i32, 2 * height as i32), None);
+                let landscape = landscape(screen, (width as i32, 2 * height as i32), None, None);
                 let mut frame = draw_at_rest(screen, (width, height));
                 let Sun { x, y, radius } = landscape.sun;
                 let mut count = |reach: i32, is_wanted: &dyn Fn(Rgb) -> bool| {
@@ -315,7 +421,7 @@ fn matches_with_bots_can_be_read_at_every_level() {
 /// Which pixels of stars and lights can be seen, and how many there are behind everything.
 fn lights(screen: &Screen, size: (usize, usize)) -> (Vec<(i32, i32)>, usize) {
     let window = (size.0 as i32, 2 * size.1 as i32);
-    let lit = landscape(screen, window, None);
+    let lit = landscape(screen, window, None, None);
     let dark = Landscape {
         stars: 0,
         windows: [0; 2],
@@ -655,7 +761,7 @@ fn a_match_against_a_bot_pauses_where_it_takes_place() {
     let menu = Panel::new("PAUSED").item((), "Resume");
     let pause = Screen::Solo(&game, SoloState::Paused(menu.at(())));
     for (width, height) in SIZES {
-        let place = |screen| landscape(screen, (width as i32, 2 * height as i32), None);
+        let place = |screen| landscape(screen, (width as i32, 2 * height as i32), None, None);
         assert!(place(&pause) == place(&in_play(&duel, false, "")));
     }
 }
@@ -709,6 +815,61 @@ fn a_game_starts_in_its_own_place() {
     style.draw(&mut Frame::new((100, 34)), &playing(&game), now);
     let backdrop = style.backdrop.unwrap();
     assert_eq!(backdrop.landscape.current.place, GameMode::Ultra);
+}
+
+/// The same goes for a page that takes its place from the one before.
+#[test]
+fn help_is_where_the_player_has_been() {
+    let mut style = Fancy::default();
+    let menu = Panel::new("").item((), "");
+    let start = Duration::from_secs(5);
+    edges(&mut style, GameMode::Marathon, Duration::ZERO);
+    edges(&mut style, GameMode::Sprint, start);
+    let now = start + Duration::from_millis(100);
+    // This one has to wait for the wave of the last one.
+    edges(&mut style, GameMode::Ultra, now);
+    let help = Screen::Controls(menu.at(()), &[]);
+    style.draw(&mut Frame::new((100, 34)), &help, now);
+    let backdrop = style.backdrop.unwrap();
+    assert_eq!(backdrop.landscape.current.place, GameMode::Ultra);
+}
+
+/// Then it looks as if it had always had that size.
+#[test]
+fn a_window_can_change_its_size_during_a_break() {
+    let menu = Panel::new("").item((), "");
+    for mode in [GameMode::Marathon, GameMode::Endless, GameMode::Challenge] {
+        let mut game = quiet_game(mode);
+        (game.level, game.lines) = (12, 115);
+        let pause = Screen::Solo(&game, SoloState::Paused(menu.at(())));
+        let page = Screen::Settings(mode, game.level, menu.at(()));
+        let [resized, usual] = [SIZES[3], SIZES[1]].map(|size| {
+            let mut style = Fancy::default();
+            for (screen, size) in [(&pause, size), (&page, size), (&page, SIZES[1])] {
+                style.draw(&mut Frame::new(size), screen, REST);
+            }
+            style.backdrop.unwrap().landscape.current
+        });
+        assert!(resized == usual, "{mode:?}");
+        assert_eq!(usual.is_eclipsed, !mode.is_match(), "{mode:?}");
+    }
+}
+
+/// It has been built during the game.
+#[test]
+fn a_rocket_starts_when_the_game_is_over() {
+    let menu = Panel::new("").item((), "");
+    let mut game = quiet_game(GameMode::Classic);
+    game.score = 30_000;
+    let (ending, menu) = (Ending::Lost, menu.at(()));
+    let over = Screen::Solo(&game, SoloState::Over { ending, menu });
+    let flies = |screen| {
+        let mut style = Fancy::default();
+        style.draw(&mut Frame::new((200, 60)), screen, REST);
+        let landscape = style.backdrop.unwrap().landscape.current;
+        landscape.winter.rocket.flight.is_some()
+    };
+    assert_eq!([&playing(&game), &over].map(flies), [false, true]);
 }
 
 /// They rest while the player is in another window, and then they go on from there.

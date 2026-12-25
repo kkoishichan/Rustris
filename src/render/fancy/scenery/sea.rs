@@ -1,7 +1,7 @@
 //! The open sea.
 
 use super::super::look::Look;
-use super::View;
+use super::{MIRRORED, View};
 use crate::render::noise::pick;
 
 impl View {
@@ -23,7 +23,7 @@ impl View {
         for y in self.horizon..self.height {
             let depth = (y - self.horizon) as f32 / (self.height - self.horizon) as f32;
             let tone = land.mix(ink, 0.1 + (5.0 * depth).floor() / 5.0);
-            let source = self.horizon - 1 - (1.45 * (y - self.horizon) as f32).round() as i32;
+            let source = self.horizon - 1 - (MIRRORED * (y - self.horizon) as f32).round() as i32;
             for x in 0..self.width {
                 let above = self.picture.color_at(x, source.max(0)).unwrap_or(tone);
                 self.picture

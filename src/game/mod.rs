@@ -312,6 +312,12 @@ impl Game {
         self.finished_at.is_some()
     }
 
+    /// Whether it has a score that can be compared to others. Whoever only pushes the first piece down
+    /// a bit has not played.
+    pub fn has_points(&self) -> bool {
+        self.score > 0 && self.tally.total_pieces() > 0
+    }
+
     /// Lines to clear in modes that end after a number of them.
     pub fn goal(&self) -> Option<u32> {
         match self.mode {

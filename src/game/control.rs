@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use super::field::Field;
-use super::{Event, Game, GameMode, HardDrop, Phase, ms};
+use super::{Event, Game, GameMode, HardDrop, Phase, classic, ms};
 
 /// The least time for which a new piece is seen at the top, even if soft drop is being held.
 const GLIMPSE: Duration = Duration::from_millis(33);
@@ -119,6 +119,15 @@ impl Buffered {
 impl Game {
     /// The key for an action goes down at game time `now`. It counts as held until `release`.
     pub fn press(&mut self, action: Action, now: Duration) -> Vec<Event> {
+        if action == Action::SoftDrop {
+            self.pushed_rows = 0;
+        }
+        self.press_again(action, now)
+    }
+
+    /// The same for a key that may have been down all the time. Terminals that do not report releases
+    /// turn a held key into many short presses.
+    pub fn press_again(&mut self, action: Action, now: Duration) -> Vec<Event> {
         let mut events = Vec::new();
         self.set_time(now);
         if self.mode == GameMode::Classic {
@@ -144,9 +153,14 @@ impl Game {
 
     /// The key for an action is up again.
     pub fn release(&mut self, action: Action, now: Duration) {
+        let slid = self.held.direction().is_some();
         self.held.release(action, now);
         if self.mode == GameMode::Classic {
-            self.release_on_pad(action, now);
+            self.mind_charge(now);
+            if slid && self.held.direction().is_none() && self.phase == Phase::Falling {
+                self.charge
+                    .let_go(ms(self.settings.handling.slide_delay_ms));
+            }
         }
     }
 
@@ -243,7 +257,11 @@ impl Game {
             let interval = self.interval(action);
             self.held.schedule(action, next + interval);
             if self.mode == GameMode::Classic && action != Action::SoftDrop {
-                self.charge.restart(interval, self.time);
+                // It makes up for a program that wakes up late, but not for the time that it was
+                // blocked.
+                let is_late = self.time - next < classic::FRAME;
+                self.charge
+                    .restart(interval, if is_late { next } else { self.time });
             }
             self.perform(action, events);
         }

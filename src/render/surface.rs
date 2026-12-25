@@ -50,6 +50,12 @@ pub enum Align {
     Center,
 }
 
+/// The quarters of a cell in this row if each of its rows of pixels is filled or empty as a whole.
+fn halves(row: i32, is_filled: impl Fn(i32) -> bool) -> usize {
+    let [upper, lower] = [2 * row, 2 * row + 1].map(is_filled);
+    3 * usize::from(upper) + 12 * usize::from(lower)
+}
+
 impl Align {
     /// Where something begins that is so wide.
     pub fn start(self, place: i32, width: i32) -> i32 {
@@ -139,8 +145,7 @@ pub trait Surface {
     fn bar(&mut self, (x, y): (i32, i32), (width, height): (i32, i32), ink: Ink) {
         let is_filled = |line: i32| (y..y + height).contains(&line);
         for row in y.div_euclid(2)..(y + height + 1).div_euclid(2) {
-            let [upper, lower] = [2 * row, 2 * row + 1].map(is_filled);
-            let parts = 3 * usize::from(upper) + 12 * usize::from(lower);
+            let parts = halves(row, is_filled);
             for x in x..x + width {
                 self.quarters(x, row, parts, ink);
             }
@@ -160,9 +165,7 @@ pub trait Surface {
                 if block % 2 == 0 && is_top {
                     self.print(x, row, "▇", Ink::Alert);
                 } else {
-                    let [upper, lower] = [2 * row, 2 * row + 1].map(is_filled);
-                    let parts = 3 * usize::from(upper) + 12 * usize::from(lower);
-                    self.quarters(x, row, parts, Ink::Alert);
+                    self.quarters(x, row, halves(row, is_filled), Ink::Alert);
                 }
             }
         }

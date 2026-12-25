@@ -155,8 +155,14 @@ impl Session {
         };
         // The player is ready.
         self.started = self.started.min(Instant::now() - self.resumed);
-        if self.drops_pieces(action) && !self.is_meant_for_this_piece(is_down) {
-            return Vec::new();
+        if self.drops_pieces(action) {
+            let goes_on = self.is_same_press(is_down);
+            if !self.is_meant_for_this_piece(goes_on) {
+                return Vec::new();
+            }
+            if goes_on {
+                return self.game.press_again(action, self.now());
+            }
         }
         self.game.press(action, self.now())
     }
@@ -173,19 +179,24 @@ impl Session {
     /// Holding such a key a moment too long must not drop the next pieces as well, even if the terminal
     /// does not tell that it is still the same press. Nobody presses it again that fast, because the
     /// next piece only just appears.
-    fn is_meant_for_this_piece(&mut self, is_down: bool) -> bool {
-        let now = Instant::now();
+    fn is_meant_for_this_piece(&mut self, goes_on: bool) -> bool {
         let is_in_play = self.game.phase == Phase::Falling;
         let piece = is_in_play.then(|| self.game.tally().total_pieces());
+        let last = self.last_drop.filter(|_| goes_on);
+        let first = last.map_or(piece, |(_, first)| first);
+        self.last_drop = Some((Instant::now(), first));
+        first == piece
+    }
+
+    /// Whether such a key has been held since it was pressed last, as far as anybody can tell.
+    fn is_same_press(&self, is_down: bool) -> bool {
         let interval = if is_down {
             MAX_REPEAT_INTERVAL_WITH_RELEASES
         } else {
             MAX_REPEAT_INTERVAL
         };
-        let last = self.last_drop.filter(|(last, _)| now - *last < interval);
-        let first = last.map_or(piece, |(_, first)| first);
-        self.last_drop = Some((now, first));
-        first == piece
+        self.last_drop
+            .is_some_and(|(last, _)| last.elapsed() < interval)
     }
 
     /// How long nothing happens unless a key is pressed. `None` once the game is over.
@@ -459,6 +470,46 @@ mod tests {
             assert!(!push(30));
         }
         assert!(push(120));
+    }
+
+    /// From level 19 on, a piece can fall faster than a key is repeated. If it locks between two
+    /// repetitions, a push is worth nothing where nobody can tell that the key is still down.
+    #[test]
+    fn a_push_is_worth_the_same_in_every_terminal() {
+        let score = |level: u32, reports_releases: bool| {
+            let settings = Settings {
+                classic_level: level,
+                ..Settings::default()
+            };
+            let mut session = Session::start(Game::new(GameMode::Classic, &settings));
+            let rows = session.game.ghost().row - session.game.current.row;
+            for press in 0.. {
+                if session.game.tally().total_pieces() > 0 {
+                    break;
+                }
+                let time = Duration::from_millis(33);
+                session.started -= time;
+                session.last_drop = session
+                    .last_drop
+                    .map(|(_, piece)| (Instant::now() - time, piece));
+                let now = session.now();
+                if !reports_releases {
+                    session.game.release(Action::SoftDrop, now);
+                }
+                session.game.update(now);
+                if press == 0 || !reports_releases {
+                    session.react(key(KeyCode::Down, false), reports_releases);
+                }
+            }
+            (session.game.score, rows as u32)
+        };
+        for (level, reports_releases) in [(0, true), (0, false), (18, true), (18, false)] {
+            let (score, rows) = score(level, reports_releases);
+            assert_eq!(
+                score, rows,
+                "level {level}, reports releases: {reports_releases}"
+            );
+        }
     }
 
     #[test]

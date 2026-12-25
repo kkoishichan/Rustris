@@ -43,6 +43,12 @@ pub fn has_room_for_fancy((width, height): (usize, usize)) -> bool {
     width >= min_width && height >= min_height
 }
 
+/// How many items are side by side below the mode on the main page, in a window with these columns and
+/// rows.
+pub fn items_side_by_side((width, height): (usize, usize)) -> usize {
+    pages::main_menu::Room::new((width as i32, 2 * height as i32)).columns()
+}
+
 /// Draws every screen in the style that the player has chosen.
 pub struct Painter {
     pub style: Style,

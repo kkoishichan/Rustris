@@ -463,9 +463,7 @@ fn draw_both(u: &mut dyn Surface, room: &Room, duel: &Duel, state: &DuelState) -
     let sides = duel.sides(goes_on);
     keep_board(u, duel.game);
     let mut word = kept(u, start(duel.game, state));
-    // After a pause, there are pieces on the boards. They would be in front of it.
-    let is_back = !duel.game.elapsed().is_zero();
-    let ready = word.take_if(|word| is_back && word.lasts.is_none());
+    let ready = word.take_if(|word| word.is_for_a_return(duel.game));
     for (i, side) in sides.iter().enumerate() {
         let is_loser = matches!(state, DuelState::Over { won, .. } if *won == Some(i == 1));
         let board = Board {
@@ -639,8 +637,7 @@ fn draw_wins(u: &mut dyn Surface, room: &Room, wins: [u32; 2]) -> i32 {
         font.width(":") / 2 + 1 + gap_beside(font) + widths.max().unwrap_or(0)
     };
     let (_, largest) = room.number;
-    let fonts = Font::ALL.into_iter();
-    let fonts = fonts.filter(|font| font.height() <= largest.height());
+    let fonts = largest.and_smaller().iter().copied();
     // There can be any number of matches.
     let Some(font) = first_or_last(fonts, |font| 2 * half(*font) <= room.between_boards()) else {
         return 0;

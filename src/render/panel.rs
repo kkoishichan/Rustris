@@ -148,6 +148,8 @@ pub struct Panel<T> {
     content: Content,
     /// The lines that the cursor can be on, and their ids.
     items: Vec<(usize, T)>,
+    /// How many of them are side by side on the page. The first one has a row for itself in any case.
+    columns: usize,
 }
 
 impl<T: Copy + PartialEq> Panel<T> {
@@ -165,7 +167,13 @@ impl<T: Copy + PartialEq> Panel<T> {
                 keys: String::new(),
             },
             items: Vec::new(),
+            columns: 1,
         }
+    }
+
+    /// Says how many items are side by side on the page, after the first one.
+    pub fn side_by_side(self, columns: usize) -> Self {
+        Self { columns, ..self }
     }
 
     /// Sets the explanation of keys at the bottom of the screen.
@@ -288,20 +296,60 @@ impl<T: Copy + PartialEq> Panel<T> {
         line.is_some_and(|line| matches!(self.content.lines[line], Line::Input { .. }))
     }
 
-    /// Where the cursor gets from `cursor` by moving down. Wraps around at the end.
+    /// The item that comes after another one. Wraps around at the end.
+    pub fn after(&self, cursor: T) -> T {
+        self.moved(cursor, |at, last| if at < last { at + 1 } else { 0 })
+    }
+
+    /// Like `after`, in the other direction.
+    pub fn before(&self, cursor: T) -> T {
+        self.moved(cursor, |at, last| if at > 0 { at - 1 } else { last })
+    }
+
+    /// The item below another one. Wraps around at the end.
     pub fn below(&self, cursor: T) -> T {
-        self.away_from(cursor, 1)
+        self.moved(cursor, |at, last| match at {
+            _ if self.row_of(at) == self.row_of(last) => 0,
+            0 => 1,
+            _ => last.min(at + self.columns),
+        })
     }
 
     /// Like `below`, in the other direction.
     pub fn above(&self, cursor: T) -> T {
-        self.away_from(cursor, self.items.len().saturating_sub(1))
+        self.moved(cursor, |at, last| match at {
+            0 => last,
+            _ => at.saturating_sub(self.columns),
+        })
     }
 
-    /// The item that comes so many places after another one.
-    fn away_from(&self, cursor: T, steps: usize) -> T {
-        let at = self.items.iter().position(|(_, id)| *id == cursor);
-        at.map_or(cursor, |at| self.items[(at + steps) % self.items.len()].1)
+    /// The next or the previous item in the same row, or the same one at the end of the row. Nothing if
+    /// there are no other ones beside it.
+    pub fn beside(&self, cursor: T, is_next: bool) -> Option<T> {
+        let at = self.position(cursor).filter(|at| *at > 0)?;
+        let other = if is_next { at + 1 } else { at - 1 };
+        let is_there = other < self.items.len() && self.row_of(other) == self.row_of(at);
+        let item = if is_there {
+            self.items[other].1
+        } else {
+            cursor
+        };
+        (self.columns > 1).then_some(item)
+    }
+
+    /// `step` gets the numbers of an item and of the last one, and tells where it leads.
+    fn moved(&self, cursor: T, step: impl Fn(usize, usize) -> usize) -> T {
+        let at = self.position(cursor);
+        at.map_or(cursor, |at| self.items[step(at, self.items.len() - 1)].1)
+    }
+
+    fn position(&self, cursor: T) -> Option<usize> {
+        self.items.iter().position(|(_, id)| *id == cursor)
+    }
+
+    /// The first item is alone in its row.
+    fn row_of(&self, item: usize) -> usize {
+        item.div_ceil(self.columns)
     }
 }
 
@@ -328,5 +376,48 @@ mod tests {
         // Without another item, there is nowhere to go.
         let panel = Panel::new("").item(1, "one");
         assert_eq!([panel.below(1), panel.above(1)], [1, 1]);
+    }
+
+    #[test]
+    fn arrows_follow_the_rows_of_items() {
+        let menu = |columns| {
+            let items = (1..6).fold(Panel::new("").item(0, "one"), |menu, id| menu.item(id, ""));
+            items.side_by_side(columns)
+        };
+        for (columns, below, above, before, after) in [
+            (
+                1,
+                [1, 2, 3, 4, 5, 0],
+                [5, 0, 1, 2, 3, 4],
+                [None; 6],
+                [None; 6],
+            ),
+            // A row of three and one of two.
+            (
+                3,
+                [1, 4, 5, 5, 0, 0],
+                [5, 0, 0, 0, 1, 2],
+                [None, Some(1), Some(1), Some(2), Some(4), Some(4)],
+                [None, Some(2), Some(3), Some(3), Some(5), Some(5)],
+            ),
+            // Two rows of two, and one that is alone.
+            (
+                2,
+                [1, 3, 4, 5, 5, 0],
+                [5, 0, 0, 1, 2, 3],
+                [None, Some(1), Some(1), Some(3), Some(3), Some(5)],
+                [None, Some(2), Some(2), Some(4), Some(4), Some(5)],
+            ),
+        ] {
+            let menu = menu(columns);
+            let all = [0, 1, 2, 3, 4, 5];
+            assert_eq!(all.map(|item| menu.below(item)), below);
+            assert_eq!(all.map(|item| menu.above(item)), above);
+            assert_eq!(all.map(|item| menu.beside(item, false)), before);
+            assert_eq!(all.map(|item| menu.beside(item, true)), after);
+            // This way leads to every one of them.
+            assert_eq!(all.map(|item| menu.after(item)), [1, 2, 3, 4, 5, 0]);
+            assert_eq!(all.map(|item| menu.before(item)), [5, 0, 1, 2, 3, 4]);
+        }
     }
 }

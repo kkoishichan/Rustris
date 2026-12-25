@@ -8,9 +8,8 @@ use crate::render::{Lobby, Menu, text};
 
 pub fn draw(u: &mut dyn Surface, lobby: &Lobby, menu: Menu) {
     let size = u.size();
-    let [question, action, place] = text::FIREWALL_HINT;
-    let note = Note::of(&[&[question], &[action, place]]);
-    let sheets = Sheet::all(size, [&Note::default(), &note]);
+    let note = Note::ending_with_a_fact(&[&text::FIREWALL_HINT]);
+    let sheets = Sheet::all(size, [&Note::default(), &note], menu);
     let addresses = Font::ALL.into_iter();
     let addresses = addresses.filter(|font| font.width(lobby.ip) <= size.0 - 4);
     let ways = addresses.flat_map(|address| {
@@ -41,20 +40,17 @@ pub fn draw(u: &mut dyn Surface, lobby: &Lobby, menu: Menu) {
         return;
     };
     let mut sheet = sheet.clone();
-    let (_, rows) = &mut sheet.notes[1];
-    let mut waiting = (text::WAITING, Ink::Normal);
-    match (lobby.error, rows.is_empty()) {
-        ("", _) => {}
-        (error, true) => waiting = (error, Ink::Alert),
+    if !lobby.error.is_empty() {
         // Somebody has got through, so it is not the firewall.
-        (error, false) => *rows = vec![vec![(error.to_string(), Ink::Alert)]],
+        let (_, rows) = &mut sheet.notes[1];
+        *rows = vec![vec![(lobby.error.to_string(), Ink::Alert)]];
     }
     sheet.draw(u, menu);
     let heights = heights(sheet.font, way);
     let mut y = sheet.place.middle(heights.iter().sum());
     let port = format!("Port {}", lobby.port);
     let texts = [
-        (waiting.0, sheet.font, waiting.1),
+        (text::WAITING, sheet.font, Ink::Normal),
         (lobby.ip, way.0, Ink::Accent),
         (&port, sheet.font, Ink::Normal),
     ];

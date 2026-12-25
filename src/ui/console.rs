@@ -95,8 +95,12 @@ impl MenuKeys {
             return None;
         }
         let next = match code {
-            KeyCode::Up | KeyCode::BackTab => Some(menu.above(*cursor)),
-            KeyCode::Down | KeyCode::Tab => Some(menu.below(*cursor)),
+            KeyCode::Up => Some(menu.above(*cursor)),
+            KeyCode::Down => Some(menu.below(*cursor)),
+            KeyCode::BackTab => Some(menu.before(*cursor)),
+            KeyCode::Tab => Some(menu.after(*cursor)),
+            KeyCode::Left => menu.beside(*cursor, false),
+            KeyCode::Right => menu.beside(*cursor, true),
             _ => None,
         };
         if let Some(item) = next {

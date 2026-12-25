@@ -344,14 +344,13 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
     }
     let help = Panel::new("HELP")
         .pair("Move", "← →")
-        .pair("Turn right", "↑ / X")
-        .pair("Turn left", "Z")
         .pair("Soft drop", "↓")
         .pair("Hard drop", "Space")
-        .blank()
         .pair("Hold", "C")
+        .blank()
+        .pair("Turn right", "↑ / X")
+        .pair("Turn left", "Z")
         .pair("Pause", "Esc / P")
-        .pair("Retry", "R")
         .pair("Quit", "Ctrl+C")
         .keys("Esc Back");
     let notes: &[&[&str]] = &[
@@ -417,6 +416,27 @@ fn small_windows_do_without_a_landscape() {
         let [plain, fancy] = [Style::Terminal, Style::Fancy].map(|style| draw(style, size));
         assert_eq!(plain == fancy, is_same, "{size:?}");
     }
+}
+
+/// By the time it is back, something else may be going on.
+#[test]
+fn a_style_forgets_what_was_there_before_another_one() {
+    let game = quiet_game(GameMode::Marathon);
+    let menu = Panel::new("").item((), "");
+    let draw = |painter: &mut Painter, style, screen: &Screen, seconds| {
+        painter.style = style;
+        let mut frame = Frame::new((100, 34));
+        painter.draw(&mut frame, screen, Duration::from_secs(seconds));
+        frame.rows().flatten().copied().collect::<Vec<_>>()
+    };
+    let mut painter = Painter::new(Style::Fancy);
+    let pause = Screen::Solo(&game, SoloState::Paused(menu.at(())));
+    let page = Screen::Settings(GameMode::Zen, 1, menu.at(()));
+    draw(&mut painter, Style::Fancy, &pause, 0);
+    draw(&mut painter, Style::Terminal, &page, 10);
+    let back = draw(&mut painter, Style::Fancy, &page, 20);
+    let fresh = draw(&mut Painter::new(Style::Fancy), Style::Fancy, &page, 20);
+    assert!(back == fresh);
 }
 
 #[test]

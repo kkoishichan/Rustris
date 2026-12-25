@@ -173,7 +173,7 @@ enum Item {
 
 /// What it means to leave a game: its result counts, or there is none.
 fn end_of(game: &Game) -> End {
-    if can_end_any_time(game.mode) && game.score > 0 {
+    if can_end_any_time(game.mode) && game.has_points() {
         End::Finished
     } else {
         End::Menu
@@ -358,7 +358,7 @@ fn show_result(console: &mut Console, outcome: &Outcome) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::tests::with_changed;
+    use crate::game::tests::{put_down, with_changed};
     use crate::game::{Setting, Settings};
     use crate::render::{Sketch, assert_tidy};
 
@@ -386,12 +386,16 @@ mod tests {
                 mode,
                 GameMode::Marathon | GameMode::Endless | GameMode::Classic | GameMode::Challenge
             );
-            let mut game = Game::new(mode, &Settings::default());
-            for (score, expected) in [(0, false), (1, is_long)] {
+            for (has_piece, score) in [(false, 1), (true, 0), (true, 1)] {
+                let mut game = Game::new(mode, &Settings::default());
+                if has_piece {
+                    put_down(&mut game, Duration::ZERO);
+                }
                 game.score = score;
                 let menu = pause_menu(&game, None);
                 let screen = Screen::Solo(&game, SoloState::Paused(menu.at(Item::Resume)));
                 let sketch = Sketch::of(&screen, (80, 24));
+                let expected = is_long && has_piece && score > 0;
                 assert_eq!(sketch.shows("End game"), expected, "{mode:?}");
             }
         }

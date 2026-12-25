@@ -31,8 +31,8 @@ pub struct Room {
     pub title: i32,
     pub mode: i32,
     pub about: i32,
-    items: i32,
-    /// How many items there can be side by side, and how far it is from there to what is below them.
+    pub items: i32,
+    /// How many items are side by side at most, and how far it is from there to what is below them.
     columns: usize,
     pitch: i32,
     /// How wide each of them is, and how much wider the pane is on each side that shows which of them
@@ -100,6 +100,11 @@ impl Room {
             width: item,
             padding,
         })
+    }
+
+    /// How many items are side by side at most.
+    pub fn columns(&self) -> usize {
+        self.columns
     }
 
     /// This is the first thing that players see. Arrows and Enter are what everybody tries first, so a

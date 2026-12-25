@@ -35,7 +35,7 @@ impl ScoreRecord {
     pub fn of(game: &Game) -> Option<Self> {
         let counts = match game.mode {
             GameMode::Sprint => game.cleared(),
-            _ => game.score > 0,
+            _ => game.has_points(),
         };
         let is_ranked = counts && is_ranked(game.mode, &game.settings);
         is_ranked.then(|| Self {
@@ -128,6 +128,7 @@ impl Records {
     }
 
     fn submit_to(&mut self, path: &Path, mode: GameMode, record: ScoreRecord) -> Option<Placement> {
+        let _lock = super::lock(path);
         // Another running game may have saved results in the meantime.
         self.merge(super::load(path));
         let rank = self.insert(mode, record)?;
@@ -150,13 +151,14 @@ impl Records {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::fs;
+    use std::time::Duration;
 
     use super::super::load;
     use super::super::tests::TempDir;
     use super::*;
-    use crate::game::tests::{clear_first_line, with_changed};
+    use crate::game::tests::{clear_first_line, put_down, with_changed};
 
     fn record(score: u32, millis: u64) -> ScoreRecord {
         ScoreRecord {
@@ -166,6 +168,12 @@ mod tests {
             time: Some(millis),
             date: String::new(),
         }
+    }
+
+    /// Puts a first result into this file.
+    #[cfg(unix)]
+    pub fn save_one(path: &Path, mode: GameMode) {
+        Records::default().submit_to(path, mode, record(1, 0));
     }
 
     fn scores(records: &Records, mode: GameMode) -> Vec<u32> {
@@ -235,12 +243,15 @@ mod tests {
     #[test]
     fn every_score_counts_except_that_of_a_sprint_that_ended_early() {
         for mode in RANKED_MODES {
-            for score in [0, 1] {
+            for (has_piece, score) in [(false, 1), (true, 0), (true, 1)] {
                 let mut game = Game::new(mode, &Settings::default());
+                if has_piece {
+                    put_down(&mut game, Duration::ZERO);
+                }
                 game.score = score;
-                let expected = mode != GameMode::Sprint && score > 0;
+                let expected = mode != GameMode::Sprint && has_piece && score > 0;
                 let is_there = ScoreRecord::of(&game).is_some();
-                assert_eq!(is_there, expected, "{mode:?}, score {score}");
+                assert_eq!(is_there, expected, "{mode:?}, {has_piece}, {score}");
             }
         }
     }

@@ -29,6 +29,7 @@ use motion::{Clock, Phase};
 use outline::Outline;
 use picture::Glass;
 use scenery::{FLIGHT_STEPS, Landscape, Painting, Ring};
+use solo::Standing;
 
 /// Columns and rows of the smallest window that has enough room.
 pub const MIN_SIZE: (usize, usize) = (80, 24);
@@ -36,9 +37,10 @@ pub const MIN_SIZE: (usize, usize) = (80, 24);
 /// to a new place.
 const WAVE_STEPS: i32 = 13;
 const SUN_STEPS: i32 = 10;
-/// How much light a landscape loses behind a page that is not about a game, and how much a garden does.
-/// Blossoms are almost as bright as words.
-const DIMMED: [f32; 2] = [0.45, 0.6];
+/// How much light a landscape loses behind a page that is not about a game, and how much during a
+/// break, when the sun is still in the sky. Blossoms are almost as bright as words.
+const DIMMED: [f32; 2] = [0.45, 0.5];
+const DIMMED_GARDEN: f32 = 0.6;
 
 /// What is going on. Some things are only to be seen at the beginning of an act.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,6 +79,8 @@ pub struct Fancy {
     /// Whether the player is in another window.
     pub is_alone: bool,
     act: Option<Phase<Act>>,
+    /// The last game for one player.
+    game: Option<Standing>,
     backdrop: Option<Backdrop>,
     glass: [Glass; 2],
     /// When the last frame was drawn, and how long clouds and waves have been moving until then.
@@ -104,18 +108,14 @@ impl Fancy {
         if is_new {
             act.change(current, now);
         }
-        let mut landscape = landscape(screen, size, self.backdrop.as_ref());
-        if landscape.place == GameMode::Endless {
-            let Outline { places, boards, .. } = Outline::of(screen, size);
-            (landscape.space.in_front, landscape.space.boards) = (places, boards);
+        if let Screen::Solo(game, state) = screen {
+            self.game = Some(Standing::of(game, state));
         }
-        // Something is called out from time to time while somebody plays. Nothing should change because
-        // of it.
-        if landscape.place == GameMode::Classic && !screen.is_playing() {
-            let words = Outline::of(screen, size).places;
-            landscape.winter.give_way(landscape.horizon, &words);
-        }
-        if landscape.place == GameMode::Classic && current == Act::SoloOver {
+        // Whoever only looks something up during a game stays there.
+        let is_break = current == Act::Page && act.before == Some(Act::Solo);
+        let game = self.game.filter(|_| is_break);
+        let mut landscape = landscape(screen, size, self.backdrop.as_ref(), game);
+        if landscape.winter.rocket.is_ready() && current == Act::SoloOver {
             let step = clock.step(act.age(now), FLIGHT_STEPS);
             landscape.winter.rocket.flight = Some(step.unwrap_or(FLIGHT_STEPS));
         }
@@ -163,55 +163,76 @@ impl Fancy {
     }
 }
 
-/// The hour that the player comes from.
-fn level_before(before: Option<&Backdrop>) -> u32 {
-    before.map_or(1, |backdrop| backdrop.landscape.current.level)
+/// What is behind a screen. `before` has been there until now, and `game` is what the player has a
+/// break from.
+fn landscape(
+    screen: &Screen,
+    size: (i32, i32),
+    before: Option<&Backdrop>,
+    game: Option<Standing>,
+) -> Landscape {
+    let mut landscape = game.map_or_else(
+        || place(screen, size, before),
+        |game| behind_page(game.landscape(size)),
+    );
+    let outline = || Outline::of(screen, size);
+    match landscape.place {
+        GameMode::Endless => {
+            let Outline { places, boards, .. } = outline();
+            (landscape.space.in_front, landscape.space.boards) = (places, boards);
+        }
+        // Something is called out from time to time while somebody plays. Nothing should change because
+        // of it.
+        GameMode::Classic if !screen.is_playing() => {
+            landscape
+                .winter
+                .give_way(landscape.horizon, &outline().places);
+        }
+        _ => {}
+    }
+    landscape
 }
 
-/// What is behind a screen, and what has been there before.
-fn landscape(screen: &Screen, size: (i32, i32), before: Option<&Backdrop>) -> Landscape {
+/// The same with less light, so that a lot can be read in front of it.
+fn behind_page(landscape: Landscape) -> Landscape {
+    let dimmed = match landscape.place {
+        GameMode::Zen => DIMMED_GARDEN,
+        _ => DIMMED[usize::from(landscape.is_eclipsed)],
+    };
+    Landscape {
+        dimmed,
+        ..landscape
+    }
+}
+
+/// Where a screen takes the player.
+fn place(screen: &Screen, size: (i32, i32), before: Option<&Backdrop>) -> Landscape {
+    // Some pages do not have an hour of their own, and Help goes with every place.
+    let last = before.map_or((GameMode::Marathon, 1), |backdrop| backdrop.asked);
     let (mode, level) = match screen {
         Screen::Main(about, _) => return main_menu::landscape(about, size),
-        // A match against a bot has a pause, and stays where it is.
-        Screen::Solo(game, _) if game.mode.is_match() => return duel::palace(game.level, size),
-        Screen::Solo(game, state) => return solo::landscape(game, state, size),
+        Screen::Solo(game, state) => return Standing::of(game, state).landscape(size),
         Screen::Duel(duel, state) => return duel::landscape(duel, state, size),
         Screen::Settings(mode, level, _) => (*mode, *level),
-        Screen::Records(slide, ..) => (slide.mode, level_before(before)),
-        Screen::Statistics(about, _) => {
-            let mode = about.slide.mode.unwrap_or(about.home);
-            (mode, level_before(before))
-        }
+        Screen::Records(slide, ..) => (slide.mode, last.1),
+        Screen::Statistics(about, _) => (about.slide.mode.unwrap_or(about.home), last.1),
         // Only the way to a match has such pages.
         Screen::Panel(_) | Screen::Lobby(..) => (GameMode::Versus, 1),
-        // It goes with every place.
-        Screen::Controls(..) => {
-            let before = before.map(|backdrop| &backdrop.landscape.current);
-            let place = before.map(|landscape| (landscape.place, landscape.level));
-            place.unwrap_or((GameMode::Marathon, 1))
-        }
+        Screen::Controls(..) => last,
     };
     let sun = match mode {
         // The moon is dark enough for words in front of it.
         GameMode::Challenge => duel::moon(duel::MOON_STEPS / 2, size),
         _ => solo::sunset(mode, size),
     };
-    let page = Landscape::new(mode, level, sun, size);
-    // During a game, everything stays where it is.
-    let before = before.filter(|backdrop| backdrop.size == size);
-    let before = before.map(|backdrop| &backdrop.landscape.current);
-    let page = before
-        .filter(|landscape| landscape.is_like(&page))
-        .map_or(page, Landscape::clone);
-    Landscape {
-        dimmed: DIMMED[usize::from(mode == GameMode::Zen)],
-        ..page
-    }
+    behind_page(Landscape::new(mode, level, sun, size))
 }
 
 /// The landscape behind a screen. A new one comes as a wave out of the sun.
 struct Backdrop {
     size: (i32, i32),
+    /// The place and the level that a screen has asked for last. They may have to wait for a wave.
+    asked: (GameMode, u32),
     landscape: Phase<Landscape>,
     /// Where the sun goes, and where it was when it started.
     sun: Phase<i32>,
@@ -231,6 +252,7 @@ impl Backdrop {
         let sun = Phase::new(landscape.sun.y, now);
         Self {
             size,
+            asked: (landscape.place, landscape.level),
             landscape: Phase::new(landscape, now),
             sun,
             painted: None,
@@ -252,6 +274,7 @@ impl Backdrop {
     }
 
     fn change(&mut self, next: Landscape, size: (i32, i32), is_new_page: bool, clock: &mut Clock) {
+        self.asked = (next.place, next.level);
         let current = &self.landscape.current;
         if size != self.size {
             *self = Self::new(next, size, clock.now);

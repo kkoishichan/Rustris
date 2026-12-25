@@ -18,7 +18,7 @@ use super::scoring::{ClearAction, LINES_PER_LEVEL, Spin};
 use super::{Action, Event, Game, Handling, Phase, Settings};
 
 /// Time from one picture to the next. There are 60.0988 of them in a second.
-const FRAME: Duration = Duration::from_nanos(16_639_263);
+pub(super) const FRAME: Duration = Duration::from_nanos(16_639_263);
 
 /// How many pictures a piece stays in a row, by level. From there on it is two, and one from
 /// `FASTEST_LEVEL` on.
@@ -26,6 +26,8 @@ const ROW_FRAMES: [u32; 19] = [
     48, 43, 38, 33, 28, 23, 18, 13, 8, 6, 5, 5, 5, 4, 4, 4, 3, 3, 3,
 ];
 const FASTEST_LEVEL: u32 = 29;
+/// From here on, a piece that is pushed down falls by itself just as fast.
+pub(super) const FAST_LEVEL: u32 = ROW_FRAMES.len() as u32;
 
 /// The order in which the console shows how many pieces of each kind there have been.
 pub const COUNTING_ORDER: [usize; KIND_COUNT] =
@@ -195,8 +197,18 @@ impl Charge {
         self.since = self.since.map(|_| now);
     }
 
+    /// The key is up again. The console has not counted the picture in which it went down.
+    pub fn let_go(&mut self, full: Duration) {
+        if !self.left.is_zero() {
+            self.left = (self.left + FRAME).min(full);
+        }
+    }
+
     /// Lets it build up from `now` on, or leaves it as it is by then.
     fn build_up(&mut self, does: bool, now: Duration) {
+        if does && self.since.is_some() {
+            return;
+        }
         if let Some(due) = self.due() {
             self.left = due.saturating_sub(now);
         }
@@ -232,20 +244,8 @@ impl Game {
                 self.charge.restart(left, now);
                 self.perform(action, events);
             }
-            Action::SoftDrop => {
-                self.pushed_rows = 0;
-                self.perform(action, events);
-            }
-            Action::RotateCw | Action::RotateCcw => self.perform(action, events),
+            Action::SoftDrop | Action::RotateCw | Action::RotateCcw => self.perform(action, events),
             Action::HardDrop | Action::Hold => {}
-        }
-        self.mind_charge(now);
-    }
-
-    /// A key has gone up.
-    pub(super) fn release_on_pad(&mut self, action: Action, now: Duration) {
-        if action == Action::SoftDrop {
-            self.pushed_rows = 0;
         }
         self.mind_charge(now);
     }
@@ -263,7 +263,13 @@ impl Game {
             return Some((next, Action::SoftDrop));
         }
         let direction = self.held.direction()?;
-        let next = self.charge.due()?;
+        let due = self.charge.due()?;
+        // The console looks once per picture: where a piece has come to in one, it slides in the next.
+        let next = if due > self.last_fall {
+            due
+        } else {
+            self.last_fall + FRAME
+        };
         self.can_repeat(direction).then_some((next, direction))
     }
 

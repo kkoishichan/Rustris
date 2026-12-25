@@ -69,14 +69,14 @@ fn play_matches(
 ) -> Result<(), Failure> {
     let mut wins = [0, 0];
     loop {
-        let end = play(console, conn, is_host, settings, wins);
+        let end = play(console, conn, is_host, settings, wins, history);
         console.audio.stop_bgm();
         // The sound switches are among the options. A match cannot wait for a slow disk.
         console.save_settings();
         let mut end = end?;
         let again = show_result(console, conn, is_host, &mut end, wins);
         // Only now it is certain who has won.
-        history.keep_match(&end.game, end.won);
+        history.keep_match(&end.game, Some(end.won));
         if !again? {
             return Ok(());
         }
@@ -160,11 +160,38 @@ fn play(
     is_host: bool,
     settings: &Settings,
     wins: Wins,
+    history: &mut History,
 ) -> Result<End, Failure> {
     console.audio.stop_bgm();
     let game = Game::new(GameMode::Versus, settings);
     let mut opponent = count_down(console, conn, is_host, &game, wins)?;
     let mut session = Session::start(game);
+    let won = fight(console, conn, &mut session, &mut opponent, wins);
+    if won.is_err() {
+        // It has been played, but nobody has won it.
+        history.keep_match(&session.game, None);
+    }
+    let won = won?;
+    // Both players look at the final boards for as long as they like. The last move has to be on them.
+    conn.send(&NetMessage::BoardState(session.game.snapshot()));
+    if !won {
+        conn.send(&NetMessage::PlayerDead);
+    }
+    Ok(End {
+        won,
+        game: session.game,
+        opponent,
+    })
+}
+
+/// Plays until one side tops out or gives up. Returns whether that is the opponent.
+fn fight(
+    console: &mut Console,
+    conn: &mut Connection,
+    session: &mut Session,
+    opponent: &mut Option<BoardSnapshot>,
+    wins: Wins,
+) -> Result<bool, Failure> {
     let mut board_sync = BoardSync::new();
     // While this menu is open, the match goes on.
     let mut options: Option<Options> = None;
@@ -174,7 +201,7 @@ fn play(
     console.audio.start_bgm(&session.game);
     console.audio.play(Sfx::Go);
 
-    let won = 'playing: loop {
+    loop {
         for message in conn.incoming() {
             last_heard = Instant::now();
             match message? {
@@ -182,8 +209,8 @@ fn play(
                     session.game.receive_attack(attack);
                     console.audio.play(Sfx::GarbageReceived);
                 }
-                NetMessage::BoardState(board) => opponent = Some(board),
-                NetMessage::PlayerDead => break 'playing true,
+                NetMessage::BoardState(board) => *opponent = Some(board),
+                NetMessage::PlayerDead => return Ok(true),
                 _ => {}
             }
         }
@@ -197,7 +224,7 @@ fn play(
         console.audio.follow(&session.game);
 
         let Some(idle) = session.idle_time() else {
-            break false;
+            return Ok(false);
         };
         // The menu gets painted again each time.
         let interval = match options {
@@ -213,7 +240,7 @@ fn play(
         };
         if let Some(open) = &mut options {
             match open.ask(console, &duel, timeout)? {
-                Some(true) => break false,
+                Some(true) => return Ok(false),
                 Some(false) => options = None,
                 None => {}
             }
@@ -232,17 +259,7 @@ fn play(
             }
             None => {}
         }
-    };
-    // Both players look at the final boards for as long as they like. The last move has to be on them.
-    conn.send(&NetMessage::BoardState(session.game.snapshot()));
-    if !won {
-        conn.send(&NetMessage::PlayerDead);
     }
-    Ok(End {
-        won,
-        game: session.game,
-        opponent,
-    })
 }
 
 fn send_attacks(events: Vec<Event>, conn: &mut Connection) {

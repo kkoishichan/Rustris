@@ -15,7 +15,7 @@ use crate::render::surface::Board;
 use crate::render::tests::{
     IN_A_MATCH, after_play, duel, in_play, playing, quiet_game, resting, show_all,
 };
-use crate::render::{Duel, Ending, MainMenu, Panel, Tone, Value, text};
+use crate::render::{Duel, Ending, MainMenu, Panel, Tone, Value, items_side_by_side, text};
 use crate::storage::ScoreRecord;
 
 /// Something on a page.
@@ -538,6 +538,70 @@ fn every_page_tells_the_keys() {
     });
 }
 
+/// Where there is nothing to choose, only the keys tell how to get back.
+#[test]
+fn every_page_without_items_says_how_to_leave_it() {
+    let mut count = 0;
+    show_all(&[1], |screen| {
+        let has_no_items = matches!(
+            screen,
+            Screen::Records(..) | Screen::Statistics(..) | Screen::Controls(..) | Screen::Lobby(..)
+        );
+        if !has_no_items {
+            return;
+        }
+        for width in WIDTHS {
+            for rows in HEIGHTS {
+                let sketch = Sketch::of(screen, (width, rows));
+                assert!(sketch.shows("Esc Back"), "in {width} x {rows}");
+                count += 1;
+            }
+        }
+    });
+    assert!(count > 0);
+}
+
+/// Whoever waits in vain cannot see why nobody comes.
+#[test]
+fn the_lobby_always_says_what_may_be_wrong() {
+    show_all(&[1], |screen| {
+        let Screen::Lobby(lobby, _) = screen else {
+            return;
+        };
+        let hint = text::FIREWALL_HINT.join(" ");
+        let expected = if lobby.error.is_empty() {
+            &hint
+        } else {
+            lobby.error
+        };
+        for width in WIDTHS {
+            for rows in HEIGHTS {
+                let sketch = Sketch::of(screen, (width, rows));
+                let texts: Vec<&str> = sketch.texts().iter().map(|(text, _)| *text).collect();
+                assert!(texts.join(" ").contains(expected), "in {width} x {rows}");
+            }
+        }
+    });
+}
+
+/// Players who want to meet have to know whether they have the same one.
+#[test]
+fn there_is_always_room_for_the_version() {
+    show_all(&[1], |screen| {
+        let Screen::Controls(_, notes) = screen else {
+            return;
+        };
+        let version = notes.last().unwrap().join(" ");
+        for width in WIDTHS {
+            for rows in [23, 27, 31, 34, 48, 63] {
+                let sketch = Sketch::of(screen, (width, rows));
+                let is_there = sketch.texts().iter().any(|(text, _)| *text == version);
+                assert!(is_there, "in {width} x {rows}");
+            }
+        }
+    });
+}
+
 #[test]
 fn every_mode_shows_the_numbers_that_matter() {
     for (mode, number, others) in [
@@ -962,24 +1026,57 @@ fn records_have_room_for_every_result() {
     }
 }
 
-/// There is only one mode at a time, but everything else in any window.
-#[test]
-fn the_main_menu_leaves_nothing_out() {
-    let menu = Panel::new("")
-        .item(0, "Ultra")
-        .item(1, "Records")
-        .item(2, "Stats")
-        .item(3, "Settings")
-        .item(4, "Help")
-        .item(5, "Quit")
-        .keys("Enter Play");
-    let about = |alert| MainMenu {
+const MAIN_MENU: [&str; 6] = ["Ultra", "Records", "Stats", "Settings", "Help", "Quit"];
+
+fn main_menu() -> Panel<usize> {
+    let items = MAIN_MENU.into_iter().enumerate();
+    let menu = items.fold(Panel::new(""), |menu, (i, item)| menu.item(i, item));
+    menu.keys("Enter Play")
+}
+
+fn main_page(alert: &str) -> MainMenu<'_> {
+    MainMenu {
         mode: resting(GameMode::Ultra),
         level: 1,
         objective: "Most points in 2:00",
         best: "Unranked settings",
         alert,
-    };
+    }
+}
+
+/// What a menu calls below and beside an item is there on the page as well.
+#[test]
+fn arrows_lead_where_they_point_to() {
+    let mut rows_of_many = 0;
+    for (width, rows) in WIDTHS.into_iter().flat_map(|w| HEIGHTS.map(|h| (w, h))) {
+        let menu = main_menu().side_by_side(items_side_by_side((width, rows)));
+        let sketch = Sketch::of(&Screen::Main(main_page(""), menu.at(0)), (width, rows));
+        let place = |item: usize| {
+            let area = sketch.place_of(MAIN_MENU[item]);
+            (area.x.start + area.x.end, area.y.start)
+        };
+        for item in 1..MAIN_MENU.len() {
+            let (x, y) = place(item);
+            let [above, below] = [menu.above(item), menu.below(item)];
+            let is_above = above == 0 || place(above).1 < y;
+            let is_below = below == 0 || place(below).1 > y;
+            assert!(is_above && is_below, "{item} in {width} x {rows}");
+            for is_next in [false, true] {
+                let beside = menu.beside(item, is_next).unwrap_or(item);
+                let (other, height) = place(beside);
+                let is_beside = beside == item || (other > x) == is_next;
+                assert!(is_beside && height == y, "{item} in {width} x {rows}");
+                rows_of_many += usize::from(beside != item);
+            }
+        }
+    }
+    assert!(rows_of_many > 0);
+}
+
+/// There is only one mode at a time, but everything else in any window.
+#[test]
+fn the_main_menu_leaves_nothing_out() {
+    let menu = main_menu();
     for size in [
         (34, 23),
         (60, 23),
@@ -991,15 +1088,12 @@ fn the_main_menu_leaves_nothing_out() {
     ] {
         // What has gone wrong matters more than everything else that there is to say.
         let alert = "Settings not saved";
-        let sketch = Sketch::of(&Screen::Main(about(alert), menu.at(0)), size);
+        let sketch = Sketch::of(&Screen::Main(main_page(alert), menu.at(0)), size);
         for text in [alert, "Records", "Stats", "Settings", "Help", "Quit"] {
             assert!(sketch.shows(text), "{text} in {size:?}");
         }
-        for (cursor, item) in ["Ultra", "Records", "Stats", "Settings", "Help", "Quit"]
-            .into_iter()
-            .enumerate()
-        {
-            let sketch = Sketch::of(&Screen::Main(about(""), menu.at(cursor)), size);
+        for (cursor, item) in MAIN_MENU.into_iter().enumerate() {
+            let sketch = Sketch::of(&Screen::Main(main_page(""), menu.at(cursor)), size);
             if cursor == 0 {
                 let marked = sketch.highlighted();
                 assert!(

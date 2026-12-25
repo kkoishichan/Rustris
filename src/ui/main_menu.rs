@@ -7,7 +7,7 @@ use super::console::Console;
 use super::{help, settings, solo, versus};
 use crate::audio::{Audio, Sfx};
 use crate::game::{GameMode, Settings};
-use crate::render::{MainMenu, Menu, Overview, Panel, Screen, Slide, text};
+use crate::render::{self, MainMenu, Menu, Overview, Panel, Screen, Slide, text};
 use crate::storage::{History, RANKED_MODES, Records, SUMMARIES, Statistics, is_ranked};
 
 /// Lets the player turn to the previous or next of several modes, or of what else is among them.
@@ -83,14 +83,17 @@ pub fn run(console: &mut Console) -> io::Result<()> {
             .item(Item::Settings, "Settings")
             .item(Item::Help, "Help")
             .item(Item::Quit, "Quit")
+            .side_by_side(render::items_side_by_side(console.terminal.size()))
             .keys(keys);
         let settings = console.settings;
         let objective = text::objective(mode, &settings);
         let best = best_result(&history.records, mode, &settings);
-        let alert = if console.can_save() {
-            ""
-        } else {
+        let alert = if !console.can_save() {
             "Settings not saved"
+        } else if !history.statistics.is_saved() {
+            "Stats not saved"
+        } else {
+            ""
         };
         let screen = |menu| {
             let about = MainMenu {

@@ -207,6 +207,10 @@ impl Game {
         for _ in 0..rows {
             if !self.descend() {
                 if self.mode == GameMode::Classic {
+                    if self.level >= classic::FAST_LEVEL {
+                        // The console always takes the last push for the one that has met the ground.
+                        self.pushed_rows = self.pushed_rows.saturating_sub(1);
+                    }
                     self.settle(events);
                 }
                 return;

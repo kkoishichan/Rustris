@@ -20,8 +20,12 @@ const FAR: f32 = 0.2;
 const NEAR: f32 = 1.3;
 /// The closer they get to the hole, the faster they are.
 const PULL: f32 = 2.4;
-/// How many columns the ribbon goes to the left for each row that it rises on its way to the disc.
-const ASCENT: f32 = 7.0;
+/// How far to the right of the hole its light leaves the water, as a multiple of the radius of the
+/// hole's shadow. So when the hole rises a little, only the end of the ribbon goes along. If that is
+/// high above the water, it is further: the ribbon goes at least so many columns to the left for each
+/// row.
+const ASCENT: f32 = 5.0;
+const STEEPEST: f32 = 2.2;
 /// Half its width in the end, as a part of the radius of the hole's shadow. It is as thin as the river
 /// at first.
 const RIBBON: f32 = 0.12;
@@ -47,7 +51,8 @@ pub struct River {
     view: f32,
     /// How far it is from the middle to each bank.
     half: f32,
-    /// All of its way that is too far away for single lanterns, and how much of that is over water.
+    /// All of its way that is too far away for single lanterns, and how much of that is in front of the
+    /// water.
     far: Path,
     pub over_water: f32,
     /// The radius of the hole's shadow.
@@ -59,13 +64,13 @@ pub struct Strand {
     pub place: [f32; 2],
     /// Half its width.
     pub half: f32,
-    /// How much of the way from the water to its end is behind it, from 0 to 1.
+    /// How much of the way from the horizon to its end is behind it, from 0 to 1.
     pub part: f32,
 }
 
 impl Strand {
     /// However thin it is, there is at least one.
-    pub fn pixels(&self) -> impl Iterator<Item = (i32, i32)> {
+    pub fn pixels(&self) -> impl Iterator<Item = (i32, i32)> + use<> {
         let Self { place, half, .. } = *self;
         let ([column, row], reach) = (place.map(|way| way as i32), half.ceil() as i32);
         let rows = row - reach..=row + reach;
@@ -84,13 +89,14 @@ impl River {
         let [width, height, horizon, ford] =
             [size.0, size.1, horizon, ford].map(|length| length as f32);
         let deep = (height - horizon).max(1.0);
-        let water = horizon + LIFT * deep;
         let first = ford + BENDS[0][1] * (width - ford);
         // When the hole has set, the light follows it to the horizon.
         let is_up = (hole.y as f32) < horizon;
         let start = if is_up {
             let [x, y] = arm(hole, 0.0);
-            (x + ASCENT * (water - y)).min(first - 4.0)
+            let least = x + STEEPEST * (horizon + LIFT * deep - y);
+            let usual = hole.x as f32 + ASCENT * hole.radius as f32;
+            usual.max(least).min(first - 4.0)
         } else {
             hole.x as f32
         };
@@ -128,15 +134,16 @@ impl River {
             path.add(middle, [0, 1].map(|axis| bank[axis] - middle[axis]));
         }
         if let Some(hole) = hole {
-            let water = path.length();
+            let mut water = path.length();
             let Bend { down, x, .. } = self.bends[0];
             let ends = [[x, self.horizon + down], arm(hole, 0.0)];
             let rise = curve(ends, [0.0, steepness(ends[1], arm(hole, 0.03))]);
-            for part in parts(STEPS).skip(1) {
-                path.add(rise(part), [0.0; 2]);
-            }
-            for part in parts(2 * STEPS).skip(1) {
-                path.add(arm(hole, part), [0.0; 2]);
+            let places = parts(STEPS).skip(1).map(rise);
+            for place in places.chain(parts(2 * STEPS).skip(1).map(|part| arm(hole, part))) {
+                path.add(place, [0.0; 2]);
+                if place[1] >= self.horizon {
+                    water = path.length();
+                }
             }
             self.over_water = water / path.length();
         }
@@ -184,12 +191,12 @@ impl River {
         self.far.length()
     }
 
-    /// How much of its way from the water into the light of the gas is behind it then.
+    /// How much of its way from the horizon into the light of the gas is behind it then.
     pub fn risen(&self, way: f32) -> f32 {
         ((way - self.over_water) / (1.0 - self.over_water).max(f32::EPSILON)).clamp(0.0, 1.0)
     }
 
-    /// The ribbon, from the water to its end.
+    /// The ribbon, from the horizon to its end.
     pub fn ribbon(&self) -> impl Iterator<Item = Strand> {
         let steps = (2.0 * self.length()) as i32;
         let ways = (0..steps).map(move |step| step as f32 / steps as f32);

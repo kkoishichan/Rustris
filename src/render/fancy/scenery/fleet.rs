@@ -2,7 +2,7 @@
 
 use std::iter::repeat_n;
 
-use super::super::look::Fire;
+use super::super::look::Flame;
 use super::super::picture::Picture;
 use super::lantern::{Lantern, SPARK};
 use super::layer::Layer;
@@ -215,7 +215,7 @@ impl<'a> Fleet<'a> {
         flame: f32,
         [calm, clear]: [&Layer; 2],
     ) {
-        let (fire, (width, height)) = (Fire::of_lanterns(), self.river.size);
+        let (color, (width, height)) = (Flame::new(), self.river.size);
         let mut light = Layer::new((width, height));
         self.rise(&mut light, tick, clear);
         for (number, spark) in self.sparks.iter().enumerate() {
@@ -253,7 +253,7 @@ impl<'a> Fleet<'a> {
             };
             let strength = calmed(strength, calm.at(x, y));
             if let Some(water) = picture.color_at(x, y).filter(|_| strength > 0.0) {
-                picture.dot(x, y, water.lit(fire.light(strength)));
+                picture.dot(x, y, water.lit(color.light(strength)));
             }
         }
         for lantern in &lanterns {
@@ -261,7 +261,7 @@ impl<'a> Fleet<'a> {
             let burning = flame * (0.35 + 0.65 * lantern.part);
             for (x, y, strength) in lantern.pixels() {
                 let part = (3.0 * lantern.part).min(1.0);
-                picture.blend(x, y, fire.light(burning * strength), part);
+                picture.blend(x, y, color.light(burning * strength), part);
             }
         }
     }

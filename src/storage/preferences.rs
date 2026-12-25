@@ -96,6 +96,7 @@ impl PreferencesFile {
     /// later version or from the player.
     fn write_changes(&self, current: &Preferences) -> io::Result<()> {
         let default = Preferences::default().values()?;
+        let _lock = super::lock(&self.path);
         let file: Option<Map<String, Value>> = super::load(&self.path);
         let known = match file {
             Some(_) => self.content.values()?,
@@ -120,13 +121,20 @@ impl PreferencesFile {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::fs;
 
     use super::super::tests::TempDir;
     use super::*;
     use crate::game::tests::with_changed;
     use crate::game::{Handling, Setting};
+
+    /// Changes something, so that there is a file with that.
+    #[cfg(unix)]
+    pub fn save_one(path: &std::path::Path) {
+        let changed = preferences(with_changed(Setting::Level));
+        PreferencesFile::open_at(path.to_path_buf()).update(changed);
+    }
 
     fn open(dir: &TempDir) -> PreferencesFile {
         PreferencesFile::open_at(dir.file())

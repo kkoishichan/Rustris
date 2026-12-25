@@ -23,7 +23,7 @@ const LEAN: f32 = PI / 10.0;
 /// Where the gas begins. Between it and the ring, there is a narrow gap. If the shadow has less than
 /// `SMALL` pixels to each side, that would be narrower than a pixel, so the gas begins further inside.
 const INNER: [f32; 2] = [1.9, 2.45];
-const SMALL: i32 = 8;
+const SMALL: i32 = 10;
 /// Where the gas ends: in the arch, and in front of the hole.
 const OUTER: [f32; 2] = [4.4, 5.8];
 /// The same for both ends of the disc. On the right, the gas comes towards us and is brighter, so one
@@ -39,6 +39,12 @@ const ARM_START: f32 = PI / 7.0;
 const ARM_LENGTH: f32 = 0.75 * PI;
 /// How far away from the middle it is by then, as a part of the way to the rim.
 const ARM_END: f32 = 0.55;
+
+/// How far its disc reaches to the left and to the right, and how far its middle is from the left edge
+/// of a window at least, so that the ring is never cut off. These are multiples of the radius of its
+/// shadow.
+pub const REACH: [f32; 2] = [3.0, 3.6];
+pub const MARGIN: f32 = 1.1;
 
 /// What there is to see at a pixel.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,7 +79,7 @@ pub fn arm(hole: &Sun, part: f32) -> [f32; 2] {
 /// The columns and the rows of pixels in which there is something of the hole and its disc.
 pub fn area(hole: &Sun) -> [Range<i32>; 2] {
     let part = |part: f32| (part * hole.radius as f32).ceil() as i32 + 2;
-    let columns = hole.x - part(3.0)..hole.x + part(3.6);
+    let columns = hole.x - part(REACH[0])..hole.x + part(REACH[1]);
     [columns, hole.y - part(1.7)..hole.y + part(1.5)]
 }
 
@@ -84,15 +90,17 @@ pub fn part_at(hole: &Sun, (x, y): (i32, i32)) -> Option<Part> {
     let (sine, cosine) = LEAN.sin_cos();
     let place = [right * cosine + down * sine, down * cosine - right * sine];
     let distance = right.hypot(down);
-    let is_shadow = distance < SHADOW;
+    let (is_shadow, is_small) = (distance < SHADOW, hole.radius < SMALL);
     let source = Source::of(place);
     let gas = if source.is_near() || !is_shadow {
-        source.tone(INNER[usize::from(hole.radius >= SMALL)])
+        source.tone(INNER[usize::from(!is_small)])
     } else {
         None
     };
     match gas {
         Some(tone) => Some(Part::Gas(tone)),
+        // Below the disc, one could only see crumbs of both.
+        None if is_small && source.is_near() && source.radius > source.rim() => None,
         None if is_shadow => Some(Part::Shadow),
         None => (distance < SHADOW + RING / unit).then_some(Part::Ring),
     }
@@ -135,32 +143,40 @@ pub fn beside(
     /// how much of it remains at least.
     const WORTH: f32 = 0.2;
     const LEFT: f32 = 0.8;
-    let place = |radius: i32| {
+    let mut found: Option<(f32, Sun)> = None;
+    let mut least = 0.0;
+    for radius in (LEAST..=(largest.round() as i32).max(LEAST)).rev() {
         let size = radius as f32;
+        if size < least {
+            break;
+        }
         let [best_x, best_y] = best(size);
-        let rows = (best_y - size).max(1.2 * size) as i32..=best_y.round() as i32;
-        let place = |y: i32| {
-            let around = y - 2 * radius..=y + 2 * radius;
-            let limits = around.filter_map(|row| {
+        let highest = (best_y - size).max(1.2 * size) as i32;
+        for y in (highest..=best_y.round() as i32).rev() {
+            let most = size - WORTH * 1.5 * (best_y - y as f32).abs();
+            // Further up, or if it is smaller, it does not get any better.
+            if found.is_some_and(|(worth, _)| worth >= most) {
+                break;
+            }
+            let limit = |row: i32| {
                 let reach = reach(size, (row - y) as f32 + 0.5, with_end)?;
                 Some(edge(row)? as f32 - reach)
+            };
+            let mut around = y - 2 * radius..=y + 2 * radius;
+            let x = around.try_fold(best_x, |x, row| {
+                let x = limit(row).map_or(x, |limit| x.min(limit));
+                (x.round() >= (MARGIN * size).round()).then_some(x)
             });
-            let x = limits.fold(best_x, f32::min).round() as i32;
-            // The ring is never cut off.
-            (x as f32 >= 1.1 * size).then_some(Sun { x, y, radius })
-        };
-        let way = |sun: &Sun| (best_x - sun.x as f32).abs() + 1.5 * (best_y - sun.y as f32).abs();
-        let places = rows.filter_map(place);
-        let places = places.map(|sun| (size - WORTH * way(&sun), sun));
-        places.max_by(|a, b| a.0.total_cmp(&b.0))
-    };
-    let largest = largest.round().max(LEAST as f32) as i32;
-    let mut found = (LEAST..=largest).rev().filter_map(place).peekable();
-    let least = found
-        .peek()
-        .map_or(0.0, |(_, sun)| LEFT * sun.radius as f32);
-    let found = found.take_while(|(_, sun)| sun.radius as f32 >= least);
-    let found = found.min_by(|a, b| b.0.total_cmp(&a.0));
+            let Some(x) = x.map(|x| x.round() as i32) else {
+                continue;
+            };
+            let worth = most - WORTH * (best_x - x as f32).abs();
+            if found.is_none_or(|(most, _)| worth > most) {
+                found = Some((worth, Sun { x, y, radius }));
+                least = f32::max(least, LEFT * size);
+            }
+        }
+    }
     found.map(|(_, sun)| sun)
 }
 
@@ -264,6 +280,15 @@ mod tests {
         let expected = expected.chain([None, ring, shadow]).chain(band);
         let expected: Vec<_> = expected.chain([shadow, ring, None]).collect();
         assert_eq!(parts, expected);
+    }
+
+    /// We are high enough above it for that.
+    #[test]
+    fn one_can_look_into_the_disc() {
+        let below = (0..2 * HOLE.radius).map(|down| (HOLE.x, HOLE.y + down));
+        let gas = below.filter(|place| is_gas(part_at(&HOLE, *place)));
+        let part = gas.count() as f32 / HOLE.radius as f32;
+        assert!((0.45..0.7).contains(&part), "{part}");
     }
 
     /// So the right end of the disc is close to the ground, and the left one is up in the sky.

@@ -30,8 +30,8 @@ impl History {
         self.records.submit(mode, record?)
     }
 
-    /// Keeps a match that is over.
-    pub fn keep_match(&mut self, game: &Game, won: bool) {
-        self.statistics.count(game, Some(u32::from(won)));
+    /// Keeps a match that is over. If the connection was lost or somebody has left, nobody has won it.
+    pub fn keep_match(&mut self, game: &Game, won: Option<bool>) {
+        self.statistics.count(game, won.map(u32::from));
     }
 }

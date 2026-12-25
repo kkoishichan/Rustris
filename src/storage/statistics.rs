@@ -128,26 +128,41 @@ impl Statistics {
             return;
         }
         let new = Summary::of(game, result);
-        self.unsaved[game.mode].add(&new);
-        // Another running game may have saved something in the meantime.
-        let mut all: Self = super::load(path);
-        for mode in GameMode::ALL {
-            all.modes[mode].add(&self.unsaved[mode]);
+        for modes in [&mut self.modes, &mut self.unsaved] {
+            modes[game.mode].add(&new);
         }
-        all.begin();
-        if super::save(path, &all).is_ok() {
-            *self = all;
-        } else {
-            self.modes[game.mode].add(&new);
-            self.begin();
-        }
-    }
-
-    /// Remembers when that was, unless there are other games already.
-    fn begin(&mut self) {
         if self.since.is_empty() {
             self.since = timestamp(SystemTime::now());
         }
+        let _lock = super::lock(path);
+        // Another running game may have saved something in the meantime.
+        let all = match super::load::<Option<Self>>(path) {
+            Some(file) => file.with(self),
+            // The file has been lost, so everything has to be written.
+            None => self.clone(),
+        };
+        if super::save(path, &all).is_ok() {
+            *self = Self {
+                unsaved: PerMode::default(),
+                ..all
+            };
+        }
+    }
+
+    /// Takes in the games that another one could not save yet.
+    fn with(mut self, other: &Self) -> Self {
+        for mode in GameMode::ALL {
+            self.modes[mode].add(&other.unsaved[mode]);
+        }
+        if self.since.is_empty() {
+            self.since.clone_from(&other.since);
+        }
+        self
+    }
+
+    /// Whether all of them will still be there the next time.
+    pub fn is_saved(&self) -> bool {
+        self.unsaved == PerMode::default()
     }
 }
 
@@ -213,8 +228,10 @@ mod tests {
         for won in [1, 0, 1] {
             statistics.count_in(&dir.file(), &play(GameMode::Versus, 1), Some(won));
         }
+        // The opponent has left in the middle of another one.
+        statistics.count_in(&dir.file(), &play(GameMode::Versus, 1), None);
         let versus = statistics.of(Some(GameMode::Versus));
-        assert_eq!((versus.games, versus.wins), (3, 2));
+        assert_eq!((versus.games, versus.wins), (4, 2));
         assert_eq!(versus.results, [1, 0, 1]);
 
         let mut game = play(GameMode::Challenge, 1);
@@ -250,6 +267,44 @@ mod tests {
         let [first, second] = [first, second].map(|all| all.of(Some(GameMode::Ultra)));
         assert_eq!((first.games, second.games), (3, 2));
         assert_eq!(first.results, [1, 2, 3]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn games_that_end_at_the_same_moment_all_count() {
+        let dir = TempDir::new("moment");
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    let game = play(GameMode::Ultra, 1);
+                    let mut statistics = Statistics::default();
+                    // Where saving takes long, others might not wait for more of them.
+                    for _ in 0..5 {
+                        statistics.count_in(&dir.file(), &game, None);
+                    }
+                });
+            }
+        });
+        assert_eq!(load::<Statistics>(&dir.file()).of(None).games, 20);
+    }
+
+    #[test]
+    fn a_file_that_got_lost_is_written_again_as_a_whole() {
+        let dir = TempDir::new("lost");
+        let game = play(GameMode::Zen, 1);
+        let mut statistics = Statistics::default();
+        statistics.count_in(&dir.file(), &game, None);
+        let since = statistics.since.clone();
+        for (damaged, expected) in [(None, 2), (Some("{"), 3), (Some(""), 4)] {
+            match damaged {
+                Some(content) => fs::write(dir.file(), content).unwrap(),
+                None => fs::remove_file(dir.file()).unwrap(),
+            }
+            statistics.count_in(&dir.file(), &game, None);
+            assert_eq!(statistics.of(None).games, expected);
+            assert_eq!(statistics.since, since);
+            assert_eq!(load::<Statistics>(&dir.file()), statistics);
+        }
     }
 
     #[test]

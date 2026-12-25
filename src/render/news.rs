@@ -33,6 +33,12 @@ impl News {
             lasts: Some(lasts),
         })
     }
+
+    /// Whether this is READY after a pause. There are pieces on the board then, and the player has to
+    /// see them, so it cannot be in front of them.
+    pub fn is_for_a_return(&self, game: &Game) -> bool {
+        self.lasts.is_none() && !game.elapsed().is_zero()
+    }
 }
 
 /// What is called out while the game waits for the player, and when it begins.
