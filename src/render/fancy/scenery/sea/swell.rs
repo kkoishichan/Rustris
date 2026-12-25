@@ -1,6 +1,8 @@
 //! The open sea: the ripples on its long waves, what they mirror, and the ways of light over them.
 //! Lengths are in pixels of a window of the usual height, unless they are said to be in pixels.
 
+use std::cell::OnceCell;
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::super::super::color::Rgb;
@@ -50,14 +52,22 @@ struct Sea<'a> {
     /// The first row below what stands in the water, in every column.
     feet: Vec<Option<i32>>,
     /// The long waves now, and once all rows have moved one more time. Some of them already have.
-    swells: [Swell; 2],
+    swells: [OnceCell<Swell>; 2],
     way: &'a Way,
     gleam: &'a Gleam,
 }
 
 impl View {
     /// It mirrors the pure `sky`, and whatever has been painted since the picture was like `behind`.
-    pub(super) fn open_sea(&mut self, [sky, behind]: [&Picture; 2], way: &Way, gleam: &Gleam) {
+    /// `rows` are the ones of the last time, each with how often the water had moved there. In most of
+    /// them, it has not moved since.
+    pub(super) fn open_sea(
+        &mut self,
+        [sky, behind]: [&Picture; 2],
+        way: &Way,
+        gleam: &Gleam,
+        rows: &mut BTreeMap<i32, (i32, Vec<Rgb>)>,
+    ) {
         let is_thing = |view: &Self, x: i32, y: i32| {
             y < view.foot_of_cliff() && view.picture.color_at(x, y) != behind.color_at(x, y)
         };
@@ -70,15 +80,20 @@ impl View {
             sky,
             behind,
             feet: (0..self.width).map(foot).collect(),
-            swells: [0, 1].map(|ahead| self.swell(self.tick.div_euclid(WATER_STEPS) + ahead)),
+            swells: Default::default(),
             way,
             gleam,
         };
-        let rows: Vec<_> = (self.horizon..self.height).map(|y| sea.colors(y)).collect();
-        for (y, colors) in (self.horizon..).zip(rows) {
+        for y in self.horizon..self.height {
+            let time = self.wave_in_row(y);
+            if rows.get(&y).is_none_or(|(last, _)| *last != time) {
+                rows.insert(y, (time, sea.colors(y)));
+            }
+        }
+        for (&y, (_, colors)) in rows.iter() {
             for (x, color) in (0..).zip(colors) {
                 if !is_thing(self, x, y) {
-                    self.picture.dot(x, y, color);
+                    self.picture.dot(x, y, *color);
                 }
             }
         }
@@ -106,6 +121,7 @@ impl Sea<'_> {
         let depth = down / unit;
         let time = self.view.wave_in_row(y);
         let swell = &self.swells[(time - tick.div_euclid(WATER_STEPS)) as usize];
+        let swell = swell.get_or_init(|| self.view.swell(time));
         let time = time as f32;
         let count = ripples.count(depth);
         let ripple = count.floor();

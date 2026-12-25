@@ -9,6 +9,8 @@ mod swell;
 mod waves;
 mod ways;
 
+use std::collections::BTreeMap;
+
 use super::clouds::Cloud;
 use super::layer::Layer;
 use super::light::Light;
@@ -83,8 +85,9 @@ impl View {
             start: (x, shore + 1),
             lamp: lamplight,
         };
+        let mut rows = BTreeMap::new();
         Box::new(move |view| {
-            view.open_sea([&sky, &behind], &way, &gleam);
+            view.open_sea([&sky, &behind], &way, &gleam, &mut rows);
             view.surf(x, &feet);
             view.lamp_beam(middle, lamplight);
             windows.clone()
