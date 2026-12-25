@@ -20,9 +20,20 @@ fn default_gateway() -> Option<Ipv4Addr> {
     None
 }
 
+/// Where the system has the program that knows all routes. By its name alone, another one could be
+/// started: the first one in the PATH, and on Windows even one that lies next to the game.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn route_program() -> Option<std::path::PathBuf> {
+    if cfg!(target_os = "macos") {
+        return Some("/sbin/route".into());
+    }
+    let windows = std::path::PathBuf::from(std::env::var_os("SystemRoot")?);
+    Some(windows.join("System32").join("route.exe"))
+}
+
 #[cfg(target_os = "macos")]
 fn default_gateway() -> Option<Ipv4Addr> {
-    let output = std::process::Command::new("route")
+    let output = std::process::Command::new(route_program()?)
         .args(["-n", "get", "default"])
         .output()
         .ok()?;
@@ -37,7 +48,7 @@ fn default_gateway() -> Option<Ipv4Addr> {
 
 #[cfg(target_os = "windows")]
 fn default_gateway() -> Option<Ipv4Addr> {
-    let output = std::process::Command::new("route")
+    let output = std::process::Command::new(route_program()?)
         .args(["print", "0.0.0.0"])
         .output()
         .ok()?;
@@ -95,6 +106,12 @@ mod tests {
     use super::super::transport::tests::eventually;
     use super::super::{Connecting, NetMessage};
     use super::*;
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn the_routes_are_told_by_the_system_itself() {
+        assert!(route_program().unwrap().is_file());
+    }
 
     #[test]
     fn players_meet_at_the_port_of_the_host() {
