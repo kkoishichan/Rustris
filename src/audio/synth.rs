@@ -1,4 +1,8 @@
 //! Makes sounds out of nothing: waves, how they swell and fade, filters, and the room around them.
+//!
+//! Each step goes through a whole block before the next one begins: first the phases of a wave, then
+//! how high it is at each of them, then the filter, and so on. In short loops like these, a processor
+//! can work on several samples at once.
 
 use std::array::from_fn;
 use std::f32::consts::PI;
@@ -128,6 +132,26 @@ fn approach(seconds: f32, steps_per_second: f32) -> f32 {
     1.0 - (-3.0 / (seconds * steps_per_second).max(0.01)).exp()
 }
 
+/// Adds a part of a sound to others.
+fn add(others: &mut Block, sound: &Block, part: f32) {
+    let samples = sound.as_flattened();
+    for (other, sample) in others.as_flattened_mut().iter_mut().zip(samples) {
+        *other += part * sample;
+    }
+}
+
+/// Goes round `step` times with every sample, and writes down how much of the round is over.
+fn go(phase: &mut f32, step: f32, output: &mut [f32]) {
+    for sample in output {
+        *sample = *phase;
+        *phase += step;
+        // This is seldom true. With an `if`, the compiler would work it out for every sample.
+        while *phase >= 1.0 {
+            *phase -= 1.0;
+        }
+    }
+}
+
 /// Takes a phase that has gone a little too far back to where it belongs, between 0 and 1.
 fn wrap(phase: f32) -> f32 {
     if phase >= 1.0 {
@@ -148,15 +172,12 @@ fn sine(phase: f32) -> f32 {
 }
 
 /// Rounds off a wave where it jumps, which is when `phase` starts again. Otherwise high notes would
-/// come with lower ones that do not belong to them.
-fn corner(phase: f32, step: f32) -> f32 {
-    if phase < step {
-        -(1.0 - phase / step).powi(2)
-    } else if phase > 1.0 - step {
-        (1.0 - (1.0 - phase) / step).powi(2)
-    } else {
-        0.0
-    }
+/// come with lower ones that do not belong to them. A round has so many samples.
+fn corner(phase: f32, round: f32) -> f32 {
+    // This is 0 except for the last sample before the jump and the first one after it.
+    let since = phase * round;
+    let near = since - since.clamp(1.0, round - 1.0);
+    near * near.abs()
 }
 
 /// Numbers from -1 to 1 without any order.
@@ -185,46 +206,47 @@ struct Oscillator {
 }
 
 impl Oscillator {
-    /// Goes round `step` times with every sample.
-    fn go(&mut self, output: &mut [f32], step: f32, mut value: impl FnMut(f32) -> f32) {
+    /// Goes round `step` times with every sample. The height of the wave depends on the phase.
+    fn draw(&mut self, output: &mut [f32], step: f32, mut height: impl FnMut(f32) -> f32) {
+        go(&mut self.phase, step, output);
         for sample in output {
-            *sample = value(self.phase);
-            self.phase = wrap(self.phase + step);
+            *sample = height(*sample);
         }
     }
 
     /// `push` is how much bells are still pushed around.
     fn play(&mut self, output: &mut [f32], wave: Wave, step: f32, push: f32, noise: &mut Noise) {
+        let round = 1.0 / step;
         match wave {
-            Wave::Sine => self.go(output, step, sine),
-            Wave::Steps => self.go(output, step, |phase| {
+            Wave::Sine => self.draw(output, step, sine),
+            Wave::Steps => self.draw(output, step, |phase| {
                 let height = 1.0 - (2.0 * phase - 1.0).abs();
                 (15.0 * height + 0.5) as i32 as f32 / 7.5 - 1.0
             }),
-            Wave::Pulse(width) => self.go(output, step, |phase| {
-                let level = if phase < width { 1.0 } else { -1.0 };
-                let since_end = wrap(phase - width);
-                // The last part is what the wave would be off the middle.
-                level + corner(phase, step) - corner(since_end, step) + 1.0 - 2.0 * width
+            Wave::Pulse(width) => self.draw(output, step, |phase| {
+                let is_up = if phase < width { 1.0 } else { 0.0 };
+                // While it is up, the last time that this ended was in the round before.
+                let since_end = phase - width + is_up;
+                // The shorter it is up, the higher it gets. This keeps the wave in the middle.
+                2.0 * (is_up - width) + corner(phase, round) - corner(since_end, round)
             }),
-            Wave::Saw => self.go(output, step, |phase| {
-                2.0 * phase - 1.0 - corner(phase, step)
+            Wave::Saw => self.draw(output, step, |phase| {
+                2.0 * phase - 1.0 - corner(phase, round)
             }),
             Wave::Bell(ratio, depth) => {
-                let push_step = (ratio * step).fract();
-                let mut pusher = self.pusher;
-                self.go(output, step, |phase| {
-                    let pushed = phase + depth * push * sine(pusher);
-                    pusher = wrap(pusher + push_step);
-                    sine(wrap(pushed))
-                });
-                self.pusher = pusher;
+                let mut pushers = [0.0; BLOCK];
+                let pushers = &mut pushers[..output.len()];
+                go(&mut self.pusher, (ratio * step).fract(), pushers);
+                go(&mut self.phase, step, output);
+                for (sample, pusher) in output.iter_mut().zip(pushers) {
+                    *sample = sine(wrap(*sample + depth * push * sine(*pusher)));
+                }
             }
-            Wave::Noise => self.go(output, step, |_| noise.next()),
+            Wave::Noise => output.fill_with(|| noise.next()),
             Wave::Gravel => {
                 let step = (GRAINS * step).min(1.0);
                 let mut grain = self.pusher;
-                self.go(output, step, |phase| {
+                self.draw(output, step, |phase| {
                     if phase < step {
                         grain = noise.next().signum();
                     }
@@ -238,62 +260,75 @@ impl Oscillator {
 }
 
 /// What it takes to run a filter at a certain frequency.
-#[derive(Clone, Copy)]
 struct FilterShape {
-    a: [f32; 3],
-    /// Which of the three things that come out of a filter to take.
-    part: usize,
+    /// How much of what is in each of the two integrators stays there with every sample, how much gets
+    /// from one to the other, and how much comes in.
+    stays: [f32; 2],
+    crosses: f32,
+    enters: [f32; 2],
 }
 
-impl Filter {
-    /// The filter when it is so many octaves further up than usual.
-    fn shape(self, octaves: f32, rate: f32) -> Option<FilterShape> {
-        let (frequency, part) = match self {
-            Self::Open => return None,
-            Self::Below(frequency) => (frequency, 0),
-            Self::Around(frequency) => (frequency, 1),
-            Self::Above(frequency) => (frequency, 2),
-        };
-        let g = (PI * (frequency * octaves.exp2() / rate).min(0.45)).tan();
+impl FilterShape {
+    fn new(frequency: f32, rate: f32) -> Self {
+        let g = (PI * (frequency / rate).min(0.45)).tan();
         let a = 1.0 / (1.0 + g * (g + DAMPING));
-        Some(FilterShape {
-            a: [a, g * a, g * g * a],
-            part,
-        })
+        let [b, c] = [g * a, g * g * a];
+        Self {
+            stays: [2.0 * a - 1.0, 1.0 - 2.0 * c],
+            crosses: 2.0 * b,
+            enters: [b, c],
+        }
     }
 }
 
-/// Two integrators in a loop. Unlike others, this kind of filter stays calm while it moves.
-#[derive(Clone, Copy, Default)]
-struct FilterState([f32; 2]);
+/// Two integrators in a loop for each ear, one for what is around the frequency and one for what is
+/// below it. Unlike others, this kind of filter stays calm while it moves.
+#[derive(Default)]
+struct FilterState {
+    around: Stereo,
+    below: Stereo,
+}
 
 impl FilterState {
-    fn next(&mut self, input: f32, shape: &FilterShape) -> f32 {
-        let [a, b, c] = shape.a;
-        let [first, second] = self.0;
-        let rest = input - second;
-        let around = a * first + b * rest;
-        let below = second + b * first + c * rest;
-        self.0 = [2.0 * around - first, 2.0 * below - second];
-        let around = DAMPING * around;
-        [below, around, input - around - below][shape.part]
+    /// Leaves only a part of a sound. The filter is so many octaves further up than usual.
+    fn play(&mut self, block: &mut Block, filter: Filter, octaves: f32, rate: f32) {
+        let shape = |frequency: f32| FilterShape::new(frequency * octaves.exp2(), rate);
+        // Which part it is gets decided once, and not again for every sample.
+        match filter {
+            Filter::Open => {}
+            Filter::Below(it) => self.run(block, &shape(it), |_, _, below| below),
+            Filter::Around(it) => self.run(block, &shape(it), |_, around, _| around),
+            Filter::Above(it) => {
+                self.run(block, &shape(it), |all, around, below| all - around - below);
+            }
+        }
+    }
+
+    fn run(&mut self, block: &mut Block, shape: &FilterShape, part: impl Fn(f32, f32, f32) -> f32) {
+        for frame in block {
+            for ear in 0..2 {
+                let input = frame[ear];
+                let [around, below] = [self.around[ear], self.below[ear]];
+                self.around[ear] =
+                    shape.stays[0] * around + shape.enters[0] * input - shape.crosses * below;
+                self.below[ear] =
+                    shape.stays[1] * below + shape.enters[1] * input + shape.crosses * around;
+                // The integrators hold one half of it before the sample and one half after it.
+                let around = DAMPING * (around + self.around[ear]);
+                let below = below + self.below[ear];
+                frame[ear] = part(input, around, below);
+            }
+        }
     }
 }
 
 /// Lets only what is low get through, like a wall.
 #[derive(Default)]
-pub struct Muffler([FilterState; 2]);
+pub struct Muffler(FilterState);
 
 impl Muffler {
     pub fn play(&mut self, block: &mut Block, frequency: f32, rate: f32) {
-        let Some(shape) = Filter::Below(frequency).shape(0.0, rate) else {
-            return;
-        };
-        for frame in block {
-            for (sample, state) in frame.iter_mut().zip(&mut self.0) {
-                *sample = state.next(*sample, &shape);
-            }
-        }
+        self.0.play(block, Filter::Below(frequency), 0.0, rate);
     }
 }
 
@@ -394,6 +429,45 @@ impl Rope {
     }
 }
 
+/// How a level gets closer and closer to another one.
+struct Fade {
+    seconds: f32,
+    rate: f32,
+    /// What is left of the way after so many samples.
+    left: Samples,
+}
+
+impl Fade {
+    fn new(seconds: f32, rate: f32) -> Self {
+        let step = approach(seconds, rate);
+        let mut left = 1.0;
+        let left = from_fn(|_| {
+            left -= step * left;
+            left
+        });
+        Self {
+            seconds,
+            rate,
+            left,
+        }
+    }
+
+    /// Writes down where the level is with every sample.
+    fn play(&mut self, level: &mut f32, goal: f32, output: &mut [f32], rate: f32) {
+        // Another device may have taken over.
+        if rate != self.rate {
+            *self = Self::new(self.seconds, rate);
+        }
+        let way = *level - goal;
+        for (output, left) in output.iter_mut().zip(&self.left) {
+            *output = goal + way * left;
+        }
+        if let Some(last) = output.last() {
+            *level = *last;
+        }
+    }
+}
+
 /// A note that is being played.
 pub struct Voice {
     note: Note,
@@ -403,13 +477,16 @@ pub struct Voice {
     age: usize,
     /// One for each ear, but only the first one is used if both hear the same.
     waves: [Oscillator; 2],
-    filters: [FilterState; 2],
+    filter: FilterState,
     rope: Option<Rope>,
     noise: Noise,
     level: f32,
     /// Set once the level has been at its highest.
     is_fading: bool,
     is_stopped: bool,
+    /// How the level gets from its highest to the one that it keeps, and at the end to silence.
+    decay: Fade,
+    release: Fade,
 }
 
 impl Voice {
@@ -430,12 +507,14 @@ impl Voice {
             length: samples(note.length),
             age: 0,
             waves: [wave(0.0), wave(0.37)],
-            filters: Default::default(),
+            filter: FilterState::default(),
             rope,
             noise,
             level: 0.0,
             is_fading: false,
             is_stopped: false,
+            decay: Fade::new(note.instrument.decay, rate),
+            release: Fade::new(note.instrument.release, rate),
             note,
         }
     }
@@ -470,7 +549,6 @@ impl Voice {
         let jump = self.note.jumps[(age * JUMP_RATE) as usize % self.note.jumps.len()];
         let pitch = self.note.pitch + jump + fading(instrument.fall) + trembling;
         let push = (-BELL_DECAY * age).exp();
-        let shape = instrument.filter.shape(fading(instrument.sweep), rate);
 
         let has_two = instrument.spread > 0.0 && self.rope.is_none();
         let mut waves = [[0.0; BLOCK]; 2];
@@ -483,43 +561,28 @@ impl Voice {
                 let step = (frequency(pitch) / rate).min(0.5);
                 self.waves[side].play(wave, instrument.wave, step, push, &mut self.noise);
             }
-            if let Some(shape) = &shape {
-                for sample in wave {
-                    *sample = self.filters[side].next(*sample, shape);
-                }
-            }
         }
+        let [left, right] = &waves;
+        let mut sound: Block = if has_two {
+            from_fn(|i| [left[i] + CROSSING * right[i], right[i] + CROSSING * left[i]])
+        } else {
+            from_fn(|i| [left[i]; 2])
+        };
+        let (filter, octaves) = (instrument.filter, fading(instrument.sweep));
+        self.filter.play(&mut sound, filter, octaves, rate);
 
-        let rise = 1.0 / (instrument.attack * rate).max(1.0);
-        let decay = approach(instrument.decay, rate);
-        let release = approach(instrument.release, rate);
-        let stop = approach(STOP_TIME, rate);
+        let mut levels = [0.0; BLOCK];
+        self.swell(&mut levels[silent..], rate);
+        self.age += BLOCK - silent;
         let gain = instrument.level * self.note.gain;
         let sides = [-1.0, 1.0].map(|side| gain * (0.5 + 0.5 * side * self.note.pan).sqrt());
-        for i in silent..BLOCK {
-            if self.is_stopped {
-                self.level -= stop * self.level;
-            } else if self.age >= self.length && instrument.sustain > 0.0 {
-                self.level -= release * self.level;
-            } else if self.is_fading {
-                self.level += decay * (instrument.sustain - self.level);
-            } else {
-                self.level += rise;
-                self.is_fading = self.level >= 1.0;
-            }
-            self.age += 1;
-
-            let [left, right] = [waves[0][i], waves[1][i]];
-            let ears = if has_two {
-                [left + CROSSING * right, right + CROSSING * left]
-            } else {
-                [left, left]
-            };
-            for ear in 0..2 {
-                let value = ears[ear] * sides[ear] * self.level;
-                direct[i][ear] += value;
-                room[i][ear] += instrument.room * value;
-            }
+        for ([left, right], level) in sound.iter_mut().zip(levels) {
+            *left *= sides[0] * level;
+            *right *= sides[1] * level;
+        }
+        add(direct, &sound, 1.0);
+        if instrument.room > 0.0 {
+            add(room, &sound, instrument.room);
         }
         let is_ending = match instrument.sustain {
             _ if self.is_stopped => true,
@@ -527,6 +590,34 @@ impl Voice {
             _ => self.age >= self.length,
         };
         !(is_ending && self.level < FAINTEST)
+    }
+
+    /// Writes down how loud the note is with each of the next samples.
+    fn swell(&mut self, levels: &mut [f32], rate: f32) {
+        let instrument = self.note.instrument;
+        let until_end = match instrument.sustain {
+            _ if self.is_stopped => 0,
+            0.0 => levels.len(),
+            _ => self.length.saturating_sub(self.age).min(levels.len()),
+        };
+        let (before, after) = levels.split_at_mut(until_end);
+        let rise = 1.0 / (instrument.attack * rate).max(1.0);
+        let mut risen = 0;
+        while !self.is_fading && risen < before.len() {
+            self.level += rise;
+            self.is_fading = self.level >= 1.0;
+            before[risen] = self.level;
+            risen += 1;
+        }
+        let fading = &mut before[risen..];
+        let level = &mut self.level;
+        self.decay.play(level, instrument.sustain, fading, rate);
+        let end = if self.is_stopped {
+            &mut Fade::new(STOP_TIME, rate)
+        } else {
+            &mut self.release
+        };
+        end.play(level, 0.0, after, rate);
     }
 }
 
@@ -716,6 +807,19 @@ mod tests {
     }
 
     #[test]
+    fn a_delay_changes_nothing_about_a_note() {
+        static SINE: Instrument = Instrument::PLAIN;
+        let at_once = play(note(&SINE, 69.0));
+        let later = play(Note {
+            delay: 10.5 / RATE,
+            ..note(&SINE, 69.0)
+        });
+        for (sample, later) in at_once.iter().zip(&later[10..]) {
+            assert!((sample - later).abs() < 1e-4, "{sample} {later}");
+        }
+    }
+
+    #[test]
     fn a_note_that_is_stopped_does_not_crack() {
         let mut voice = Voice::new(note(&CHIP_BASS, 45.0), 1, RATE);
         let mut last = 0.0;
@@ -737,6 +841,137 @@ mod tests {
             }
         }
         assert!(blocks < 150, "{blocks}");
+    }
+
+    #[test]
+    fn levels_are_the_same_as_step_by_step() {
+        // How long each note is, and after how many blocks it is stopped.
+        for (instrument, seconds, stop) in [
+            (&FIDDLE, 0.1003, 200),
+            (&FIDDLE, 0.01, 200),
+            (&BRASS, 0.2, 90),
+            (&MIST, 0.25, 2),
+            (&CELESTA, 0.1, 150),
+            (&KICK, 0.1, 200),
+        ] {
+            let mut voice = Voice::new(note(instrument, 60.0), 1, RATE);
+            voice.length = (seconds * RATE) as usize;
+            let (mut expected, mut is_fading) = (0.0, false);
+            for block in 0..200 {
+                // Another device takes over.
+                let rate = if block < 40 { RATE } else { RATE / 3.0 };
+                voice.is_stopped = block >= stop;
+                let mut levels = [0.0; BLOCK];
+                voice.swell(&mut levels, rate);
+                for level in levels {
+                    let is_over = instrument.sustain > 0.0 && voice.age >= voice.length;
+                    let (goal, seconds) = match () {
+                        () if voice.is_stopped => (0.0, STOP_TIME),
+                        () if is_over => (0.0, instrument.release),
+                        () => (instrument.sustain, instrument.decay),
+                    };
+                    if voice.is_stopped || is_over || is_fading {
+                        expected += approach(seconds, rate) * (goal - expected);
+                    } else {
+                        expected += 1.0 / (instrument.attack * rate);
+                        is_fading = expected >= 1.0;
+                    }
+                    voice.age += 1;
+                    let is_same = (level - expected).abs() < 0.001;
+                    assert!(is_same, "{instrument:?} {level} {expected}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_samples_next_to_a_jump_are_rounded_off() {
+        for step in [0.001, 0.02, 0.3, 0.5] {
+            for phase in (0..1000).map(|i| i as f32 / 1000.0) {
+                let expected = if phase < step {
+                    -(1.0 - phase / step).powi(2)
+                } else if phase > 1.0 - step {
+                    (1.0 - (1.0 - phase) / step).powi(2)
+                } else {
+                    0.0
+                };
+                let found = corner(phase, 1.0 / step);
+                assert!((found - expected).abs() < 0.001, "{phase} {step}");
+            }
+        }
+    }
+
+    #[test]
+    fn waves_are_in_the_middle() {
+        for wave in [
+            Wave::Sine,
+            Wave::Steps,
+            Wave::Pulse(0.125),
+            Wave::Pulse(0.5),
+            Wave::Saw,
+        ] {
+            let mut samples = [0.0; 1000];
+            Oscillator::default().play(&mut samples, wave, 0.01, 0.0, &mut Noise::new(1));
+            let sum: f32 = samples.iter().sum();
+            let loudest = samples.into_iter().fold(0.0, f32::max);
+            assert!(sum.abs() < 2.0, "{wave:?} {sum}");
+            assert!((0.9..=1.8).contains(&loudest), "{wave:?} {loudest}");
+        }
+    }
+
+    /// How loud each ear hears a tone of its own through a filter.
+    fn filtered(filter: Filter, frequencies: Stereo) -> Stereo {
+        let mut state = FilterState::default();
+        let mut tones = [Oscillator::default(); 2];
+        let mut loudest = [0.0_f32; 2];
+        for block in 0..100 {
+            let mut sound = SILENCE;
+            for ear in 0..2 {
+                let mut samples = [0.0; BLOCK];
+                tones[ear].draw(&mut samples, frequencies[ear] / RATE, sine);
+                for (frame, sample) in sound.iter_mut().zip(samples) {
+                    frame[ear] = sample;
+                }
+            }
+            state.play(&mut sound, filter, 0.0, RATE);
+            // The beginning of a tone has all kinds of frequencies.
+            if block > 50 {
+                for [left, right] in sound {
+                    loudest = [loudest[0].max(left.abs()), loudest[1].max(right.abs())];
+                }
+            }
+        }
+        loudest
+    }
+
+    #[test]
+    fn filters_let_through_what_they_should_for_each_ear() {
+        for (filter, expected) in [
+            (Filter::Open, [1.0, 1.0]),
+            (Filter::Below(1000.0), [1.0, 0.0]),
+            (Filter::Around(1000.0), [0.0, 0.0]),
+            (Filter::Above(1000.0), [0.0, 1.0]),
+        ] {
+            let [low, high] = filtered(filter, [50.0, 15_000.0]);
+            assert!((low - expected[0]).abs() < 0.1, "{filter:?} {low}");
+            assert!((high - expected[1]).abs() < 0.1, "{filter:?} {high}");
+            assert_eq!(filtered(filter, [15_000.0, 50.0]), [high, low]);
+            let [silence, middle] = filtered(filter, [0.0, 1000.0]);
+            assert!(silence == 0.0 && middle > 0.8, "{filter:?} {middle}");
+        }
+    }
+
+    #[test]
+    fn the_room_gets_its_part_of_every_note() {
+        for instrument in [&HARP, &MIST, &CHIP_LEAD] {
+            let mut voice = Voice::new(note(instrument, 60.0), 1, RATE);
+            let [mut direct, mut room] = [SILENCE; 2];
+            voice.play(&mut direct, &mut room, RATE);
+            assert_ne!(direct, SILENCE);
+            for (direct, room) in direct.as_flattened().iter().zip(room.as_flattened()) {
+                assert!((instrument.room * direct - room).abs() < 1e-6);
+            }
+        }
     }
 
     /// What comes back from a room for so many seconds after a click.
