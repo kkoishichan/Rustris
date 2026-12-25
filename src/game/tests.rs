@@ -11,7 +11,7 @@ use super::piece::*;
 use super::*;
 
 const ENTRY_MS: u32 = 100;
-const FLASH_MS: u32 = 300;
+const CLEAR_MS: u32 = 300;
 const FLOOR: usize = BOARD_HEIGHT - 1;
 
 /// Fills the lowest line of an empty board with two I and an O, side by side. Returns the game time
@@ -391,7 +391,7 @@ fn the_clock_stops_when_the_goal_is_reached() {
         run.wait(700);
         run.clear(1);
         assert!(run.game.cleared());
-        run.wait(FLASH_MS + ENTRY_MS);
+        run.wait(CLEAR_MS + ENTRY_MS);
         assert_eq!(run.game.phase, Phase::Over);
         assert_eq!(run.game.elapsed(), ms(700));
     }
@@ -1038,7 +1038,7 @@ fn keys_pressed_between_pieces_apply_to_the_next_one() {
         ] {
             assert_eq!(run.tap(action), []);
         }
-        let events = run.wait(FLASH_MS + ENTRY_MS);
+        let events = run.wait(CLEAR_MS + ENTRY_MS);
         assert_eq!(events, [Event::Held, Event::Rotated, Event::Moved]);
         let spawn = Piece::new(KIND_T);
         assert_eq!(run.game.hold, Some(KIND_O));
@@ -1051,17 +1051,15 @@ fn keys_pressed_between_pieces_apply_to_the_next_one() {
 // ---------- line clears and garbage ----------
 
 #[test]
-fn full_rows_flash_before_they_go() {
+fn full_rows_can_be_seen_before_they_go() {
     let mut run = Run::new(GameMode::Marathon, Settings::default());
     run.clear(2);
-    for step in 0..3 {
-        assert_eq!(
-            run.game.flashing_rows(),
-            Some((&[FLOOR - 1, FLOOR][..], step))
-        );
-        run.wait(100);
+    for progress in [0.0, 0.25, 0.5, 0.75] {
+        let expected = Some((&[FLOOR - 1, FLOOR][..], progress));
+        assert_eq!(run.game.clearing(), expected);
+        run.wait(CLEAR_MS / 4);
     }
-    assert_eq!(run.game.flashing_rows(), None);
+    assert_eq!(run.game.clearing(), None);
     assert!(matches!(run.game.phase, Phase::Entry { .. }));
     run.wait(ENTRY_MS);
     assert_eq!(run.game.phase, Phase::Falling);
@@ -1078,17 +1076,14 @@ fn delays_last_as_long_as_the_settings_say() {
         let mut run = Run::new(GameMode::Marathon, settings);
         run.clear(1);
         let start = run.now;
-        let mut flashes = Vec::new();
+        let mut clearing_ms = 0;
         run.game.update(run.now);
         while run.game.phase != Phase::Falling {
-            flashes.extend(run.game.flashing_rows().map(|(_, step)| step));
+            clearing_ms += u32::from(run.game.clearing().is_some());
             run.wait(1);
         }
-        let delay = clear_delay_ms + entry_delay_ms;
-        assert_eq!(run.now - start, ms(delay));
-        assert_eq!(flashes.len(), clear_delay_ms as usize);
-        flashes.dedup();
-        assert_eq!(flashes.len(), if clear_delay_ms > 0 { 3 } else { 0 });
+        assert_eq!(clearing_ms, clear_delay_ms);
+        assert_eq!(run.now - start, ms(clear_delay_ms + entry_delay_ms));
     }
 }
 
@@ -1218,7 +1213,8 @@ fn random_games_stay_consistent() {
                 assert!(game.board.fits(&game.current));
                 assert!(game.board.fits(&game.ghost()));
                 // The opponent has to work it out from the visible rows.
-                if game.current.visible_cells().iter().all(|cell| cell.0 >= 0) {
+                let in_sight = game.current.visible_cells().iter().all(|cell| cell.0 >= 0);
+                if in_sight || !game.board.reaches_buffer() {
                     let ghost = game.ghost().visible_cells();
                     assert!(game.snapshot().ghost_cells().eq(ghost));
                 }
@@ -1276,7 +1272,6 @@ fn every_mode_goes_on_after_a_line_clear() {
     for mode in GameMode::ALL {
         let mut run = Run::new(mode, no_anim());
         run.clear(4);
-        assert_eq!(run.game.recent_action().map(|action| action.lines), Some(4));
         run.wait(ENTRY_MS);
         // A new piece takes a full second for its first row.
         let spawn = Piece::new(run.game.current.kind);
@@ -1287,8 +1282,8 @@ fn every_mode_goes_on_after_a_line_clear() {
         );
         run.wait(1);
         assert_eq!(run.game.current.row, spawn.row + 1, "{mode:?}");
-        run.wait(2000);
-        assert_eq!(run.game.recent_action(), None);
+        let (action, age) = run.game.last_action().unwrap();
+        assert_eq!((action.lines, age), (4, ms(ENTRY_MS + 1000)));
     }
 }
 

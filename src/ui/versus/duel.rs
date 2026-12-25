@@ -5,10 +5,9 @@ use crossterm::event::KeyCode;
 
 use super::{Exit, Failure, POLL_INTERVAL, message, wait_for};
 use crate::audio::{Audio, Channel, Sfx};
-use crate::game::{BoardSnapshot, Event, Game, GameMode, GarbageAttack, Settings};
+use crate::game::{BoardSnapshot, Event, Game, GameMode, Settings};
 use crate::net::{Connection, MatchOutcome, NetError, NetMessage};
-use crate::render::{Duel, Panel, text};
-use crate::terminal::Frame;
+use crate::render::{Duel, DuelState, Panel, Screen, Tone, text};
 use crate::ui::console::{Console, add_sound_switches};
 use crate::ui::session::{Session, is_menu_key, key_hints};
 
@@ -19,9 +18,6 @@ const COUNTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const BOARD_SYNC_INTERVAL: Duration = Duration::from_millis(66);
 /// An unchanged board is sent again after this time, to show that this player is still there.
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(1);
-/// For this long, unchanged boards are sent as well. Releases up to 0.6.4 still have messages to read
-/// when a rematch begins, and only get on with that when more of them arrive.
-const OPENING: Duration = Duration::from_millis(500);
 /// An opponent who has not sent anything for this long is gone. A machine that loses power or its
 /// network does not say goodbye, and it takes the system many minutes to notice.
 const MAX_SILENCE: Duration = Duration::from_secs(10);
@@ -87,12 +83,7 @@ fn count_down(
     game: &Game,
     wins: Wins,
 ) -> Result<Option<BoardSnapshot>, Failure> {
-    // Releases up to 0.7.0 send theirs only after the countdown. Those up to 0.6.4 even fall behind
-    // by a step if a board arrives together with one, so the host just answers.
-    let own_board = NetMessage::BoardState(game.snapshot());
-    if !is_host {
-        conn.send(&own_board);
-    }
+    conn.send(&NetMessage::BoardState(game.snapshot()));
     let mut opponent = None;
     let mut count = is_host.then_some(COUNTDOWN_START);
     // The host sets the pace. It follows its own messages like the client does.
@@ -104,13 +95,8 @@ fn count_down(
             opponent: opponent.as_ref(),
             wins,
         };
-        let lines = count.map_or_else(|| vec!["...".to_string()], text::countdown);
-        let panel = Panel::new("").keys("Esc Cancel");
-        let panel = lines
-            .iter()
-            .fold(panel, |panel, line| panel.highlight(line));
-        let paint = |frame: &mut Frame| duel.draw_with_menu(frame, &panel, ());
-        let message = wait_for(&mut console.terminal, paint, COUNTDOWN_TIMEOUT, || {
+        let screen = Screen::Duel(&duel, DuelState::Countdown(count));
+        let message = wait_for(console, &screen, COUNTDOWN_TIMEOUT, || {
             if is_host && Instant::now() >= next_step {
                 next_step = Instant::now() + COUNTDOWN_STEP;
                 let step = steps.next().unwrap_or(NetMessage::GameStart);
@@ -126,12 +112,7 @@ fn count_down(
                 count = Some(step);
                 console.audio.play(Sfx::MenuMove);
             }
-            NetMessage::BoardState(board) => {
-                if is_host && opponent.is_none() {
-                    conn.send(&own_board);
-                }
-                opponent = Some(board);
-            }
+            NetMessage::BoardState(board) => opponent = Some(board),
             NetMessage::GameStart => return Ok(opponent),
             _ => {}
         }
@@ -154,10 +135,7 @@ fn play(
     wins: Wins,
 ) -> Result<End, Failure> {
     let game = Game::new(GameMode::Versus, settings);
-    let mut opponent = Opponent {
-        board: count_down(console, conn, is_host, &game, wins)?,
-        claimed_attack: None,
-    };
+    let mut opponent = count_down(console, conn, is_host, &game, wins)?;
     let mut session = Session::start(game);
     let mut board_sync = BoardSync::new();
     // The cursor while the options menu is open. The match goes on meanwhile.
@@ -170,13 +148,11 @@ fn play(
         for message in conn.incoming() {
             last_heard = Instant::now();
             match message? {
-                NetMessage::GarbageAttack(attack) => opponent.claimed_attack = Some(attack),
-                NetMessage::BoardState(board) => {
-                    if let Some(attack) = opponent.update(board) {
-                        session.game.receive_attack(attack);
-                        console.audio.play(Sfx::GarbageReceived);
-                    }
+                NetMessage::GarbageAttack(attack) => {
+                    session.game.receive_attack(attack);
+                    console.audio.play(Sfx::GarbageReceived);
                 }
+                NetMessage::BoardState(board) => opponent = Some(board),
                 NetMessage::PlayerDead => break 'playing true,
                 _ => {}
             }
@@ -186,8 +162,7 @@ fn play(
             return Err(NetError::Unresponsive.into());
         }
 
-        let events = session.advance(console);
-        send_attacks(conn, events, &mut board_sync);
+        send_attacks(conn, session.advance(console));
         board_sync.update(conn, &session.game);
 
         let Some(idle) = session.idle_time() else {
@@ -197,31 +172,24 @@ fn play(
 
         let duel = Duel {
             game: &session.game,
-            opponent: opponent.board.as_ref(),
+            opponent: opponent.as_ref(),
             wins,
         };
         if let Some(cursor) = &mut options {
-            let menu = options_menu(&console.audio);
-            console
-                .terminal
-                .draw(|frame| duel.draw_with_menu(frame, &menu, *cursor))?;
-            match ask_options(console, &menu, cursor, timeout)? {
+            match ask_options(console, &duel, cursor, timeout)? {
                 Some(true) => break false,
                 Some(false) => options = None,
                 None => {}
             }
             continue;
         }
-        console.terminal.draw(|frame| duel.draw(frame, &keys))?;
+        console.show(&Screen::Duel(&duel, DuelState::Playing { keys: &keys }))?;
         match console.terminal.poll_key(timeout)? {
             Some(key) if is_menu_key(key.code) && !key.repeated => {
                 console.audio.play(Sfx::Pause);
                 options = Some(OptionsItem::Continue);
             }
-            Some(key) => {
-                let events = session.press(key, console);
-                send_attacks(conn, events, &mut board_sync);
-            }
+            Some(key) => send_attacks(conn, session.press(key, console)),
             None => {}
         }
     };
@@ -233,46 +201,22 @@ fn play(
     Ok(End {
         won,
         game: session.game,
-        opponent: opponent.board,
+        opponent,
     })
 }
 
-fn send_attacks(conn: &mut Connection, events: Vec<Event>, board_sync: &mut BoardSync) {
+fn send_attacks(conn: &mut Connection, events: Vec<Event>) {
     for event in events {
         if let Event::Locked(lock) = event {
             if let Some(attack) = lock.attack {
                 conn.send(&NetMessage::GarbageAttack(attack));
-                // It does not count before the opponent has seen the board.
-                board_sync.next = Instant::now();
             }
         }
     }
 }
 
-/// What the other side has told about its game.
-#[derive(Default)]
-struct Opponent {
-    board: Option<BoardSnapshot>,
-    /// An attack that came after this board.
-    claimed_attack: Option<GarbageAttack>,
-}
-
-impl Opponent {
-    /// Returns the attack that belongs to the new board, if there is one.
-    ///
-    /// An attack only counts if the board shows that lines were cleared for it. Releases up to 0.6.4
-    /// repeat their last one with every piece that clears nothing.
-    fn update(&mut self, board: BoardSnapshot) -> Option<GarbageAttack> {
-        let lines_before = self.board.as_ref().map_or(0, |board| board.lines);
-        let has_cleared = board.lines > lines_before;
-        self.board = Some(board);
-        self.claimed_attack.take().filter(|_| has_cleared)
-    }
-}
-
 /// Keeps the opponent's view of this board up to date.
 struct BoardSync {
-    start: Instant,
     next: Instant,
     /// What the opponent has seen last, and since when.
     last: Option<(NetMessage, Instant)>,
@@ -280,10 +224,8 @@ struct BoardSync {
 
 impl BoardSync {
     fn new() -> Self {
-        let now = Instant::now();
         Self {
-            start: now,
-            next: now,
+            next: Instant::now(),
             last: None,
         }
     }
@@ -298,7 +240,7 @@ impl BoardSync {
         let state = NetMessage::BoardState(game.snapshot());
         let is_known =
             |(last, at): &(NetMessage, Instant)| *last == state && now - *at < KEEP_ALIVE_INTERVAL;
-        if now - self.start < OPENING || !self.last.as_ref().is_some_and(is_known) {
+        if !self.last.as_ref().is_some_and(is_known) {
             conn.send(&state);
             self.last = Some((state, now));
         }
@@ -319,19 +261,20 @@ fn options_menu(audio: &Audio) -> Panel<OptionsItem> {
         .item(OptionsItem::Continue, "Continue")
         .item(OptionsItem::Forfeit, "Forfeit")
         .blank();
-    add_sound_switches(menu, audio, OptionsItem::Sound, text::narrow_choice)
-        .menu_keys("Esc Continue")
+    add_sound_switches(menu, audio, OptionsItem::Sound).menu_keys("Esc Continue")
 }
 
-/// Waits up to `timeout` for a key in the options menu. Returns whether to give up once the player
-/// has decided.
+/// Shows the options menu and waits up to `timeout` for a key. Returns whether to give up once the
+/// player has decided.
 fn ask_options(
     console: &mut Console,
-    menu: &Panel<OptionsItem>,
+    duel: &Duel,
     cursor: &mut OptionsItem,
     timeout: Duration,
 ) -> io::Result<Option<bool>> {
-    match console.poll_shown(menu, cursor, timeout)? {
+    let menu = options_menu(&console.audio);
+    let screen = |menu| Screen::Duel(duel, DuelState::Menu(menu));
+    match console.poll(screen, &menu, cursor, timeout)? {
         Some((KeyCode::Enter, OptionsItem::Forfeit)) => return Ok(Some(true)),
         Some((key, item))
             if is_menu_key(key) || (key, item) == (KeyCode::Enter, OptionsItem::Continue) =>
@@ -359,11 +302,10 @@ impl Rematch {
     /// The page after a match. Its items stand for whether to play again.
     fn page(&self, won: bool) -> Panel<bool> {
         let page = if won {
-            Panel::new("").highlight("YOU WIN!")
+            Panel::toned("YOU WIN!", Tone::Highlight)
         } else {
-            Panel::new("").alert("YOU LOSE")
-        }
-        .blank();
+            Panel::toned("YOU LOSE", Tone::Alert)
+        };
         let page = match self.lost_peer {
             Some(e) => page.alert(&text::net_error(e)),
             None if self.we_asked => page.text("Awaiting reply"),
@@ -373,14 +315,14 @@ impl Rematch {
         .blank();
         // All versions of the page are equally high, so that nothing moves.
         if self.lost_peer.is_some() {
-            page.item(false, "Menu").blank().keys("Esc Menu")
+            page.item(false, "Menu").keys("Esc Menu")
         } else if self.we_asked {
             // A request cannot be taken back, one can only leave. That is not an item, because then
             // pressing Enter once too often would be enough to lose the opponent.
-            page.blank().blank().keys("Esc Menu")
+            page.blank().keys("Esc Menu")
         } else {
             page.item(true, "Rematch")
-                .item(false, "Menu")
+                .beside(false, "Menu")
                 .menu_keys("Esc Menu")
         }
     }
@@ -413,16 +355,17 @@ fn show_result(
         if rematch.lost_peer.is_none() {
             for message in conn.incoming() {
                 match message {
-                    Ok(NetMessage::RematchRequest) => {
+                    // What comes next belongs to the next match.
+                    Ok(NetMessage::Rematch) if rematch.we_asked => {
+                        return Ok(Some(wins_after(won)));
+                    }
+                    Ok(NetMessage::Rematch) => {
                         if !rematch.they_asked {
                             console.terminal.ring()?;
                         }
                         rematch.they_asked = true;
                     }
                     Ok(NetMessage::BoardState(board)) => opponent = Some(board),
-                    Ok(NetMessage::RematchAccept) if rematch.we_asked => {
-                        return Ok(Some(wins_after(won)));
-                    }
                     // If both players top out at the same moment, each believes to have lost. The
                     // word of the host decides, but it cannot take back a victory.
                     Ok(NetMessage::MatchResult(MatchOutcome::Lose)) if !is_host && !won => {
@@ -439,10 +382,6 @@ fn show_result(
                     }
                 }
             }
-            if rematch.we_asked && rematch.they_asked && rematch.lost_peer.is_none() {
-                conn.send(&NetMessage::RematchAccept);
-                return Ok(Some(wins_after(won)));
-            }
         }
 
         let page = rematch.page(won);
@@ -451,16 +390,16 @@ fn show_result(
             opponent: opponent.as_ref(),
             wins: wins_after(won),
         };
-        console
-            .terminal
-            .draw(|frame| duel.draw_with_result(frame, &page, cursor))?;
-        match console.poll_shown(&page, &mut cursor, POLL_INTERVAL)? {
+        let screen = |menu| Screen::Duel(&duel, DuelState::Over { won, menu });
+        match console.poll(screen, &page, &mut cursor, POLL_INTERVAL)? {
+            Some((KeyCode::Enter, true)) if rematch.we_asked => {}
             Some((KeyCode::Enter, true)) => {
-                if !rematch.we_asked {
-                    console.audio.play(Sfx::MenuSelect);
-                    conn.send(&NetMessage::RematchRequest);
-                    rematch.we_asked = true;
+                console.audio.play(Sfx::MenuSelect);
+                conn.send(&NetMessage::Rematch);
+                if rematch.they_asked {
+                    return Ok(Some(wins_after(won)));
                 }
+                rematch.we_asked = true;
             }
             Some((KeyCode::Enter | KeyCode::Esc, _)) => {
                 console.audio.play(Sfx::MenuBack);
@@ -474,6 +413,9 @@ fn show_result(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::Painter;
+    use crate::storage::Style;
+    use crate::terminal::Frame;
 
     /// Checks that a menu shows all of these texts in a window of the usual size, with space on both
     /// sides. The bars that show garbage may be next to it.
@@ -484,19 +426,22 @@ mod tests {
             opponent: None,
             wins: [0, 0],
         };
-        let mut frame = Frame::default();
-        frame.max_width = 80;
-        duel.draw_with_menu(&mut frame, menu, cursor);
+        let mut frame = Frame::new((80, 24));
+        let screen = Screen::Duel(&duel, DuelState::Menu(menu.at(cursor)));
+        Painter::new(Style::Classic).draw(&mut frame, &screen, Duration::ZERO);
         for text in texts {
             let text = format!(" {text} ");
-            assert!(frame.lines().any(|line| line.contains(&text)), "{text}");
+            assert!(
+                frame.text().iter().any(|line| line.contains(&text)),
+                "{text}"
+            );
         }
     }
 
     #[test]
     fn the_options_fit_between_the_boards() {
         let menu = options_menu(&Audio::without_device());
-        let texts = ["Game goes on!", "> Continue", "Forfeit", "BGM < OFF >"];
+        let texts = ["Game goes on!", "Continue", "Forfeit", "BGM < OFF >"];
         assert_shows(&menu, OptionsItem::Continue, &texts);
     }
 
@@ -508,14 +453,14 @@ mod tests {
             lost_peer,
         };
         for (rematch, expected) in [
-            (rematch(false, false, None), &["> Rematch", "Menu"][..]),
+            (rematch(false, false, None), &["Rematch", "Menu"][..]),
             (
                 rematch(false, true, None),
-                &["Opponent ready!", "> Rematch", "Menu"],
+                &["Opponent ready!", "Rematch", "Menu"],
             ),
             (rematch(true, false, None), &["Awaiting reply"]),
             (
-                rematch(true, true, Some(NetError::Disconnected)),
+                rematch(true, false, Some(NetError::Disconnected)),
                 &["Opponent left", "Menu"],
             ),
             (
@@ -531,34 +476,6 @@ mod tests {
                 let texts = [&[verdict], expected].concat();
                 assert_shows(&rematch.page(won), true, &texts);
             }
-        }
-    }
-
-    #[test]
-    fn an_attack_needs_lines_that_were_cleared_for_it() {
-        let board = |lines| {
-            let mut game = Game::new(GameMode::Versus, &Settings::default());
-            game.lines = lines;
-            game.snapshot()
-        };
-        let attack = GarbageAttack {
-            lines: 4,
-            hole_column: 0,
-        };
-        let mut opponent = Opponent::default();
-        for (claims, lines, counts) in [
-            (false, 0, false),
-            (true, 4, true),
-            // The same again for a piece that has cleared nothing.
-            (true, 4, false),
-            // Lines cleared later do not make up for that.
-            (false, 5, false),
-            (true, 6, true),
-        ] {
-            if claims {
-                opponent.claimed_attack = Some(attack.clone());
-            }
-            assert_eq!(opponent.update(board(lines)).is_some(), counts);
         }
     }
 }

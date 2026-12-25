@@ -11,7 +11,7 @@ use std::process;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-pub use preferences::{Preferences, PreferencesFile};
+pub use preferences::{Preferences, PreferencesFile, Style};
 pub use records::{
     MAX_RECORDS, Placement, RANKED_MODES, Records, ScoreRecord, is_ranked, is_ranked_by_time,
 };

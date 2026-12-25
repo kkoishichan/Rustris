@@ -6,7 +6,8 @@ use crossterm::event::KeyCode;
 use super::console::{Console, add_sound_switches};
 use crate::audio::{Channel, Sfx};
 use crate::game::{GameMode, Handling, Setting, Settings};
-use crate::render::{Panel, text};
+use crate::render::{Panel, Screen, Value, text};
+use crate::storage::Style;
 
 /// Changes are saved once the player has paused for this long. A key that is being held makes one after
 /// the other.
@@ -15,6 +16,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
     Setting(Setting),
+    Style,
     Sound(Channel),
     Advanced,
     Restore(Scope),
@@ -27,7 +29,7 @@ enum Item {
 /// What "Restore defaults" applies to.
 #[derive(Clone, Copy, PartialEq)]
 enum Scope {
-    /// The settings of all modes. The sound is a matter of time and place.
+    /// The settings of all modes. Look and sound are a matter of time and place.
     Everything,
     /// The advanced page.
     Details,
@@ -83,27 +85,27 @@ impl Restorer {
 /// Runs the settings menu for games in `mode`.
 pub fn run(console: &mut Console, mode: GameMode) -> io::Result<()> {
     if mode == GameMode::Versus {
-        return run_personal(console, ["All matches use", "the default rules"]);
+        return run_personal(console, mode, ["All matches use", "the default rules"]);
     }
-    run_page(console, Scope::Everything, |console| {
+    run_page(console, mode, Scope::Everything, |console| {
         let settings = &console.settings;
         let page = add_settings(Panel::new("SETTINGS"), Setting::for_mode(mode), settings);
         let mut details = Setting::RULES.iter().chain(Setting::HANDLING);
         let is_changed = details.any(|setting| !setting.is_default(settings));
-        add_sound_switches(page.blank(), &console.audio, Item::Sound, text::choice)
+        add_look_and_sound(page.blank(), console)
             .blank()
             .item(Item::Advanced, &marked("Advanced", is_changed))
     })
 }
 
 /// The settings menu during a game.
-pub fn run_in_game(console: &mut Console) -> io::Result<()> {
-    run_personal(console, ["Rules are fixed", "during a game"])
+pub fn run_in_game(console: &mut Console, mode: GameMode) -> io::Result<()> {
+    run_personal(console, mode, ["Rules are fixed", "during a game"])
 }
 
 /// The finer points of the rules, and how to control the game.
-fn run_advanced(console: &mut Console) -> io::Result<()> {
-    run_page(console, Scope::Details, |console| {
+fn run_advanced(console: &mut Console, mode: GameMode) -> io::Result<()> {
+    run_page(console, mode, Scope::Details, |console| {
         let settings = &console.settings;
         let page = add_settings(Panel::new("ADVANCED"), Setting::RULES, settings);
         add_handling(page.blank(), console.terminal.follows_keys(), settings).blank()
@@ -111,10 +113,10 @@ fn run_advanced(console: &mut Console) -> io::Result<()> {
 }
 
 /// What players can choose for themselves even when the rules are fixed, for the given reason.
-fn run_personal(console: &mut Console, reason: [&str; 2]) -> io::Result<()> {
-    run_page(console, Scope::Handling, |console| {
-        let page = Panel::new("SETTINGS").muted(reason[0]).muted(reason[1]);
-        let page = add_sound_switches(page.blank(), &console.audio, Item::Sound, text::choice);
+fn run_personal(console: &mut Console, mode: GameMode, reason: [&str; 2]) -> io::Result<()> {
+    run_page(console, mode, Scope::Handling, |console| {
+        let page = Panel::new("SETTINGS").hint(reason);
+        let page = add_look_and_sound(page.blank(), console);
         let follows_keys = console.terminal.follows_keys();
         add_handling(page.blank(), follows_keys, &console.settings).blank()
     })
@@ -124,11 +126,13 @@ fn run_personal(console: &mut Console, reason: [&str; 2]) -> io::Result<()> {
 /// and, below that, the explanation of the item that the cursor is on.
 fn run_page(
     console: &mut Console,
+    mode: GameMode,
     scope: Scope,
     build: impl Fn(&Console) -> Panel<Item>,
 ) -> io::Result<()> {
     let mut cursor = None;
     let mut restorer = Restorer::new(scope);
+    let mut save_at = Instant::now() + SAVE_DELAY;
     loop {
         let restore = restorer.item(&console.settings);
         let label = if restore == Item::Undo {
@@ -142,14 +146,18 @@ fn run_page(
         let cursor = cursor.get_or_insert(page.below(Item::Back));
         let page =
             explain(page, *cursor, console).keys("↑↓ Select  ←→ Change  Enter Confirm  Esc Back");
-        let start = Instant::now();
-        // Moving the cursor changes the explanation, so `ask` would not do.
-        let Some((key, item)) = console.poll(&page, cursor, SAVE_DELAY)? else {
-            if start.elapsed() >= SAVE_DELAY {
+        let level = console.settings.level;
+        let screen = |menu| Screen::Settings(mode, level, menu);
+        let timeout = save_at.saturating_duration_since(Instant::now());
+        // Moving the cursor changes the explanation, so `ask_on` would not do.
+        let Some((key, item)) = console.poll(screen, &page, cursor, Some(timeout))? else {
+            if Instant::now() >= save_at {
+                save_at = Instant::now() + SAVE_DELAY;
                 console.save_settings();
             }
             continue;
         };
+        save_at = Instant::now() + SAVE_DELAY;
         match (key, item) {
             (KeyCode::Esc, _) | (KeyCode::Enter, Item::Back) => {
                 console.audio.play(Sfx::MenuBack);
@@ -158,7 +166,7 @@ fn run_page(
             }
             (KeyCode::Enter, Item::Advanced) => {
                 console.audio.play(Sfx::MenuSelect);
-                run_advanced(console)?;
+                run_advanced(console, mode)?;
             }
             (KeyCode::Enter, Item::Restore(_) | Item::Undo) => {
                 console.audio.play(Sfx::MenuSelect);
@@ -173,6 +181,13 @@ fn run_page(
                     console.audio.play(Sfx::MenuMove);
                 }
             }
+            (KeyCode::Enter | KeyCode::Left | KeyCode::Right, Item::Style) => {
+                console.set_style(match console.style() {
+                    Style::Classic => Style::Fancy,
+                    Style::Fancy => Style::Classic,
+                });
+                console.audio.play(Sfx::MenuMove);
+            }
             (KeyCode::Enter | KeyCode::Left | KeyCode::Right, Item::Sound(channel)) => {
                 console.audio.toggle(channel);
             }
@@ -181,16 +196,16 @@ fn run_page(
     }
 }
 
-/// Adds what there is to say about an item: always three lines, or the page would move up and down with
-/// the cursor.
+/// Adds what there is to say about an item. It always takes the same room, or the page would move up
+/// and down with the cursor.
 fn explain(page: Panel<Item>, item: Item, console: &Console) -> Panel<Item> {
-    let [first, second] = about(
+    let about = about(
         item,
         console.audio.has_device(),
         console.terminal.follows_keys(),
         console.can_save(),
     );
-    let page = page.blank().muted(first).muted(second);
+    let page = page.blank().hint(about);
     if !console.can_save() {
         return page.alert("Could not save");
     }
@@ -203,11 +218,19 @@ fn explain(page: Panel<Item>, item: Item, console: &Console) -> Panel<Item> {
     }
 }
 
+fn add_look_and_sound(page: Panel<Item>, console: &Console) -> Panel<Item> {
+    let page = page.choice(Item::Style, "Style", style_value(console.style()));
+    add_sound_switches(page, &console.audio, Item::Sound)
+}
+
+fn style_value(style: Style) -> Value {
+    Value::OneOf(&["CLASSIC", "FANCY"], usize::from(style == Style::Fancy))
+}
+
 fn add_settings(mut page: Panel<Item>, settings: &[Setting], values: &Settings) -> Panel<Item> {
     for &setting in settings {
         let (_, value) = text::setting(setting, values);
-        let line = text::choice(&name(setting, values), &value);
-        page = page.item(Item::Setting(setting), &line);
+        page = page.choice(Item::Setting(setting), &name(setting, values), value);
     }
     page
 }
@@ -217,12 +240,10 @@ fn add_handling(page: Panel<Item>, follows_keys: bool, values: &Settings) -> Pan
     if follows_keys {
         return add_settings(page, Setting::HANDLING, values);
     }
-    // As many lines as there are settings missing, so that nothing moves if the first release only
-    // comes while the page is open.
+    // In a narrow panel, that is as high as the two settings that are missing, so nothing moves if the
+    // first release only comes while the page is open.
     let [das, arr] = [Setting::SlideDelay, Setting::SlideStep].map(|setting| name(setting, values));
-    let page = page
-        .muted("Your system sets")
-        .muted(&format!("{das} and {arr} here"));
+    let page = page.hint(["Your system sets", &format!("{das} and {arr} here")]);
     // Soft drop can still go all the way with every press of the key.
     add_settings(page, &[Setting::DropStep], values)
 }
@@ -234,11 +255,12 @@ fn about(item: Item, has_device: bool, follows_keys: bool, can_save: bool) -> [&
             ["0: down at once,", "else: system speed"]
         }
         Item::Setting(setting) => text::about_setting(setting),
+        Item::Style => ["FANCY needs 80x24", "or a larger window"],
         Item::Sound(_) if !has_device => ["No sound device", ""],
         Item::Sound(Channel::Bgm) => ["Music", ""],
         Item::Sound(Channel::Sfx) => ["Sound effects", ""],
         Item::Advanced => ["Lock delay, turns,", "DAS, ARR and more"],
-        Item::Restore(Scope::Everything) => ["All modes, but not", "BGM and SFX"],
+        Item::Restore(Scope::Everything) => ["All modes, but not", "Style, BGM and SFX"],
         Item::Restore(Scope::Details) => ["Everything on", "this page"],
         Item::Restore(Scope::Handling) => ["DAS, ARR and Soft", ""],
         Item::Undo => ["Back to the values", "from before"],
@@ -262,26 +284,35 @@ fn marked(name: &str, is_changed: bool) -> String {
 mod tests {
     use super::*;
     use crate::game::tests::with_changed;
+    use crate::render::Painter;
+    use crate::storage::Style;
     use crate::terminal::Frame;
+
+    /// What can be read on a page.
+    fn shown(page: &Panel<Item>) -> Vec<String> {
+        let mut frame = Frame::new((80, 30));
+        let screen = Screen::Settings(GameMode::Marathon, 1, page.at(Item::Back));
+        Painter::new(Style::Classic).draw(&mut frame, &screen, Duration::ZERO);
+        frame.text()
+    }
 
     #[test]
     fn every_setting_changes_and_marks_its_own_line() {
         for mode in GameMode::ALL {
             let all = [Setting::for_mode(mode), Setting::RULES, Setting::HANDLING].concat();
             let marked_lines = |settings: &Settings| {
-                let mut frame = Frame::default();
-                add_settings(Panel::new(""), &all, settings).draw(&mut frame, Item::Back);
-                let marked = frame.lines().filter(|line| line.contains('*'));
-                marked.map(str::to_string).collect::<Vec<_>>()
+                let mut lines = shown(&add_settings(Panel::new(""), &all, settings));
+                lines.retain(|line| line.contains('*'));
+                lines
             };
             assert!(marked_lines(&Settings::default()).is_empty());
             for &setting in &all {
                 let settings = with_changed(setting);
                 let (name, value) = text::setting(setting, &settings);
-                let line = text::choice(&format!("{name}*"), &value);
                 let marked = marked_lines(&settings);
                 assert_eq!(marked.len(), 1, "{setting:?}: {marked:?}");
-                assert!(marked[0].contains(&line), "{setting:?}: {marked:?}");
+                assert!(marked[0].contains(&format!("{name}*")), "{marked:?}");
+                assert!(marked[0].contains(&format!(" {value} ")), "{marked:?}");
             }
         }
     }
@@ -290,6 +321,7 @@ mod tests {
     fn explanations_do_not_touch_the_box() {
         for item in [
             Item::Setting(Setting::DropStep),
+            Item::Style,
             Item::Sound(Channel::Bgm),
             Item::Sound(Channel::Sfx),
             Item::Advanced,
@@ -349,11 +381,8 @@ mod tests {
 
     #[test]
     fn changes_are_marked_even_if_the_terminal_has_no_use_for_them() {
-        let lines = |settings: &Settings| {
-            let mut frame = Frame::default();
-            add_handling(Panel::new(""), false, settings).draw(&mut frame, Item::Back);
-            frame.lines().map(str::to_string).collect::<String>()
-        };
+        let lines =
+            |settings: &Settings| shown(&add_handling(Panel::new(""), false, settings)).concat();
         for (settings, expected) in [
             (Settings::default(), "DAS and ARR here"),
             (with_changed(Setting::SlideDelay), "DAS* and ARR here"),

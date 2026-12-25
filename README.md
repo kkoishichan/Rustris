@@ -38,11 +38,11 @@ The game renders blocks as `██` (two full-block characters). For correct app
 | Windows Terminal | Settings > Profile > Appearance |
 | iTerm2 | Profiles > Text > Character/Line spacing: 100% |
 
-The window should have at least 80 columns and 30 rows. In a lower one, down to 23 rows, the title is left out. In a narrower one, down to 34 columns, whatever does not fit on the right is cut off.
+The window should have at least 80 columns and 30 rows. In a lower one, down to 23 rows, the title is left out. In a narrower one, down to 34 columns, whatever does not fit on the right is cut off. The [fancy style](#styles) needs 80 columns and 24 rows.
 
 With a Chinese, Japanese or Korean locale, GNU screen tears the title and the match screen apart, because it takes the characters of boxes and blocks for twice as wide as they are. The line `cjkwidth off` in `~/.screenrc` cures that.
 
-All colors are taken from the fixed part of the 256-color palette, so they look the same with every color theme, dark or light.
+The classic style takes its colors from the fixed part of the 256-color palette, so they look the same with every color theme, dark or light. The fancy style mixes its own. If the terminal does not say that it can show them (`COLORTERM=truecolor`), the closest ones of the palette take their place.
 
 Holding a key works best where the terminal reports when it is released: on Windows, and in terminals with the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) such as kitty, foot, Ghostty and Alacritty. In all others, and inside tmux, a held key repeats as fast as set in the keyboard settings of your system, so DAS and ARR cannot be set in the game, and for Soft only 0 makes a difference. The same is true in some terminals on Windows. The Advanced page of the settings says so if yours is one of them.
 
@@ -60,6 +60,13 @@ Holding a key works best where the terminal reports when it is released: on Wind
 | Endless  | Play with no goal, until game over or until you end the game |
 | Versus   | LAN 1v1 - send garbage lines to your opponent                |
 
+## Styles
+
+The setting **Style** decides what the game looks like. The screens and the keys are the same in both styles.
+
+- **CLASSIC**: lines and blocks on the background of your terminal.
+- **FANCY**: boards that stand like towers in a landscape. Every mode has a place of its own, every level is another hour of the night, and the sun shows how far you have come. From 150 columns and 46 rows on, the blocks are twice as large. In windows with less than 80 columns or 24 rows, the classic style takes over.
+
 ## Versus Mode (LAN Multiplayer)
 
 <p align="center">
@@ -70,9 +77,9 @@ Play 1v1 over a local network. One player hosts, the other joins.
 
 ### Quick Start
 
-Start the game and select **Versus** mode from the menu. One player selects **Host Game** and confirms the port. The lobby screen then shows the host's LAN IP (if not, look it up in the network settings of your system). The other player selects **Join Game** and enters this IP; the port only needs to be changed if the host has done so. The terminal bell calls players back from another window when somebody joins or wants a rematch.
+Start the game and select **Versus** mode from the menu. One player selects **Host** and confirms the port. The lobby screen then shows the host's LAN IP (if not, look it up in the network settings of your system). The other player selects **Join** and enters this IP; the port only needs to be changed if the host has done so. The terminal bell calls players back from another window when somebody joins or wants a rematch.
 
-Both players should use the same version; from 0.8.0 on, it is shown on the Help page. Versions from 0.6.2 on can play with each other. But up to 0.7.0 they do not tell what a player's next and held pieces are, so the opponent only sees a `?` for each, and up to 0.6.4 a player who has cleared a line is not hit by garbage any more.
+Both players should use the same version, which is shown on the Help page. If the versions do not fit together, the game says who has to update.
 
 ### Garbage System
 
@@ -109,24 +116,23 @@ The screen shows the same about both players, as mirror images of each other. Be
 
 ## Menu Navigation
 
-All menus use **Up/Down** (or **Tab**) to navigate, **Enter** to select, **Left/Right** to change mode or toggle values, and **Esc** to go back. The bottom line of the screen shows the keys.
+All menus use **Up/Down** (or **Tab**) to navigate, **Left/Right** to change a value or to get to an item beside the current one, **Enter** to select, and **Esc** to go back. The bottom line of the screen shows the keys.
 
 ```
 Main Menu
-├── < Mode >          ← Left/Right to switch (works on any item)
-├── Start             → Start game
-├── Settings          → Settings (mode-specific + audio), Restore defaults
-│   └── Advanced      → Timing, randomizer, rotation, held keys
+├── Mode              ← Left/Right to switch, Enter to play
 ├── Records           → Leaderboard (Left/Right to switch mode)
+├── Settings          → Settings (mode-specific, style, audio), Restore defaults
+│   └── Advanced      → Timing, randomizer, rotation, held keys
 ├── Help              → Controls reference, version
 └── Quit              → Exit
 
 Versus Menu
-├── Host Game         → Port Input
+├── Host              → Port Input
 │   ├── Confirm       → Host Lobby
 │   ├── Back          → Versus Menu
 │   └── Menu          → Main Menu
-├── Join Game         → IP and Port Input
+├── Join              → IP and Port Input
 │   ├── Confirm       → Connect (Esc cancels)
 │   ├── Back          → Versus Menu
 │   └── Menu          → Main Menu
@@ -140,7 +146,7 @@ Cannot Join (connection failed)
 
 Pause (single-player, Esc/P to open, also opens when you switch to another window)
 ├── Resume            → Resume game (Esc/P also resumes)
-├── Settings          → Audio, held keys (DAS, ARR, soft drop)
+├── Settings          → Style, audio, held keys (DAS, ARR, soft drop)
 ├── Help              → Controls reference
 ├── Retry             → Restart game (in Sprint and Ultra also R)
 └── Menu              → Main Menu (in Endless: End Game → Result)
@@ -175,7 +181,7 @@ Versus Result (between the final boards)
 | Ctrl+C       | Force quit                                                 |
 | Ctrl+L       | Redraw the screen                                          |
 
-Rotating, holding and moving already work while the next piece is on its way.
+A game starts with the first key, or after a second. Rotating, holding and moving already work while the next piece is on its way.
 
 ## Features
 
@@ -193,16 +199,17 @@ Rotating, holding and moving already work while the next piece is on its way.
 - **Guideline gravity** with level cap setting
 - **BGM & SFX** with polyphonic playback
 - **Leaderboard** - top 10 per mode, for games by the default rules only (see [Settings](#settings)). Kept in `rustris/records.json` in the data directory of your system, on Linux `~/.local/share`; a damaged file is set aside as `records.json.bak1`
+- **Two styles** to choose from (see [Styles](#styles))
 - **Automatic pause** when you switch to another window or make this one too small. After a pause, the game goes on after a second or with the next key, in Sprint and Ultra at once
 - **LAN Versus** - P2P TCP multiplayer with protocol handshake, garbage system, dual-board rendering, rematch support
 
 ## Settings
 
-Changes are kept for the next time, in `rustris/settings.json` in the configuration directory of your system, on Linux `~/.config`. The file only contains what differs from the defaults; if it is damaged, it is set aside as `settings.json.bak1` and all settings have their defaults again. In the menus, a `*` marks every setting that differs from its default, except BGM and SFX.
+Changes are kept for the next time, in `rustris/settings.json` in the configuration directory of your system, on Linux `~/.config`. The file only contains what differs from the defaults; if it is damaged, it is set aside as `settings.json.bak1` and all settings have their defaults again. In the menus, a `*` marks every setting that differs from its default, except Style, BGM and SFX.
 
-**Restore defaults** resets everything but BGM and SFX, for all modes. On the Advanced page, it only resets what is there, and during a game or for Versus only DAS, ARR and Soft. **Undo** takes that back, as long as you do not change anything else or leave the page.
+**Restore defaults** resets everything but Style, BGM and SFX, for all modes. On the Advanced page, it only resets what is there, and during a game or for Versus only DAS, ARR and Soft. **Undo** takes that back, as long as you do not change anything else or leave the page.
 
-Only games by the default rules enter the leaderboard. If the main menu says `Unranked settings`, something else than BGM, SFX, DAS, ARR and Soft has been changed for this mode.
+Only games by the default rules enter the leaderboard. If the main menu says `Unranked settings`, something else than Style, BGM, SFX, DAS, ARR and Soft has been changed for this mode.
 
 | Setting | Modes             | Range             | Default | Description              |
 | ------- | ----------------- | ----------------- | ------- | ------------------------ |
@@ -214,6 +221,7 @@ Only games by the default rules enter the leaderboard. If the main menu says `Un
 | Next    | All but Versus    | 0-6               | 6       | Next queue preview count |
 | Ghost   | All but Versus    | ON / OFF          | ON      | Ghost piece visibility   |
 | Hold    | All but Versus    | ON / OFF          | ON      | Hold piece               |
+| Style   | All               | CLASSIC / FANCY   | CLASSIC | What the game looks like |
 | BGM     | All               | ON / OFF          | ON      | Background music         |
 | SFX     | All               | ON / OFF          | ON      | Sound effects            |
 
@@ -288,6 +296,7 @@ src/
 │   ├── movement.rs      Spawning, hold, movement, rotation (SRS), gravity, lock delay
 │   ├── scoring.rs       T-Spin detection, line clears, points, levels
 │   ├── garbage.rs       Attack table, garbage queue, cancelling
+│   ├── history.rs       What has just happened, for as long as it leaves traces on the screen
 │   ├── board.rs         Board queries, removing and inserting rows
 │   ├── piece.rs         Pieces, SRS data (rotation states, kick tables), 7-bag
 │   ├── settings.rs      Settings with their defaults, ranges and steps
@@ -295,9 +304,11 @@ src/
 │   ├── types.rs         GameMode, Phase, Event
 │   └── tests.rs         Tests of whole games
 │
-├── terminal/            Raw mode, restoring the terminal, drawing only lines that changed
+├── terminal/            Raw mode, restoring the terminal
+│   ├── frame.rs         What the window shows, cell by cell
+│   ├── output.rs        Sends only what has changed since the last frame
+│   ├── color.rs         Finds the closest colours if the terminal does not know all of them
 │   ├── events.rs        Reads the input on a thread of its own
-│   ├── frame.rs         A screen as coloured lines
 │   ├── keyboard.rs      Which keys are down, as far as the terminal tells
 │   ├── signals.rs       Restores the terminal if the game gets killed
 │   └── stderr.rs        Keeps messages of sound libraries off the screen
@@ -318,14 +329,33 @@ src/
 │   ├── records.rs       Leaderboards
 │   └── preferences.rs   Settings and sound switches
 │
-├── render/              Turns state into frames
-│   ├── layout.rs        What all screens share: title, box, key hints
+├── render/              Turns state into frames, in the style that the player has chosen
+│   ├── screen.rs        What there is to see, whatever it looks like
 │   ├── panel.rs         Messages and menus
-│   ├── playfield.rs     Board, next queue, hold: shared by solo.rs and duel.rs
-│   ├── solo.rs          The screen of a solo game
-│   ├── duel.rs          The screen of a match
+│   ├── board.rs         What a board shows: blocks, falling piece, ghost piece, full lines
+│   ├── duel.rs          What is known about the players of a match
+│   ├── news.rs          What a game calls out
+│   ├── progress.rs      How far a game has come
 │   ├── text.rs          How modes, settings, times, errors, ... are written
-│   └── palette.rs       Colours
+│   ├── noise.rs         Numbers that look random, but stay the same
+│   ├── classic/         Lines and blocks on the background of the terminal
+│   │   ├── layout.rs    What all screens share: title, box, key hints
+│   │   ├── letters.rs   The letters of the title
+│   │   ├── canvas.rs    Writes text into a part of the window
+│   │   ├── playfield.rs Board, next queue, hold: shared by solo.rs and duel.rs
+│   │   ├── palette.rs   Colours
+│   │   └── ...          A file for each kind of screen
+│   └── fancy/           A landscape in which boards stand like towers
+│       ├── picture.rs   Pixels, two to a cell, and the text in front of them
+│       ├── scenery.rs   The landscapes and the sun
+│       ├── look.rs      The colours of every place and hour
+│       ├── tower.rs     Board, next queue, hold: shared by solo.rs and duel.rs
+│       ├── stage.rs     Where a game calls something out
+│       ├── lines.rs     Menus and texts
+│       ├── letters.rs   Large letters
+│       ├── motion.rs    When things move
+│       ├── color.rs     Mixing colours
+│       └── ...          A file for each kind of screen
 │
 ├── ui/                  The screens
 │   ├── console.rs       Shows menus and reads the answers, keeps the settings

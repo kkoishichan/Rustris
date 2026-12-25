@@ -8,7 +8,7 @@ use super::piece::MAX_NEXT_COUNT;
 /// The rules of a game, and how it is controlled.
 ///
 /// Players find these names in the file that keeps their settings. Values under a name that no longer
-/// exists are lost, and missing ones are the default.
+/// exists are lost, and missing ones are the default. They are also part of the network protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -202,6 +202,20 @@ impl Setting {
     pub fn is_default(self, settings: &Settings) -> bool {
         let (mut settings, mut default) = (*settings, Settings::default());
         self.slot(&mut settings) == self.slot(&mut default)
+    }
+
+    /// Where the value is between the lowest (0) and the highest (1), which can be "unlimited".
+    pub fn position(self, settings: &Settings) -> f32 {
+        let position = |value: u32, range: RangeInclusive<u32>, steps_above: u32| {
+            let (start, end) = (*range.start(), *range.end() + steps_above);
+            value.saturating_sub(start) as f32 / (end - start) as f32
+        };
+        match self.slot(&mut settings.clone()) {
+            Slot::Switch(on) => f32::from(u8::from(*on)),
+            Slot::Number(value, range) => position(*value, range, 0),
+            Slot::Limit(None, _) => 1.0,
+            Slot::Limit(Some(value), range) => position(*value, range, 1),
+        }
     }
 
     /// Changes the value by one step up or down. Switches flip either way.

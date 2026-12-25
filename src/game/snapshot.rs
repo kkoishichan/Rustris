@@ -15,9 +15,7 @@ pub struct BoardSnapshot {
     pub score: u32,
     pub lines: u32,
     pub pending_garbage: u32,
-    /// Releases up to 0.7.0 neither send this nor miss it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub queue: Option<Queue>,
+    pub queue: Queue,
 }
 
 /// The pieces that a player can count on.
@@ -70,7 +68,7 @@ impl Game {
             score: self.score,
             lines: self.lines,
             pending_garbage: self.pending_garbage(),
-            queue: Some(self.queue()),
+            queue: self.queue(),
         }
     }
 

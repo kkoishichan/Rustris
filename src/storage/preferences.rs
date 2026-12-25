@@ -8,9 +8,23 @@ use serde_json::{Map, Value};
 
 use crate::game::Settings;
 
+/// How everything looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Style {
+    /// Landscapes that fill the window.
+    Fancy,
+    /// Lines and blocks on the background of the terminal. This also stands for whatever style a later
+    /// version may have saved.
+    #[default]
+    #[serde(other)]
+    Classic,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub style: Style,
     pub bgm: bool,
     pub sfx: bool,
     #[serde(flatten)]
@@ -20,6 +34,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            style: Style::default(),
             bgm: true,
             sfx: true,
             settings: Settings::default(),
@@ -138,6 +153,7 @@ mod tests {
         for setting in Setting::all() {
             for up in [true, false] {
                 let mut preferences = Preferences {
+                    style: if up { Style::Fancy } else { Style::Classic },
                     bgm: up,
                     sfx: !up,
                     ..Preferences::default()
@@ -252,7 +268,7 @@ mod tests {
     fn files_of_older_versions_can_be_read() {
         let dir = TempDir::new("names");
         let file = r#"{
-            "bgm": false, "sfx": false, "level": 2, "marathon_goal": 20, "sprint_goal": 20,
+            "style": "fancy", "bgm": false, "sfx": false, "level": 2, "marathon_goal": 20, "sprint_goal": 20,
             "ultra_time": 30, "level_cap": null, "ghost": false, "clear_delay_ms": 0,
             "next_count": 1, "bag_randomizer": false, "srs_enabled": false, "hold_enabled": false,
             "lock_delay_ms": 1000, "move_reset": 3, "entry_delay_ms": 0, "slide_delay_ms": 100,
@@ -260,6 +276,7 @@ mod tests {
         }"#;
         fs::write(dir.file(), file).unwrap();
         let expected = Preferences {
+            style: Style::Fancy,
             bgm: false,
             sfx: false,
             settings: Settings {
@@ -290,8 +307,12 @@ mod tests {
     #[test]
     fn values_out_of_range_do_not_get_into_the_game() {
         let dir = TempDir::new("range");
-        fs::write(dir.file(), r#"{"level": 0, "next_count": 4000000000}"#).unwrap();
-        let settings = open(&dir).content().settings;
+        let file = r#"{"level": 0, "next_count": 4000000000, "style": "from_a_newer_version"}"#;
+        fs::write(dir.file(), file).unwrap();
+        let Preferences {
+            settings, style, ..
+        } = *open(&dir).content();
         assert_eq!((settings.level, settings.next_count), (1, 6));
+        assert_eq!(style, Style::Classic);
     }
 }

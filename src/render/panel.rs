@@ -1,61 +1,144 @@
-use crossterm::style::Color;
+use std::fmt;
 
-use super::layout::{Area, Column, LEFT_WIDTH, PANEL_WIDTH, Screen};
-use super::palette::{ACCENT, ALERT, MUTED};
-use crate::game::VISIBLE_HEIGHT;
-use crate::terminal::Frame;
+/// How much a line of text matters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tone {
+    Normal,
+    /// Something to pay attention to.
+    Highlight,
+    /// Something that went wrong.
+    Alert,
+    /// Something of minor importance.
+    Muted,
+}
 
-/// The cursor goes left of an item.
-const CURSOR: &str = "> ";
+/// What a choice is set to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    /// The index of one of a few names.
+    OneOf(&'static [&'static str], usize),
+    /// Where the value is between the lowest (0) and the highest (1) that there is.
+    Amount(String, f32),
+}
 
-enum Line<T> {
-    Text(String, Option<Color>),
+impl Value {
+    pub fn switch(is_on: bool) -> Self {
+        Self::OneOf(&["OFF", "ON"], usize::from(is_on))
+    }
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OneOf(names, current) => f.pad(names[*current]),
+            Self::Amount(text, _) => f.pad(text),
+        }
+    }
+}
+
+pub(super) enum Line {
+    Text(String, Tone),
+    /// An explanation in two halves, one below the other where there is no room for all of it.
+    Hint([String; 2]),
     /// Goes above an input.
     Label(String),
     /// A name on the left and its value on the right.
     Pair(String, String),
-    Item(T, String),
+    /// Items next to each other.
+    Items(Vec<String>),
+    /// Something that has a value, which Left and Right change.
+    Choice(String, Value),
     /// Text of up to `max_len` characters that is being edited.
     Input {
-        id: T,
         text: String,
         max_len: usize,
     },
 }
 
-/// A message or menu, usually inside the box.
+impl Line {
+    pub fn is_blank(&self) -> bool {
+        matches!(self, Self::Text(text, _) if text.is_empty())
+    }
+}
+
+/// The texts of a menu or a message.
+pub(super) struct Content {
+    pub title: String,
+    pub tone: Tone,
+    pub lines: Vec<Line>,
+    /// Which keys there are to press.
+    pub keys: String,
+}
+
+/// A menu with the cursor on one of its items.
+#[derive(Clone, Copy)]
+pub struct Menu<'a> {
+    pub(super) content: &'a Content,
+    /// The line that the cursor is on, and which of the items there.
+    cursor: Option<(usize, usize)>,
+}
+
+impl Menu<'_> {
+    /// Which item of a line the cursor is on, if it is on that line at all.
+    pub(super) fn selected(&self, line: usize) -> Option<usize> {
+        let (_, item) = self.cursor.filter(|cursor| cursor.0 == line)?;
+        Some(item)
+    }
+}
+
+/// A menu or a message, whatever it looks like.
 ///
-/// Lines that the cursor can be on carry an id of type `T`. The order in which they are added is
-/// also the order in which Up and Down visit them.
+/// What the cursor can be on carries an id of type `T`.
 pub struct Panel<T> {
-    title: String,
-    lines: Vec<Line<T>>,
-    keys: String,
+    content: Content,
+    /// The lines that the cursor can be on, and the ids of the items there.
+    rows: Vec<(usize, Vec<T>)>,
 }
 
 impl<T: Copy + PartialEq> Panel<T> {
     pub fn new(title: &str) -> Self {
+        Self::toned(title, Tone::Normal)
+    }
+
+    /// A panel whose title is news, good or bad.
+    pub fn toned(title: &str, tone: Tone) -> Self {
         Self {
-            title: title.to_string(),
-            lines: Vec::new(),
-            keys: String::new(),
+            content: Content {
+                title: title.to_string(),
+                tone,
+                lines: Vec::new(),
+                keys: String::new(),
+            },
+            rows: Vec::new(),
         }
     }
 
     /// Sets the explanation of keys at the bottom of the screen.
     pub fn keys(mut self, keys: &str) -> Self {
-        self.keys = keys.to_string();
+        self.content.keys = keys.to_string();
         self
     }
 
-    /// The usual explanation for a menu, followed by what is special about it.
+    /// The usual explanation for a menu, followed by what is special about it. This comes last.
     pub fn menu_keys(self, keys: &str) -> Self {
-        self.keys(&format!("↑↓ Select   Enter Confirm   {keys}"))
+        let is_wide = self.rows.iter().any(|(_, ids)| ids.len() > 1);
+        let arrows = match (self.rows.len(), is_wide) {
+            (_, false) => "↑↓",
+            (1, true) => "←→",
+            (_, true) => "←→↑↓",
+        };
+        self.keys(&format!("{arrows} Select   Enter Confirm   {keys}"))
     }
 
-    fn line(mut self, line: Line<T>) -> Self {
-        self.lines.push(line);
+    fn line(mut self, line: Line) -> Self {
+        self.content.lines.push(line);
         self
+    }
+
+    /// Adds a line that the cursor can be on.
+    fn row(mut self, id: T, line: Line) -> Self {
+        self.rows.push((self.content.lines.len(), vec![id]));
+        self.line(line)
     }
 
     pub fn blank(self) -> Self {
@@ -63,22 +146,27 @@ impl<T: Copy + PartialEq> Panel<T> {
     }
 
     pub fn text(self, text: &str) -> Self {
-        self.line(Line::Text(text.to_string(), None))
+        self.toned_text(text, Tone::Normal)
     }
 
-    /// Something to pay attention to.
     pub fn highlight(self, text: &str) -> Self {
-        self.line(Line::Text(text.to_string(), Some(ACCENT)))
+        self.toned_text(text, Tone::Highlight)
     }
 
-    /// Something that went wrong.
     pub fn alert(self, text: &str) -> Self {
-        self.line(Line::Text(text.to_string(), Some(ALERT)))
+        self.toned_text(text, Tone::Alert)
     }
 
-    /// Something of minor importance.
     pub fn muted(self, text: &str) -> Self {
-        self.line(Line::Text(text.to_string(), Some(MUTED)))
+        self.toned_text(text, Tone::Muted)
+    }
+
+    pub fn toned_text(self, text: &str, tone: Tone) -> Self {
+        self.line(Line::Text(text.to_string(), tone))
+    }
+
+    pub fn hint(self, halves: [&str; 2]) -> Self {
+        self.line(Line::Hint(halves.map(str::to_string)))
     }
 
     pub fn pair(self, name: &str, value: &str) -> Self {
@@ -86,115 +174,120 @@ impl<T: Copy + PartialEq> Panel<T> {
     }
 
     pub fn item(self, id: T, label: &str) -> Self {
-        self.line(Line::Item(id, label.to_string()))
+        self.row(id, Line::Items(vec![label.to_string()]))
+    }
+
+    /// Adds an item to the right of the last one.
+    pub fn beside(mut self, id: T, label: &str) -> Self {
+        match (self.content.lines.last_mut(), self.rows.last_mut()) {
+            (Some(Line::Items(labels)), Some((_, ids))) => {
+                labels.push(label.to_string());
+                ids.push(id);
+                self
+            }
+            _ => self.item(id, label),
+        }
+    }
+
+    pub fn choice(self, id: T, name: &str, value: Value) -> Self {
+        self.row(id, Line::Choice(name.to_string(), value))
     }
 
     /// A line of text that can be edited, below its label.
     pub fn input(self, id: T, label: &str, text: &str, max_len: usize) -> Self {
-        self.line(Line::Label(label.to_string())).line(Line::Input {
-            id,
-            text: text.to_string(),
-            max_len,
-        })
+        let text = text.to_string();
+        let label = Line::Label(label.to_string());
+        self.line(label).row(id, Line::Input { text, max_len })
     }
 
-    fn ids(&self) -> impl DoubleEndedIterator<Item = T> + Clone {
-        self.lines.iter().filter_map(|line| match line {
-            Line::Text(..) | Line::Label(_) | Line::Pair(..) => None,
-            Line::Item(id, _) | Line::Input { id, .. } => Some(*id),
-        })
+    /// The menu with the cursor on this item.
+    pub fn at(&self, cursor: T) -> Menu<'_> {
+        let find = |(line, ids): &(usize, Vec<T>)| {
+            let item = ids.iter().position(|id| *id == cursor)?;
+            Some((*line, item))
+        };
+        Menu {
+            content: &self.content,
+            cursor: self.rows.iter().find_map(find),
+        }
     }
 
     /// Whether the cursor is on a line that can be edited.
     pub fn is_input(&self, cursor: T) -> bool {
-        let edits = |line: &Line<T>| matches!(line, Line::Input { id, .. } if *id == cursor);
-        self.lines.iter().any(edits)
+        let line = self.at(cursor).cursor.map(|(line, _)| line);
+        line.is_some_and(|line| matches!(self.content.lines[line], Line::Input { .. }))
     }
 
-    /// Where the cursor gets from `cursor` by moving down one item. Wraps around at the end.
+    /// Where the cursor gets from `cursor` by moving down. Wraps around at the end.
     pub fn below(&self, cursor: T) -> T {
-        following(self.ids(), cursor)
+        self.following(self.rows.iter(), cursor)
     }
 
     /// Like `below`, in the other direction.
     pub fn above(&self, cursor: T) -> T {
-        following(self.ids().rev(), cursor)
+        self.following(self.rows.iter().rev(), cursor)
     }
 
-    /// Draws the panel as a screen of its own. Its box is where a solo game has the board.
-    pub fn draw(&self, frame: &mut Frame, cursor: T) {
-        Screen {
-            left: Area::blank(LEFT_WIDTH),
-            columns: vec![Column {
-                name: &self.title,
-                area: self.area(cursor, PANEL_WIDTH, VISIBLE_HEIGHT),
-            }],
-            right: Area::blank(PANEL_WIDTH),
-            keys: &self.keys,
-        }
-        .draw(frame);
+    /// The first item of the row that comes after that of the cursor.
+    fn following<'a>(&self, rows: impl Iterator<Item = &'a (usize, Vec<T>)> + Clone, cursor: T) -> T
+    where
+        T: 'a,
+    {
+        let mut ids = rows.map(|(_, ids)| ids);
+        let first = ids.clone().next();
+        let row = ids.by_ref().find(|ids| ids.contains(&cursor));
+        let next = row.and_then(|_| ids.next()).or(first);
+        next.map_or(cursor, |ids| ids[0])
     }
 
-    /// The panel in the middle of a part of another screen, without a box and a title.
-    pub(super) fn area(&self, cursor: T, width: usize, height: usize) -> Area<'_> {
-        let top = height.saturating_sub(self.lines.len()) / 2;
-        let indent = self.indent(width);
-        Area::new(width, move |frame, row| {
-            if let Some(line) = row.checked_sub(top).and_then(|line| self.lines.get(line)) {
-                draw_line(frame, line, cursor, indent, width);
-            }
-        })
-    }
-
-    pub(super) fn key_hints(&self) -> &str {
-        &self.keys
-    }
-
-    /// Everything the cursor can be on is centred as a block, so that it lines up.
-    fn indent(&self, width: usize) -> usize {
-        let widths = self.lines.iter().map(|line| match line {
-            Line::Item(_, label) => label.chars().count(),
-            Line::Input { max_len, .. } => max_len + 1,
-            _ => 0,
-        });
-        let indent = width.saturating_sub(widths.max().unwrap_or(0)) / 2;
-        indent.max(CURSOR.len())
+    /// The next item to the left or right. Wraps around as well. `None` if there is no other.
+    pub fn next_to(&self, cursor: T, is_right: bool) -> Option<T> {
+        let mut rows = self.rows.iter().map(|(_, ids)| ids);
+        let ids = rows.find(|ids| ids.len() > 1 && ids.contains(&cursor))?;
+        let at = ids.iter().position(|id| *id == cursor)?;
+        let step = if is_right { 1 } else { ids.len() - 1 };
+        Some(ids[(at + step) % ids.len()])
     }
 }
 
-fn following<T: PartialEq>(ids: impl Iterator<Item = T> + Clone, cursor: T) -> T {
-    let mut rest = ids.clone().skip_while(|id| *id != cursor).skip(1);
-    rest.next().or(ids.clone().next()).unwrap_or(cursor)
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn draw_line<T: PartialEq>(
-    frame: &mut Frame,
-    line: &Line<T>,
-    cursor: T,
-    indent: usize,
-    width: usize,
-) {
-    let mut draw_indented = |text: &str, selected: bool, color: Option<Color>| {
-        let cursor = if selected { CURSOR } else { "" };
-        let line = format!("{cursor:>indent$}{text}");
-        let color = if selected { Some(ACCENT) } else { color };
-        frame.put_colored(&format!("{line:width$.width$}"), color);
-    };
-    match line {
-        Line::Text(text, color) => {
-            frame.put_colored(&format!("{text:^width$.width$}"), *color);
-        }
-        Line::Pair(name, value) => {
-            let width = width - 2;
-            let rest = width.saturating_sub(name.chars().count());
-            frame.put_colored(&format!(" {name:.width$}"), MUTED);
-            frame.put(&format!("{value:>rest$.rest$} "));
-        }
-        Line::Label(text) => draw_indented(text, false, Some(MUTED)),
-        Line::Item(id, label) => draw_indented(label, *id == cursor, None),
-        Line::Input { id, text, .. } if *id == cursor => {
-            draw_indented(&format!("{text}█"), true, None);
-        }
-        Line::Input { text, .. } => draw_indented(text, false, None),
+    #[test]
+    fn the_cursor_visits_items_in_order_and_wraps_around() {
+        let panel = Panel::new("")
+            .text("not an item")
+            .item(1, "one")
+            .blank()
+            .input(2, "label", "two", 5)
+            .choice(3, "three", Value::switch(true));
+        assert_eq!([1, 2, 3].map(|cursor| panel.below(cursor)), [2, 3, 1]);
+        assert_eq!([1, 2, 3].map(|cursor| panel.above(cursor)), [3, 1, 2]);
+        assert_eq!(Panel::<()>::new("").below(()), ());
+        assert_eq!(
+            [1, 2, 3].map(|cursor| panel.is_input(cursor)),
+            [false, true, false]
+        );
+        // Left and Right are free for other uses.
+        assert_eq!(panel.next_to(1, true), None);
+    }
+
+    #[test]
+    fn items_next_to_each_other_are_one_row() {
+        let panel = Panel::new("")
+            .item(1, "one")
+            .item(2, "two")
+            .beside(3, "three")
+            .beside(4, "four")
+            .item(5, "five");
+        assert_eq!([1, 2, 3, 4].map(|cursor| panel.below(cursor)), [2, 5, 5, 5]);
+        assert_eq!([5, 4, 3, 1].map(|cursor| panel.above(cursor)), [2, 1, 1, 5]);
+        let right = |cursor| panel.next_to(cursor, true);
+        let left = |cursor| panel.next_to(cursor, false);
+        assert_eq!([2, 3, 4].map(right), [Some(3), Some(4), Some(2)]);
+        assert_eq!([2, 3, 4].map(left), [Some(4), Some(2), Some(3)]);
+        assert_eq!(panel.at(3).selected(1), Some(1));
+        assert_eq!([0, 2].map(|line| panel.at(3).selected(line)), [None, None]);
     }
 }

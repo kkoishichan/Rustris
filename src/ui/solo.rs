@@ -8,7 +8,7 @@ use super::session::{Session, is_menu_key, key_hints};
 use super::{help, settings};
 use crate::audio::Sfx;
 use crate::game::{Game, GameMode, Phase};
-use crate::render::{self, Panel, text};
+use crate::render::{Panel, Screen, SoloState, Tone, text};
 use crate::storage::{Placement, Records, is_ranked};
 
 /// Starts over, from the pause menu or after a game.
@@ -50,7 +50,7 @@ pub fn run(console: &mut Console, mode: GameMode, records: &mut Records) -> io::
 }
 
 fn play(console: &mut Console, mode: GameMode) -> io::Result<(Game, End)> {
-    let mut session = Session::start(Game::new(mode, &console.settings));
+    let mut session = Session::prepare(Game::new(mode, &console.settings));
     let keys = key_hints(&console.settings, "Pause");
     console.audio.start_bgm();
     loop {
@@ -61,16 +61,18 @@ fn play(console: &mut Console, mode: GameMode) -> io::Result<(Game, End)> {
         if mode.is_race() {
             timeout = timeout.min(CLOCK_REFRESH);
         }
-        console
-            .terminal
-            .draw(|frame| render::playfield(frame, &session.game, &keys))?;
+        let state = SoloState::Playing {
+            is_waiting: session.is_waiting(),
+            keys: &keys,
+        };
+        console.show(&Screen::Solo(&session.game, state))?;
         let key = console.terminal.poll_key(timeout)?;
         let wants_menu = key.is_some_and(|key| is_menu_key(key.code) && !key.repeated);
         // Nobody can steer a piece from another window or without seeing it.
         if wants_menu || !console.terminal.is_usable() {
             session.pause();
             console.audio.pause_bgm();
-            if let Some(end) = pause(console, mode)? {
+            if let Some(end) = pause(console, &session.game)? {
                 return Ok((session.game, end));
             }
             // All that can be changed during a game.
@@ -84,7 +86,7 @@ fn play(console: &mut Console, mode: GameMode) -> io::Result<(Game, End)> {
 }
 
 /// The pause menu. Returns `None` if the game goes on.
-fn pause(console: &mut Console, mode: GameMode) -> io::Result<Option<End>> {
+fn pause(console: &mut Console, game: &Game) -> io::Result<Option<End>> {
     #[derive(Clone, Copy, PartialEq)]
     enum Item {
         Resume,
@@ -95,12 +97,12 @@ fn pause(console: &mut Console, mode: GameMode) -> io::Result<Option<End>> {
     }
 
     // Endless has no goal, so one would have to lose on purpose for the result to count.
-    let (leave, leave_label) = match mode {
+    let (leave, leave_label) = match game.mode {
         GameMode::Endless => (End::Finished, "End Game"),
         _ => (End::Menu, "Menu"),
     };
     // Races are often started over. Other games are too long to lose them to a single letter.
-    let (retry_key, keys) = if mode.is_race() {
+    let (retry_key, keys) = if game.mode.is_race() {
         (Some(RETRY_KEY), "R Retry   Esc Resume")
     } else {
         (None, "Esc Resume")
@@ -115,7 +117,8 @@ fn pause(console: &mut Console, mode: GameMode) -> io::Result<Option<End>> {
         .menu_keys(keys);
     let mut cursor = Item::Resume;
     loop {
-        let item = match console.ask(&menu, &mut cursor)? {
+        let screen = |menu| Screen::Solo(game, SoloState::Paused(menu));
+        let item = match console.ask_on(screen, &menu, &mut cursor)? {
             (KeyCode::Enter, item) => item,
             (key, _) if Some(key) == retry_key => Item::Retry,
             (key, _) if is_menu_key(key) => Item::Resume,
@@ -128,7 +131,7 @@ fn pause(console: &mut Console, mode: GameMode) -> io::Result<Option<End>> {
         });
         match item {
             Item::Resume => return Ok(None),
-            Item::Settings => settings::run_in_game(console)?,
+            Item::Settings => settings::run_in_game(console, game.mode)?,
             Item::Help => help::run(console)?,
             Item::Retry => return Ok(Some(End::Retry)),
             Item::Leave => return Ok(Some(leave)),
@@ -157,43 +160,32 @@ fn show_result(
     });
 
     let mut page = match success {
-        Some(verdict) => Panel::new("").highlight(verdict),
-        None => Panel::new("").alert("GAME OVER"),
-    }
-    .blank();
-    if game.mode == GameMode::Sprint && game.cleared() {
-        page = page.pair("TIME", &text::time(game.elapsed()));
-    }
-    page = page
-        .pair("SCORE", &game.score.to_string())
-        .pair("LINES", &game.lines.to_string())
-        .pair("LEVEL", &game.level.to_string());
-    if let Some(Placement { rank, saved }) = placement {
-        page = page
-            .blank()
-            .highlight(&format!("NEW RECORD! #{}", rank + 1));
-        if !saved {
-            page = page.alert("Could not save it");
-        }
-    } else if !is_ranked(game.mode, &game.settings) {
-        page = page.blank().muted(text::UNRANKED);
+        Some(verdict) => Panel::toned(verdict, Tone::Highlight),
+        None => Panel::toned("GAME OVER", Tone::Alert),
+    };
+    page = match &placement {
+        Some(Placement { rank, .. }) => page.highlight(&format!("NEW RECORD! #{}", rank + 1)),
+        None if !is_ranked(game.mode, &game.settings) => page.muted(text::UNRANKED),
+        None => page.blank(),
+    };
+    if placement.as_ref().is_some_and(|placement| !placement.saved) {
+        page = page.alert("Could not save it");
     }
     let page = page
         .blank()
         .item(true, "Retry")
-        .item(false, "Menu")
+        .beside(false, "Menu")
         .menu_keys("R Retry   Esc Menu");
+    let rank = placement.map(|placement| placement.rank);
 
     let mut cursor = true;
     console.settle();
     loop {
-        console.terminal.draw(|frame| {
-            render::playfield_with_result(frame, game, &page, cursor);
-        })?;
-        let again = match console.poll_shown(&page, &mut cursor, None)? {
-            Some((KeyCode::Enter, again)) => again,
-            Some((RETRY_KEY, _)) => true,
-            Some((KeyCode::Esc, _)) => false,
+        let screen = |menu| Screen::Solo(game, SoloState::Over { rank, menu });
+        let again = match console.ask_on(screen, &page, &mut cursor)? {
+            (KeyCode::Enter, again) => again,
+            (RETRY_KEY, _) => true,
+            (KeyCode::Esc, _) => false,
             _ => continue,
         };
         console.audio.play(Sfx::MenuSelect);

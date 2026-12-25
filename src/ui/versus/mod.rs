@@ -14,8 +14,7 @@ pub use prompt::Address;
 use super::console::Console;
 use crate::audio::Sfx;
 use crate::net::NetError;
-use crate::render::{Panel, text};
-use crate::terminal::{Frame, Terminal};
+use crate::render::{Panel, Screen, text};
 
 /// How long to wait for a key before looking at the network again.
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
@@ -36,15 +35,27 @@ pub fn run(console: &mut Console, address: &mut Address) -> io::Result<()> {
         Back,
     }
 
-    let menu = Panel::new("VERSUS")
-        .item(Item::Host, "Host Game")
-        .item(Item::Join, "Join Game")
-        .blank()
-        .item(Item::Back, "Back")
-        .menu_keys("Esc Back");
     let mut cursor = Item::Host;
     loop {
-        let item = console.choose(&menu, &mut cursor, Item::Back)?;
+        let about = match cursor {
+            Item::Host => "Wait for a player",
+            Item::Join => "Go to a host",
+            Item::Back => "",
+        };
+        let menu = Panel::new("VERSUS")
+            .item(Item::Host, "Host")
+            .beside(Item::Join, "Join")
+            .blank()
+            .text(about)
+            .blank()
+            .item(Item::Back, "Back")
+            .menu_keys("Esc Back");
+        // Moving the cursor changes the explanation, so `choose` would not do.
+        let item = match console.poll(Screen::Versus, &menu, &mut cursor, None)? {
+            Some((KeyCode::Enter, item)) => item,
+            Some((KeyCode::Esc, _)) => Item::Back,
+            _ => continue,
+        };
         if item == Item::Back {
             console.audio.play(Sfx::MenuBack);
             return Ok(());
@@ -83,17 +94,17 @@ impl From<NetError> for Failure {
 
 /// Shows a screen until `attempt` returns something, `timeout` has passed or the player presses Esc.
 fn wait_for<T>(
-    terminal: &mut Terminal,
-    paint: impl Fn(&mut Frame),
+    console: &mut Console,
+    screen: &Screen,
     timeout: Duration,
     mut attempt: impl FnMut() -> Result<Option<T>, NetError>,
 ) -> Result<T, Failure> {
     let start = Instant::now();
     loop {
         // What fits onto the screen can change with every turn, because the window can.
-        terminal.draw(&paint)?;
+        console.show(screen)?;
         // This comes first, or a peer that never stops talking could lock the player in.
-        if let Some(key) = terminal.poll_key(POLL_INTERVAL)? {
+        if let Some(key) = console.terminal.poll_key(POLL_INTERVAL)? {
             if key.code == KeyCode::Esc {
                 return Err(Failure::Cancelled);
             }

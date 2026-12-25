@@ -1,0 +1,238 @@
+//! What has to be sent to get from one frame to the next.
+
+use std::fmt::Write as _;
+use std::ops::Range;
+
+use crossterm::Command;
+use crossterm::style::{Attribute, Color, SetAttribute, SetBackgroundColor, SetForegroundColor};
+
+use super::color::Palette;
+use super::frame::{Cell, Frame};
+
+/// How many unchanged cells between two changed ones are sent again. Moving the cursor past them
+/// would take about as many characters.
+const MAX_REPEATED: usize = 8;
+
+/// Writes cells and control sequences, and keeps track of what the terminal has been told.
+struct Pen<'a> {
+    output: &'a mut String,
+    /// Not there if everything has to do without colours.
+    palette: Option<&'a mut Palette>,
+    color: Color,
+    background: Color,
+    is_bold: bool,
+    is_reversed: bool,
+}
+
+impl Pen<'_> {
+    /// The carriage return is for GNU screen. With an Asian locale, it takes the characters of boxes
+    /// and blocks for wider than they are, and then moves the cursor from the wrong column.
+    fn move_to(&mut self, row: usize, column: usize) {
+        write!(self.output, "\r\x1b[{};{}H", row + 1, column + 1)
+            .expect("strings can be written to");
+    }
+
+    fn set_color(&mut self, color: Color) {
+        let Some(palette) = &mut self.palette else {
+            return;
+        };
+        let color = palette.translate(color);
+        if self.color != color {
+            self.color = color;
+            self.send(SetForegroundColor(color));
+        }
+    }
+
+    fn set_background(&mut self, color: Color) {
+        let Some(palette) = &mut self.palette else {
+            // Whatever has a background of its own has to stand out in another way.
+            self.set_reversed(color != Color::Reset);
+            return;
+        };
+        let color = palette.translate(color);
+        if self.background != color {
+            self.background = color;
+            self.send(SetBackgroundColor(color));
+        }
+    }
+
+    fn set_bold(&mut self, is_bold: bool) {
+        if self.is_bold != is_bold {
+            self.is_bold = is_bold;
+            let [on, off] = [Attribute::Bold, Attribute::NormalIntensity];
+            self.send(SetAttribute(if is_bold { on } else { off }));
+        }
+    }
+
+    fn set_reversed(&mut self, is_reversed: bool) {
+        if self.is_reversed != is_reversed {
+            self.is_reversed = is_reversed;
+            let [on, off] = [Attribute::Reverse, Attribute::NoReverse];
+            self.send(SetAttribute(if is_reversed { on } else { off }));
+        }
+    }
+
+    fn send(&mut self, command: impl Command) {
+        command
+            .write_ansi(self.output)
+            .expect("strings can be written to");
+    }
+
+    fn put(&mut self, cells: &[Cell]) {
+        for cell in cells {
+            // Spaces look the same in every colour.
+            if cell.symbol != ' ' {
+                self.set_color(cell.color);
+                self.set_bold(cell.is_bold);
+            }
+            self.set_background(cell.background);
+            self.output.push(cell.symbol);
+        }
+    }
+
+    fn erase_rest_of_row(&mut self) {
+        self.set_background(Color::Reset);
+        self.output.push_str("\x1b[K");
+    }
+}
+
+/// Appends what makes a window that shows `old` show `new`. Both are equally large. Without a palette,
+/// there are no colours.
+pub fn update(old: &Frame, new: &Frame, palette: Option<&mut Palette>, output: &mut String) {
+    let mut pen = Pen {
+        output,
+        palette,
+        color: Color::Reset,
+        background: Color::Reset,
+        is_bold: false,
+        is_reversed: false,
+    };
+    for (row, (old, new)) in old.rows().zip(new.rows()).enumerate() {
+        if old == new {
+            continue;
+        }
+        if old.iter().chain(new).all(Cell::is_plain) {
+            update_plain_row(row, old, new, &mut pen);
+            continue;
+        }
+        for changed in changes(old, new) {
+            pen.move_to(row, changed.start);
+            pen.put(&new[changed]);
+        }
+    }
+    pen.set_color(Color::Reset);
+    pen.set_background(Color::Reset);
+    pen.set_bold(false);
+}
+
+/// Sends the whole row, from the first character in either version of it. That way it stays readable
+/// where characters are wider than expected.
+fn update_plain_row(row: usize, old: &[Cell], new: &[Cell], pen: &mut Pen) {
+    let is_visible = |cell: &Cell| cell.symbol != ' ';
+    let start = |row: &[Cell]| row.iter().position(is_visible).unwrap_or(row.len());
+    let end = |row: &[Cell]| row.iter().rposition(is_visible).map_or(0, |last| last + 1);
+    let start = start(old).min(start(new));
+    pen.move_to(row, start);
+    pen.put(&new[start..end(new).max(start)]);
+    if end(old) > end(new) {
+        pen.erase_rest_of_row();
+    }
+}
+
+/// The parts of a row that have to be sent.
+fn changes(old: &[Cell], new: &[Cell]) -> Vec<Range<usize>> {
+    let mut changes: Vec<Range<usize>> = Vec::new();
+    for column in (0..new.len()).filter(|&column| old[column] != new[column]) {
+        match changes.last_mut() {
+            Some(last) if column - last.end <= MAX_REPEATED => last.end = column + 1,
+            _ => changes.push(column..column + 1),
+        }
+    }
+    changes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A frame of ten columns. In the texts, digits stand for blanks with a background of this colour,
+    /// capital letters are red, and exclamation marks are bold.
+    fn frame(rows: &[&str]) -> Frame {
+        let mut frame = Frame::new((10, rows.len()));
+        for (row, text) in rows.iter().enumerate() {
+            for (column, symbol) in text.chars().enumerate() {
+                let cell = frame.cell_mut(row, column).unwrap();
+                match symbol.to_digit(10) {
+                    Some(color) => cell.background = Color::AnsiValue(color as u8),
+                    None => cell.symbol = symbol,
+                }
+                if symbol.is_uppercase() {
+                    cell.color = Color::AnsiValue(1);
+                }
+                cell.is_bold = symbol == '!';
+            }
+        }
+        frame
+    }
+
+    fn sent_with(palette: Option<&mut Palette>, old: &[&str], new: &[&str]) -> String {
+        let mut output = String::new();
+        update(&frame(old), &frame(new), palette, &mut output);
+        output
+    }
+
+    fn sent(old: &[&str], new: &[&str]) -> String {
+        sent_with(Some(&mut Palette::new(true)), old, new)
+    }
+
+    #[test]
+    fn only_rows_that_differ_are_sent() {
+        assert_eq!(sent(&["a", "c"], &["a", "c"]), "");
+        assert_eq!(sent(&["", ""], &["  a", "c"]), "\r\x1b[1;3Ha\r\x1b[2;1Hc");
+        assert_eq!(sent(&["a", "a c"], &["a", "axc"]), "\r\x1b[2;1Haxc");
+    }
+
+    #[test]
+    fn nothing_is_left_of_a_longer_row() {
+        assert_eq!(sent(&["abc"], &["a"]), "\r\x1b[1;1Ha\x1b[K");
+        assert_eq!(sent(&["abc"], &["  c"]), "\r\x1b[1;1H  c");
+        assert_eq!(sent(&["  a"], &[""]), "\r\x1b[1;3H\x1b[K");
+        assert_eq!(sent(&[" a"], &["      a"]), "\r\x1b[1;2H     a");
+    }
+
+    #[test]
+    fn colours_are_sent_when_they_change() {
+        // Spaces look the same in every colour. In the end, everything is back to normal.
+        assert_eq!(
+            sent(&["", ""], &["aB C", "Da"]),
+            "\r\x1b[1;1Ha\x1b[38;5;1mB C\r\x1b[2;1HD\x1b[39ma"
+        );
+        assert_eq!(sent(&["ab"], &["1b"]), "\r\x1b[1;1H\x1b[48;5;1m \x1b[49m");
+        assert_eq!(
+            sent(&["4"], &["14A"]),
+            "\r\x1b[1;1H\x1b[48;5;1m \x1b[48;5;4m \x1b[38;5;1m\x1b[49mA\x1b[39m"
+        );
+        assert_eq!(
+            sent(&[""], &["!a!"]),
+            "\r\x1b[1;1H\x1b[1m!\x1b[22ma\x1b[1m!\x1b[22m"
+        );
+    }
+
+    #[test]
+    fn without_colours_backgrounds_are_reversed() {
+        assert_eq!(
+            sent_with(None, &["", ""], &["A1b", "2"]),
+            "\r\x1b[1;1HA\x1b[7m \x1b[27mb\r\x1b[2;1H\x1b[7m \x1b[27m"
+        );
+    }
+
+    #[test]
+    fn parts_that_are_far_from_each_other_are_sent_separately() {
+        let blank = [Cell::BLANK; 30];
+        let mut row = blank;
+        for column in [2, 3, 5, 20, 29] {
+            row[column].symbol = 'x';
+        }
+        assert_eq!(changes(&blank, &row), [2..6, 20..30]);
+    }
+}

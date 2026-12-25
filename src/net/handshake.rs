@@ -42,14 +42,6 @@ impl Handshake {
 
     /// Returns the settings to play with once both sides are ready.
     pub fn poll(&mut self) -> Result<Option<Settings>, NetError> {
-        self.advance().map_err(|error| match error {
-            // Releases before 0.6.2 greet with the same version, but have other settings.
-            NetError::InvalidMessage if self.greeted => NetError::PeerOutdated,
-            error => error,
-        })
-    }
-
-    fn advance(&mut self) -> Result<Option<Settings>, NetError> {
         while let Some(message) = self.conn.try_recv()? {
             match (message, self.settings) {
                 (NetMessage::Hello { version }, settings) if !self.greeted => {
@@ -108,15 +100,16 @@ mod tests {
 
     #[test]
     fn anything_unexpected_ends_it() {
-        let hello = r#"{"Hello":{"version":1}}"#;
+        let hello = r#"{"Hello":{"version":2}}"#;
         for (messages, error) in [
             (&[r#"{"Hello":{"version":9}}"#][..], NetError::Outdated),
-            (&[r#"{"Hello":{"version":0}}"#], NetError::PeerOutdated),
+            // Releases up to 0.8.0.
+            (&[r#"{"Hello":{"version":1}}"#], NetError::PeerOutdated),
             (&[r#""Ready""#], NetError::InvalidMessage),
-            (&[hello, hello], NetError::PeerOutdated),
+            (&[hello, hello], NetError::InvalidMessage),
             (
-                &[hello, r#"{"LobbySettings":{"srs_enabled":true}}"#],
-                NetError::PeerOutdated,
+                &[hello, r#"{"LobbySettings":{"level":true}}"#],
+                NetError::InvalidMessage,
             ),
             (&[hello, r#""Disconnect""#], NetError::Disconnected),
         ] {

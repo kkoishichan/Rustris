@@ -7,7 +7,8 @@ use crate::audio::Sfx;
 use crate::game::{Action, Event, Game, Lock, Settings, Spin};
 use crate::terminal::{Key, MAX_REPEAT_INTERVAL, MAX_REPEAT_INTERVAL_WITH_RELEASES};
 
-/// How long the game waits for the player after a pause, during which the board was out of sight.
+/// How long the game waits for the player before it starts, and after a pause, during which the board
+/// was out of sight.
 const READY_TIME: Duration = Duration::from_secs(1);
 
 /// The most important keys during a game, where Esc does what `esc` says.
@@ -39,6 +40,7 @@ pub struct Session {
 }
 
 impl Session {
+    /// Starts a game at once.
     pub fn start(game: Game) -> Self {
         Self {
             game,
@@ -47,6 +49,24 @@ impl Session {
             resumed: Duration::ZERO,
             last_drop: None,
         }
+    }
+
+    /// Lets a game start with the first key, or after a moment.
+    pub fn prepare(game: Game) -> Self {
+        Self {
+            started: Instant::now() + READY_TIME,
+            ..Self::start(game)
+        }
+    }
+
+    /// When the game goes on, if it has not yet.
+    fn ready_at(&self) -> Instant {
+        self.started + self.resumed
+    }
+
+    /// Whether the clock stands still until the player is ready.
+    pub fn is_waiting(&self) -> bool {
+        self.ready_at() > Instant::now()
     }
 
     /// Game time, which stands still during a pause.
@@ -125,7 +145,12 @@ impl Session {
     /// How long nothing happens unless a key is pressed. `None` once the game is over.
     pub fn idle_time(&self) -> Option<Duration> {
         let due = self.started + self.game.next_deadline()?;
-        Some(due.saturating_duration_since(Instant::now()))
+        let next = if self.is_waiting() {
+            self.ready_at()
+        } else {
+            due
+        };
+        Some(next.saturating_duration_since(Instant::now()))
     }
 }
 
@@ -237,17 +262,31 @@ mod tests {
         let at = session.now();
         std::thread::sleep(moment);
         assert_eq!(session.now(), at);
-        // Then it waits for the player. The next row is due 400 ms later.
+        // Then it waits for the player.
         session.resume();
         session.started -= moment;
         assert_eq!(session.now(), at);
+        assert!(session.is_waiting());
         let idle = session.idle_time().unwrap();
-        assert!(
-            (READY_TIME..READY_TIME + 20 * moment).contains(&idle),
-            "{idle:?}"
-        );
+        assert!(idle > Duration::ZERO && idle < READY_TIME, "{idle:?}");
         session.started -= READY_TIME;
+        assert!(!session.is_waiting());
         assert!(session.now() > at);
+    }
+
+    #[test]
+    fn a_game_starts_when_the_player_is_ready() {
+        let game = || Game::new(GameMode::Sprint, &Settings::default());
+        let mut session = Session::prepare(game());
+        assert!(session.is_waiting());
+        assert_eq!(session.now(), Duration::ZERO);
+        assert_eq!(
+            session.react(key(KeyCode::Left, false), false),
+            [Event::Moved]
+        );
+        assert!(!session.is_waiting());
+        // The other player does not wait.
+        assert!(!Session::start(game()).is_waiting());
     }
 
     fn session() -> Session {
@@ -277,12 +316,12 @@ mod tests {
         session.resume();
         // This one has no meaning.
         assert_eq!(session.react(key(KeyCode::Char('q'), false), false), []);
-        assert!(session.idle_time().unwrap() > Duration::from_millis(1500));
+        assert!(session.is_waiting());
         assert_eq!(
             session.react(key(KeyCode::Left, false), false),
             [Event::Moved]
         );
-        assert!(session.idle_time().unwrap() <= Duration::from_secs(1));
+        assert!(!session.is_waiting());
     }
 
     #[test]

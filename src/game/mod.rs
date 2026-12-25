@@ -4,6 +4,7 @@
 mod board;
 mod control;
 mod garbage;
+mod history;
 mod movement;
 mod piece;
 mod scoring;
@@ -20,11 +21,13 @@ use std::time::Duration;
 use board::Board;
 use control::{Buffered, HeldKeys};
 use garbage::GarbageQueue;
+use history::History;
 use movement::{LastMove, LockTimer};
 use piece::{Bag, Piece};
 
 pub use control::Action;
 pub use garbage::GarbageAttack;
+pub use history::HardDrop;
 pub use piece::{
     BOARD_WIDTH, BUFFER_HEIGHT, EMPTY, GARBAGE_CELL, KIND_COUNT, PIECE_STATES, VISIBLE_HEIGHT,
 };
@@ -33,8 +36,6 @@ pub use settings::{Handling, Setting, Settings};
 pub use snapshot::{BoardSnapshot, Queue};
 pub use types::{Event, GameMode, Lock, Phase};
 
-/// Steps of the line clear animation.
-const FLASH_STEPS: u32 = 3;
 const GARBAGE_ROW_TIME: Duration = Duration::from_millis(40);
 /// For how long drops that lock a piece are ignored after a lock delay has run out. They were meant
 /// for that piece, not for the next, which may be there already.
@@ -72,8 +73,7 @@ pub struct Game {
     /// Consecutive pieces that cleared lines.
     streak: u32,
     back_to_back: bool,
-    /// The latest line clear or T-spin and when it happened.
-    last_action: Option<(ClearAction, Duration)>,
+    history: History,
     /// Garbage waiting for the next piece that locks without clearing a line.
     incoming: GarbageQueue,
 }
@@ -116,7 +116,7 @@ impl Game {
             drops_from: Duration::ZERO,
             streak: 0,
             back_to_back: false,
-            last_action: None,
+            history: History::default(),
             incoming: GarbageQueue::default(),
         }
     }
@@ -191,10 +191,7 @@ impl Game {
             .into_iter()
             .flatten()
             .fold(self.next_fall(), Duration::min),
-            // Every flash is a reason to draw. `step` only gets to run after the last one.
-            Phase::Clearing { since, .. } => {
-                *since + self.flash_time() * (self.flash_step(*since) + 1).min(FLASH_STEPS)
-            }
+            Phase::Clearing { since, .. } => *since + ms(self.settings.clear_delay_ms),
             Phase::Rising { risen, since, .. } => *since + GARBAGE_ROW_TIME * (*risen as u32 + 1),
             Phase::Entry { since } => *since + ms(self.settings.entry_delay_ms),
             Phase::Over => return None,
@@ -209,24 +206,18 @@ impl Game {
         }
     }
 
-    /// How long each step of the line clear animation lasts.
-    fn flash_time(&self) -> Duration {
-        ms(self.settings.clear_delay_ms) / FLASH_STEPS
-    }
-
-    fn flash_step(&self, since: Duration) -> u32 {
-        (self.time.saturating_sub(since).as_nanos() / self.flash_time().as_nanos()) as u32
-    }
-
-    /// Rows being cleared and the animation step (0-2) they are in.
-    pub fn flashing_rows(&self) -> Option<(&[usize], u32)> {
-        match &self.phase {
-            Phase::Clearing { rows, since } => Some((rows, self.flash_step(*since))),
-            _ => None,
-        }
+    /// Full rows that are about to go, and how much of the time until then has passed, from 0 to 1.
+    pub fn clearing(&self) -> Option<(&[usize], f32)> {
+        let Phase::Clearing { rows, since } = &self.phase else {
+            return None;
+        };
+        let passed = self.time.saturating_sub(*since);
+        let delay = ms(self.settings.clear_delay_ms);
+        Some((rows, passed.div_duration_f32(delay).min(1.0)))
     }
 
     pub fn receive_attack(&mut self, attack: GarbageAttack) {
+        self.history.attack = Some((attack.lines, self.time));
         self.incoming.push(attack);
     }
 
@@ -264,12 +255,5 @@ impl Game {
 
     pub fn time_remaining(&self) -> Option<Duration> {
         Some(self.time_limit()?.saturating_sub(self.time))
-    }
-
-    /// The last action, for as long as it is worth showing.
-    pub fn recent_action(&self) -> Option<&ClearAction> {
-        const SHOWN_FOR: Duration = Duration::from_secs(3);
-        let (action, at) = self.last_action.as_ref()?;
-        (self.time.saturating_sub(*at) < SHOWN_FOR).then_some(action)
     }
 }

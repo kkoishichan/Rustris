@@ -1,24 +1,29 @@
 //! Owns the terminal while the game runs: raw mode, keyboard, and drawing that only touches what
 //! has changed.
 
+mod color;
 mod events;
 mod frame;
 mod keyboard;
+mod output;
 #[cfg(unix)]
 mod signals;
 #[cfg(unix)]
 mod stderr;
 
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::io::{self, Write as _};
+use std::mem;
 use std::panic;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use crossterm::style::{self, Colored};
 use crossterm::{cursor, execute, terminal};
 
+use color::Palette;
 use events::Events;
 use keyboard::Keyboard;
 
@@ -28,6 +33,9 @@ pub use keyboard::{Key, MAX_REPEAT_INTERVAL, MAX_REPEAT_INTERVAL_WITH_RELEASES};
 /// How often to look whether the window has a new size. crossterm overlooks the news if something else
 /// arrives from the terminal at the same moment.
 const SIZE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Columns and rows of a window that does not tell its size.
+const USUAL_SIZE: (usize, usize) = (80, 30);
 
 /// How long to wait for the release of Ctrl+C.
 const MAX_RELEASE_WAIT: Duration = Duration::from_millis(300);
@@ -58,17 +66,20 @@ pub fn is_quit(error: &io::Error) -> bool {
 
 pub struct Terminal {
     events: Events,
-    /// Columns and rows, or zeros if they are unknown.
+    /// Columns and rows of the window.
     size: (usize, usize),
     size_checked: Instant,
-    /// The frame being drawn.
+    /// What the window shows, since when, and room for what comes next.
+    shown: Frame,
+    shown_at: Instant,
     frame: Frame,
-    /// The lines the terminal currently shows, and the position of the first one.
-    shown: Vec<String>,
-    origin: (usize, usize),
-    /// Set when the contents of the terminal are unknown and everything has to be redrawn.
+    /// Set when the contents of the window are not known, so that everything has to be redrawn.
     stale: bool,
     output: String,
+    palette: Palette,
+    /// Whether the environment allows for colours, and whether what the window shows has any.
+    allows_colors: bool,
+    has_colors: bool,
     keyboard: Keyboard,
     focused: bool,
     has_mouse: bool,
@@ -90,6 +101,9 @@ impl Terminal {
             restore(&mut goodbye)?;
             signals::say_before_the_end(goodbye);
         }
+        // crossterm would leave out every colour, but some frames cannot do without.
+        let allows_colors = !Colored::ansi_color_disabled();
+        style::force_color_output(true);
         execute!(
             io::stdout(),
             terminal::EnterAlternateScreen,
@@ -108,13 +122,16 @@ impl Terminal {
         }
         let mut terminal = Self {
             events: Events::start(),
-            size: (0, 0),
+            size: USUAL_SIZE,
             size_checked: Instant::now(),
+            shown: Frame::default(),
+            shown_at: Instant::now(),
             frame: Frame::default(),
-            shown: Vec::new(),
-            origin: (0, 0),
             stale: true,
             output: String::new(),
+            palette: Palette::of_terminal(),
+            allows_colors,
+            has_colors: allows_colors,
             keyboard: Keyboard::default(),
             focused: true,
             has_mouse: false,
@@ -125,37 +142,33 @@ impl Terminal {
 
     fn update_size(&mut self) {
         self.size_checked = Instant::now();
-        if let Ok((cols, rows)) = terminal::size() {
+        // Some terminals do not know their size and report zeros.
+        if let Ok((cols @ 1.., rows @ 1..)) = terminal::size() {
             let size = (cols.into(), rows.into());
             self.stale |= size != self.size;
             self.size = size;
-            self.frame.max_width = size.0;
         }
     }
 
-    /// Draws a screen.
+    /// Draws a screen, sending only what differs from what the window shows already.
     pub fn draw(&mut self, paint: impl FnOnce(&mut Frame)) -> io::Result<()> {
-        self.frame.clear();
+        self.frame.clear(self.size);
         paint(&mut self.frame);
-        self.refresh()
-    }
-
-    /// Brings the terminal in line with the frame, sending only the lines that differ.
-    fn refresh(&mut self) -> io::Result<()> {
+        if let Some(notice) = too_small(self.frame.min_size, self.size) {
+            self.frame.show_only(&notice);
+        }
+        let has_colors = self.allows_colors || self.frame.needs_colors;
+        self.stale |= has_colors != self.has_colors;
+        self.has_colors = has_colors;
         self.output.clear();
-        let notice = too_small(&self.frame, self.size);
-        let frame = notice.as_ref().unwrap_or(&self.frame);
-        let hidden = hidden_lines(frame, self.size.1);
-        let origin = (frame.left(), top(frame, hidden, self.size.1));
-        if self.stale || origin != self.origin {
+        if self.stale {
             self.stale = false;
-            self.origin = origin;
-            self.shown.clear();
+            self.shown.clear(self.size);
             self.output.push_str("\x1b[2J");
         }
         // Windows sends other keys for the wheel if a program asks for the mouse in this way.
-        if cfg!(unix) && frame.captures_mouse != self.has_mouse {
-            self.has_mouse = frame.captures_mouse;
+        if cfg!(unix) && self.frame.captures_mouse != self.has_mouse {
+            self.has_mouse = self.frame.captures_mouse;
             if self.has_mouse {
                 self.output.push_str(CAPTURE_MOUSE);
                 self.keyboard.release_arrows();
@@ -163,15 +176,18 @@ impl Terminal {
                 self.output.push_str(RELEASE_MOUSE);
             }
         }
-        let lines = frame.lines().skip(hidden);
-        update_lines(&mut self.shown, lines, origin, &mut self.output);
-        if self.output.is_empty() {
-            return Ok(());
+        let palette = has_colors.then_some(&mut self.palette);
+        output::update(&self.shown, &self.frame, palette, &mut self.output);
+        mem::swap(&mut self.shown, &mut self.frame);
+        if !self.output.is_empty() {
+            // Terminals that know synchronized updates (mode 2026) show the frame all at once.
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(format!("\x1b[?2026h{}\x1b[?2026l", self.output).as_bytes())?;
+            stdout.flush()?;
         }
-        // Terminals that know synchronized updates (mode 2026) show the frame all at once.
-        let mut stdout = io::stdout().lock();
-        stdout.write_all(format!("\x1b[?2026h{}\x1b[?2026l", self.output).as_bytes())?;
-        stdout.flush()
+        // Not earlier, or a slow terminal would have to take one frame right after the other.
+        self.shown_at = Instant::now();
+        Ok(())
     }
 
     /// Waits for news, but not longer than `timeout` if there is one. A new size of the window may come
@@ -195,10 +211,14 @@ impl Terminal {
     }
 
     /// Waits for a key press, but not longer than `timeout` if there is one. `None` can also mean
-    /// that something else came up, such as the release of a key.
+    /// that something else came up, such as the release of a key, or that the screen has to be drawn
+    /// again.
     pub fn poll_key(&mut self, timeout: impl Into<Option<Duration>>) -> io::Result<Option<Key>> {
+        let lasts = self.shown.lasts;
+        let next_frame = lasts.map(|time| time.saturating_sub(self.shown_at.elapsed()));
+        let timeout = [timeout.into(), next_frame].into_iter().flatten().min();
         let mut key = None;
-        match self.next_event(timeout.into())? {
+        match self.next_event(timeout)? {
             Some(Event::Key(event)) => {
                 self.focused = true;
                 key = self.keyboard.read(&event, Instant::now());
@@ -232,9 +252,6 @@ impl Terminal {
             }
             _ => {}
         }
-        if self.stale {
-            self.refresh()?;
-        }
         Ok(key)
     }
 
@@ -264,7 +281,7 @@ impl Terminal {
     /// Whether the player can see the frame and type here. Terminals that cannot tell whether they
     /// have the keyboard are assumed to have it.
     pub fn is_usable(&self) -> bool {
-        self.focused && too_small(&self.frame, self.size).is_none()
+        self.focused && too_small(self.shown.min_size, self.size).is_none()
     }
 
     /// Whether a key is being held. Always `false` in terminals that cannot tell.
@@ -284,69 +301,14 @@ impl Drop for Terminal {
     }
 }
 
-/// How many lines at the top of a frame to leave out: all of its header or nothing. The number of
-/// `rows` is 0 if it is unknown.
-fn hidden_lines(frame: &Frame, rows: usize) -> usize {
-    if (1..frame.line_count()).contains(&rows) {
-        frame.header
+/// What to show instead of a frame that would be of no use in a window of this size.
+fn too_small((min_cols, min_rows): (usize, usize), (cols, rows): (usize, usize)) -> Option<String> {
+    if rows < min_rows {
+        Some(format!("Window too small: {rows} of {min_rows} rows"))
+    } else if cols < min_cols {
+        Some(format!("Window too narrow: {cols} of {min_cols}"))
     } else {
-        0
-    }
-}
-
-/// What to show instead of a frame that would be of no use. Either size is 0 if it is unknown.
-fn too_small(frame: &Frame, (cols, rows): (usize, usize)) -> Option<Frame> {
-    let (min_cols, min_rows) = (frame.min_width, frame.line_count() - frame.header);
-    let text = if (1..min_rows).contains(&rows) {
-        format!("Window too small: {rows} of {min_rows} rows")
-    } else if (1..min_cols).contains(&cols) {
-        format!("Window too narrow: {cols} of {min_cols}")
-    } else {
-        return None;
-    };
-    let mut notice = Frame::default();
-    (notice.center, notice.width) = (text.len() / 2, text.len());
-    notice.max_width = cols;
-    notice.put(&text);
-    notice.end_line();
-    Some(notice)
-}
-
-/// The row at which a frame begins, so that what is visible of it is centred if there is enough room.
-fn top(frame: &Frame, hidden: usize, rows: usize) -> usize {
-    rows.saturating_sub(frame.line_count() - hidden) / 2
-}
-
-/// Brings `shown` in line with `lines` and appends what has to be sent for that to `output`.
-///
-/// Each change begins with a carriage return: with an Asian locale, GNU screen takes the characters of
-/// boxes and blocks for wider than they are, and then moves the cursor from the wrong column.
-fn update_lines<'a>(
-    shown: &mut Vec<String>,
-    lines: impl Iterator<Item = &'a str>,
-    (left, top): (usize, usize),
-    output: &mut String,
-) {
-    let left = left + 1;
-    let mut count = 0;
-    for line in lines {
-        let row = top + count + 1;
-        match shown.get_mut(count) {
-            Some(old) if old == line => {}
-            old => {
-                write!(output, "\r\x1b[{row};{left}H{line}").expect("strings can be written to");
-                match old {
-                    Some(old) => line.clone_into(old),
-                    None => shown.push(line.to_string()),
-                }
-            }
-        }
-        count += 1;
-    }
-    if shown.len() > count {
-        shown.truncate(count);
-        let row = top + count + 1;
-        write!(output, "\r\x1b[{row};1H\x1b[J").expect("strings can be written to");
+        None
     }
 }
 
@@ -400,86 +362,15 @@ fn restore_on_panic() {
 mod tests {
     use super::*;
 
-    fn update(shown: &mut Vec<String>, lines: &[&str]) -> String {
-        let mut output = String::new();
-        update_lines(shown, lines.iter().copied(), (4, 2), &mut output);
-        assert_eq!(shown, lines);
-        output
-    }
-
     #[test]
-    fn only_lines_that_differ_are_sent() {
-        let mut shown = Vec::new();
-        assert_eq!(
-            update(&mut shown, &["a", "b", "c"]),
-            "\r\x1b[3;5Ha\r\x1b[4;5Hb\r\x1b[5;5Hc"
-        );
-        assert_eq!(update(&mut shown, &["a", "b", "c"]), "");
-        assert_eq!(update(&mut shown, &["a", "x", "c"]), "\r\x1b[4;5Hx");
-        // What is no longer needed gets erased.
-        assert_eq!(update(&mut shown, &["a"]), "\r\x1b[4;1H\x1b[J");
-    }
-
-    /// A frame of 30 lines, 7 of which are not that important.
-    fn frame() -> Frame {
-        let mut frame = Frame::default();
-        (frame.center, frame.width, frame.header) = (20, 50, 7);
-        frame.min_width = 30;
-        for _ in 0..30 {
-            frame.end_line();
-        }
-        frame
-    }
-
-    #[test]
-    fn frames_are_centred_if_there_is_room() {
-        let mut frame = frame();
-        for (cols, left) in [
-            (100, 30),
-            // Too narrow to centre: all of it stays visible.
-            (60, 10),
-            (50, 0),
-            (10, 0),
-            // The size is unknown.
-            (0, 0),
-        ] {
-            frame.max_width = cols;
-            assert_eq!(frame.left(), left, "{cols} columns");
-        }
-        // Without its header, the frame has 23 lines.
-        for (rows, hidden, expected) in [(40, 0, 5), (30, 0, 0), (5, 0, 0), (0, 0, 0), (27, 7, 2)] {
-            assert_eq!(top(&frame, hidden, rows), expected, "{rows} rows");
-        }
-    }
-
-    #[test]
-    fn small_terminals_show_no_header_or_nothing_but_a_notice() {
-        // An unknown number of rows is taken for enough.
-        for (rows, hidden, fits) in [
-            (0, 0, true),
-            (31, 0, true),
-            (30, 0, true),
-            (29, 7, true),
-            (23, 7, true),
-            (22, 7, false),
-            (1, 7, false),
-        ] {
-            assert_eq!(hidden_lines(&frame(), rows), hidden, "{rows} rows");
-            let notice = too_small(&frame(), (80, rows));
-            assert_eq!(notice.is_none(), fits, "{rows} rows");
-        }
-        for (cols, fits) in [(0, true), (30, true), (29, false), (1, false)] {
-            let notice = too_small(&frame(), (cols, 40));
-            assert_eq!(notice.is_none(), fits, "{cols} columns");
-        }
+    fn windows_that_are_too_small_say_so() {
         for (size, text) in [
-            ((80, 12), "Window too small: 12 of 23 rows"),
-            ((29, 40), "Window too narrow: 29 of 30"),
+            ((80, 30), None),
+            ((30, 23), None),
+            ((80, 22), Some("Window too small: 22 of 23 rows")),
+            ((29, 40), Some("Window too narrow: 29 of 30")),
         ] {
-            let notice = too_small(&frame(), size).unwrap();
-            assert!(notice.lines().eq([format!("{text}\x1b[K")]));
-            // The notice itself is shown in any case.
-            assert_eq!(hidden_lines(&notice, size.1), 0);
+            assert_eq!(too_small((30, 23), size).as_deref(), text);
         }
     }
 

@@ -1,7 +1,8 @@
 use std::io;
 
 use super::console::Console;
-use crate::render::Panel;
+use crate::audio::Sfx;
+use crate::render::{Panel, Screen};
 
 const KEYS: [(&str, &str); 8] = [
     ("← →", "Move"),
@@ -14,12 +15,13 @@ const KEYS: [(&str, &str); 8] = [
     ("Ctrl+C", "Quit"),
 ];
 
+/// Players who want to meet should have the same one.
+const VERSION: &str = concat!("Rustris ", env!("CARGO_PKG_VERSION"));
+
 pub fn run(console: &mut Console) -> io::Result<()> {
-    let mut page = Panel::new("CONTROLS");
-    for (key, action) in KEYS {
-        page = page.pair(key, action);
-    }
-    // Players who want to meet should have the same one.
-    let version = concat!("Rustris ", env!("CARGO_PKG_VERSION"));
-    console.read(page.blank().muted(version))
+    let page = Panel::new("").item((), "Back");
+    let screen = |_| Screen::Controls(&KEYS, VERSION);
+    console.choose(screen, &page, &mut (), ())?;
+    console.audio.play(Sfx::MenuBack);
+    Ok(())
 }

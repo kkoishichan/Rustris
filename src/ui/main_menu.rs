@@ -1,5 +1,4 @@
 use std::io;
-use std::time::Duration;
 
 use crossterm::event::KeyCode;
 
@@ -7,16 +6,14 @@ use super::console::Console;
 use super::{help, settings, solo, versus};
 use crate::audio::{Audio, Sfx};
 use crate::game::{GameMode, Settings};
-use crate::render::{Panel, text};
-use crate::storage::{
-    MAX_RECORDS, RANKED_MODES, Records, ScoreRecord, is_ranked, is_ranked_by_time,
-};
+use crate::render::{MainMenu, Panel, Screen, text};
+use crate::storage::{RANKED_MODES, Records, is_ranked};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
-    Start,
-    Settings,
+    Play,
     Records,
+    Settings,
     Help,
     Quit,
 }
@@ -24,34 +21,48 @@ enum Item {
 pub fn run(console: &mut Console) -> io::Result<()> {
     let mut records = Records::load();
     let mut mode = GameMode::Marathon;
-    let mut cursor = Item::Start;
+    let mut cursor = Item::Play;
     let mut address = None;
     loop {
+        let keys = match cursor {
+            Item::Play => "←→ Mode   ↓ More   Enter Play",
+            _ => "←→ Select   ↑ Play   Enter Confirm",
+        };
         let menu = Panel::new("MAIN MENU")
-            .text(&text::mode_choice(mode))
-            .muted(&text::objective(mode, &console.settings))
-            .blank()
-            .item(Item::Start, "Start")
-            .item(Item::Settings, "Settings")
+            .item(Item::Play, text::mode(mode))
             .item(Item::Records, "Records")
-            .item(Item::Help, "Help")
-            .item(Item::Quit, "Quit")
-            .blank()
-            .muted(&best_result(&records, mode, &console.settings));
-        let menu = if console.can_save() {
-            menu
+            .beside(Item::Settings, "Settings")
+            .beside(Item::Help, "Help")
+            .beside(Item::Quit, "Quit")
+            .keys(keys);
+        let settings = console.settings;
+        let objective = text::objective(mode, &settings);
+        let best = best_result(&records, mode, &settings);
+        let alert = if console.can_save() {
+            ""
         } else {
-            menu.alert("Settings not saved")
-        }
-        .keys("↑↓ Select   ←→ Mode   Enter Confirm");
-        let item = match console.ask(&menu, &mut cursor)? {
-            (KeyCode::Enter, item) => item,
+            "Settings not saved"
+        };
+        let screen = |menu| {
+            let about = MainMenu {
+                mode,
+                level: settings.level,
+                objective: &objective,
+                best: &best,
+                alert,
+            };
+            Screen::Main(about, menu)
+        };
+        // Moving the cursor changes the explanation of the keys, so `ask_on` would not do.
+        let item = match console.poll(screen, &menu, &mut cursor, None)? {
+            None => continue,
+            Some((KeyCode::Enter, item)) => item,
             // Esc leads out of every other screen, but one press too many should not end the game.
-            (KeyCode::Esc, _) => {
+            Some((KeyCode::Esc, _)) => {
                 cursor = Item::Quit;
                 continue;
             }
-            (key, _) => {
+            Some((key, _)) => {
                 switch_mode(&mut mode, &GameMode::ALL, key, &mut console.audio);
                 continue;
             }
@@ -61,11 +72,11 @@ pub fn run(console: &mut Console) -> io::Result<()> {
         }
         console.audio.play(Sfx::MenuSelect);
         match item {
-            Item::Start if mode == GameMode::Versus => {
+            Item::Play if mode == GameMode::Versus => {
                 let address = address.get_or_insert_default();
                 versus::run(console, address)?;
             }
-            Item::Start => solo::run(console, mode, &mut records)?,
+            Item::Play => solo::run(console, mode, &mut records)?,
             Item::Settings => settings::run(console, mode)?,
             Item::Records => show_records(console, &records, mode)?,
             Item::Help => help::run(console)?,
@@ -86,21 +97,12 @@ fn switch_mode(mode: &mut GameMode, modes: &[GameMode], key: KeyCode, audio: &mu
     audio.play(Sfx::MenuMove);
 }
 
-/// What the leaderboard of `mode` is ordered by.
-fn result(record: &ScoreRecord, mode: GameMode) -> String {
-    if is_ranked_by_time(mode) {
-        text::time(Duration::from_millis(record.time.unwrap_or(0)))
-    } else {
-        record.score.to_string()
-    }
-}
-
 fn best_result(records: &Records, mode: GameMode, settings: &Settings) -> String {
     match records.list(mode).first() {
         _ if mode == GameMode::Versus => String::new(),
         _ if !is_ranked(mode, settings) => text::UNRANKED.to_string(),
-        Some(best) => format!("Best {}", result(best, mode)),
-        None => "No record yet".to_string(),
+        Some(best) => format!("Best {}", text::result(best, mode)),
+        None => text::NO_RECORD.to_string(),
     }
 }
 
@@ -108,30 +110,10 @@ fn show_records(console: &mut Console, records: &Records, mut mode: GameMode) ->
     if !RANKED_MODES.contains(&mode) {
         mode = RANKED_MODES[0];
     }
+    let page = Panel::new("").item((), "Back");
     loop {
-        let measure = if is_ranked_by_time(mode) {
-            "TIME"
-        } else {
-            "SCORE"
-        };
-        let mut page = Panel::new("RECORDS")
-            .text(&text::mode_choice(mode))
-            .blank()
-            .muted(&format!(" # {measure:^7}LINES LV"));
-        for rank in 0..MAX_RECORDS {
-            let place = (rank + 1).to_string();
-            page = match records.list(mode).get(rank) {
-                Some(record) => page.text(&record_line(
-                    &place,
-                    &result(record, mode),
-                    &record.lines.to_string(),
-                    &record.level.to_string(),
-                )),
-                None => page.muted(&record_line(&place, "-", "-", "-")),
-            };
-        }
-        let page = page.blank().item((), "Back").keys("←→ Mode   Esc Back");
-        match console.ask(&page, &mut ())? {
+        let screen = |_| Screen::Records(mode, records.list(mode));
+        match console.ask_on(screen, &page, &mut ())? {
             (KeyCode::Esc | KeyCode::Enter, ()) => {
                 console.audio.play(Sfx::MenuBack);
                 return Ok(());
@@ -139,10 +121,6 @@ fn show_records(console: &mut Console, records: &Records, mut mode: GameMode) ->
             (key, ()) => switch_mode(&mut mode, &RANKED_MODES, key, &mut console.audio),
         }
     }
-}
-
-fn record_line(place: &str, result: &str, lines: &str, level: &str) -> String {
-    format!("{place:>2} {result:>7} {lines:>4} {level:>2}")
 }
 
 #[cfg(test)]

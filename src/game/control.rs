@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::{Event, Game, Phase, ms};
+use super::{Event, Game, HardDrop, Phase, ms};
 
 /// The least time for which a new piece is seen at the top, even if soft drop is being held.
 const GLIMPSE: Duration = Duration::from_millis(33);
@@ -161,9 +161,15 @@ impl Game {
             }
             Action::HardDrop if self.time < self.drops_from => {}
             Action::HardDrop => {
+                let from = self.current.row;
                 while self.descend() {
                     self.score = self.score.saturating_add(2);
                 }
+                let drop = HardDrop {
+                    piece: self.current,
+                    rows: self.current.row - from,
+                };
+                self.history.drop = Some((drop, self.time));
                 events.push(Event::HardDropped);
                 self.lock_piece(events);
             }

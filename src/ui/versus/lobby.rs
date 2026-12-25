@@ -10,7 +10,7 @@ use super::{Exit, Failure, POLL_INTERVAL, duel, message, wait_for};
 use crate::audio::Sfx;
 use crate::game::Settings;
 use crate::net::{self, Connecting, Connection, Handshake, Listener, NetError};
-use crate::render::Panel;
+use crate::render::{Lobby, Panel, Screen, text};
 use crate::ui::console::Console;
 
 const HOST_TITLE: &str = "HOST GAME";
@@ -53,9 +53,11 @@ fn wait_for_client(
     port: u16,
     settings: Settings,
 ) -> io::Result<Option<Connection>> {
-    let address = net::local_ip().map_or("unknown".to_string(), |ip| ip.to_string());
-    let port = port.to_string();
-    let mut error = None;
+    let ip = net::local_ip().map_or("unknown".to_string(), |ip| ip.to_string());
+    let mut error = String::new();
+    // There is nothing to select. Otherwise Enter, pressed once too often on the page before, would
+    // end the wait.
+    let page = Panel::new("");
     // Those that have connected but not introduced themselves yet, and since when. One that stays
     // silent must not keep the others waiting.
     let mut guests: VecDeque<(Handshake, Instant)> = VecDeque::new();
@@ -75,22 +77,19 @@ fn wait_for_client(
                 Ok(None) if since.elapsed() < HANDSHAKE_TIMEOUT => {
                     guests.push_back((handshake, since));
                 }
-                Ok(None) => error = Some(NetError::Unresponsive),
-                Err(e) => error = Some(e),
+                Ok(None) => error = text::net_error(NetError::Unresponsive),
+                Err(e) => error = text::net_error(e),
             }
         }
-        // There is nothing to select. Otherwise Enter, pressed once too often on the page before,
-        // would end the wait.
-        let page = message(HOST_TITLE, &["Waiting for player"], error)
-            .blank()
-            .pair("IP", &address)
-            .pair("Port", &port)
-            .blank()
-            .muted("Nobody can join?")
-            .muted("Open this port")
-            .muted("in your firewall")
-            .keys("Esc Back");
-        if let Some((KeyCode::Esc, ())) = console.poll(&page, &mut (), POLL_INTERVAL)? {
+        let screen = |_| {
+            Screen::Lobby(Lobby {
+                ip: &ip,
+                port,
+                error: &error,
+            })
+        };
+        let answer = console.poll(screen, &page, &mut (), POLL_INTERVAL)?;
+        if let Some((KeyCode::Esc, ())) = answer {
             console.audio.play(Sfx::MenuBack);
             return Ok(None);
         }
@@ -127,9 +126,9 @@ fn find_host(
                 let page = with_address(page, addr)
                     .blank()
                     .item(true, "Retry")
-                    .item(false, "Back")
+                    .beside(false, "Back")
                     .menu_keys("Esc Back");
-                if !console.choose(&page, &mut true, false)? {
+                if !console.choose(Screen::Panel, &page, &mut true, false)? {
                     console.audio.play(Sfx::MenuBack);
                     return Ok(None);
                 }
@@ -144,8 +143,8 @@ fn connect(console: &mut Console, addr: SocketAddr) -> Result<(Connection, Setti
     let page = with_address(page, addr);
     let mut attempt = Connecting::to(addr);
     let conn = wait_for(
-        &mut console.terminal,
-        |frame| page.draw(frame, ()),
+        console,
+        &Screen::Panel(page.at(())),
         // The attempt gives up by itself, with a more specific error.
         Duration::MAX,
         || attempt.poll(),
@@ -154,8 +153,8 @@ fn connect(console: &mut Console, addr: SocketAddr) -> Result<(Connection, Setti
     let page = message(JOIN_TITLE, &["Connected!", "Starting..."], None).keys("Esc Cancel");
     let mut handshake = Handshake::as_client(conn);
     let settings = wait_for(
-        &mut console.terminal,
-        |frame| page.draw(frame, ()),
+        console,
+        &Screen::Panel(page.at(())),
         HANDSHAKE_TIMEOUT,
         || handshake.poll(),
     )?;

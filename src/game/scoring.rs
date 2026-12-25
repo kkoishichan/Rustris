@@ -126,7 +126,10 @@ impl Game {
         }
 
         if let Some(action) = &action {
-            self.last_action = Some((action.clone(), self.time));
+            self.history.action = Some((action.clone(), self.time));
+        }
+        if level_up {
+            self.history.level_up = Some(((), self.time));
         }
         events.push(Event::Locked(Lock {
             action,
