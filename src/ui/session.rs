@@ -100,10 +100,11 @@ impl Session {
         let Some(now) = self.paused.take() else {
             return;
         };
-        // Pausing again and again would give time to think for free. In a race, that goes for each
-        // pause, and pieces fall slowly there anyway.
+        // Pausing again and again would give time to think for free. In a race that has begun, that goes
+        // for each pause, and pieces fall slowly there anyway.
         let is_another = !self.resumed.is_zero() && now - self.resumed < TIME_BETWEEN_WAITS;
-        let wait = if self.game.mode.is_race() || is_another {
+        let is_in_race = self.game.mode.is_race() && !now.is_zero();
+        let wait = if is_in_race || is_another {
             Duration::ZERO
         } else {
             READY_TIME
@@ -369,11 +370,26 @@ mod tests {
     fn races_go_on_at_once() {
         for mode in [GameMode::Sprint, GameMode::Ultra] {
             let mut session = Session::start(Game::new(mode, &Settings::default()));
+            session.started -= Duration::from_millis(1);
             session.pause();
             let at = session.now();
             session.resume();
             std::thread::sleep(Duration::from_millis(5));
             assert!(session.now() > at, "{mode:?}");
+        }
+    }
+
+    /// Nobody is surprised by a clock that is running already.
+    #[test]
+    fn a_race_that_has_not_begun_gets_ready_again() {
+        for mode in [GameMode::Sprint, GameMode::Ultra] {
+            let mut session = Session::prepare(Game::new(mode, &Settings::default()));
+            for _ in 0..2 {
+                session.pause();
+                session.resume();
+                assert!(session.is_waiting(), "{mode:?}");
+                assert_eq!(session.now(), Duration::ZERO);
+            }
         }
     }
 
