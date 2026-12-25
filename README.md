@@ -8,6 +8,10 @@
 
 A guideline-compliant terminal Tetris with bots to beat, the rules of 1989 for those who miss them, and LAN multiplayer support.
 
+<p align="center">
+  <img src="assets/demo_home.gif" alt="Main menu">
+</p>
+
 ## Install
 
 ```sh
