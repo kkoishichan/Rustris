@@ -252,8 +252,8 @@ fn run_page(
             }
             (KeyCode::Enter | KeyCode::Left | KeyCode::Right, Item::Style) => {
                 console.set_style(match console.style() {
-                    Style::Classic => Style::Fancy,
-                    Style::Fancy => Style::Classic,
+                    Style::Terminal => Style::Fancy,
+                    Style::Fancy => Style::Terminal,
                 });
                 // The whole window would flicker if the key was being held.
                 console.settle_key(key);
@@ -288,7 +288,7 @@ fn explain(page: Panel<Item>, item: Item, facts: &Facts) -> Panel<Item> {
 
 fn add_look_and_sound(page: Panel<Item>, facts: &Facts) -> Panel<Item> {
     let style = usize::from(facts.style == Style::Fancy);
-    let style = Value::OneOf(&["Classic", "Fancy"], style);
+    let style = Value::OneOf(&["Terminal", "Fancy"], style);
     let page = page.choice(Item::Style, "Style", style, false);
     add_sound_switches(page, facts.audio, Item::Sound)
 }

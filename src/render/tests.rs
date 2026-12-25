@@ -98,7 +98,7 @@ fn settings_page(mode: GameMode, is_advanced: bool) -> Panel<usize> {
         page.blank()
     };
     let add_look = |page: Panel<usize>| {
-        page.choice(0, "Style", Value::OneOf(&["Classic", "Fancy"], 0), false)
+        page.choice(0, "Style", Value::OneOf(&["Terminal", "Fancy"], 0), false)
             .choice(1, "Music", Value::switch(false), false)
             .choice(1, "Effects", Value::switch(true), false)
             .blank()
@@ -325,7 +325,7 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
 /// Draws a screen in every style and in windows of all sizes. Returns the frames.
 fn draw_all(screen: &Screen) -> Vec<Frame> {
     let mut frames = Vec::new();
-    for style in [Style::Classic, Style::Fancy] {
+    for style in [Style::Terminal, Style::Fancy] {
         let mut painter = Painter::new(style);
         for size in SIZES {
             let mut frame = Frame::new(size);
@@ -347,7 +347,7 @@ fn every_screen_can_be_drawn_in_every_window() {
         for frame in draw_all(screen) {
             assert_eq!(frame.captures_mouse, is_playing);
             // The window can get too small as long as the frame is shown.
-            assert_eq!(frame.min_size, classic::MIN_SIZE);
+            assert_eq!(frame.min_size, plain::MIN_SIZE);
             // Terminals do not agree about how wide emoji and many other characters are.
             for cell in frame.rows().flatten() {
                 let is_known = matches!(
@@ -375,8 +375,8 @@ fn small_windows_do_without_a_landscape() {
         ((width, height - 1), true),
         ((width, height), false),
     ] {
-        let [classic, fancy] = [Style::Classic, Style::Fancy].map(|style| draw(style, size));
-        assert_eq!(classic == fancy, is_same, "{size:?}");
+        let [plain, fancy] = [Style::Terminal, Style::Fancy].map(|style| draw(style, size));
+        assert_eq!(plain == fancy, is_same, "{size:?}");
     }
 }
 
@@ -390,7 +390,7 @@ fn every_state_of_a_game_can_be_drawn() {
         Action::Hold,
     ];
     let mut rng = StdRng::seed_from_u64(20);
-    let mut painters = [Style::Classic, Style::Fancy].map(Painter::new);
+    let mut painters = [Style::Terminal, Style::Fancy].map(Painter::new);
     let mut turn = 0;
     for mode in GameMode::ALL {
         for next_count in [0, 6] {
@@ -471,7 +471,7 @@ fn news_and_landscapes_ask_for_the_next_frame() {
     };
     let mut game = Game::new(GameMode::Marathon, &Settings::default());
     clear_first_line(&mut game);
-    for style in [Style::Classic, Style::Fancy] {
+    for style in [Style::Terminal, Style::Fancy] {
         assert!(lasts(style, &playing(&game)).is_some());
     }
     let menu = Panel::new("MAIN MENU").item((), "Marathon");
@@ -485,7 +485,7 @@ fn a_match_counts_down() {
     let opponent = game.snapshot();
     let duel = duel(&game, &opponent);
     let frames = |count| draw_all(&Screen::Duel(&duel, counting(count)));
-    let (min_width, min_height) = classic::MIN_SIZE;
+    let (min_width, min_height) = plain::MIN_SIZE;
     for (one, other) in frames(Some(3)).iter().zip(frames(Some(2))) {
         let (width, height) = one.size();
         if width >= min_width && height >= min_height {

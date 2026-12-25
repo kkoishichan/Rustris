@@ -14,7 +14,7 @@ use crate::render::{Duel, DuelState, Ending, MainMenu, ModeSlide, Panel, SoloSta
 
 fn drawn(screen: &Screen, size: (usize, usize)) -> Frame {
     let mut frame = Frame::new(size);
-    Classic::default().draw(&mut frame, screen);
+    Plain::default().draw(&mut frame, screen);
     frame
 }
 

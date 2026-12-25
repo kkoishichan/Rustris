@@ -7,7 +7,6 @@
 //! (`surface`), and what is behind them.
 
 mod board;
-mod classic;
 mod duel;
 mod fancy;
 mod letters;
@@ -15,6 +14,7 @@ mod news;
 mod noise;
 mod pages;
 mod panel;
+mod plain;
 mod screen;
 mod surface;
 #[cfg(test)]
@@ -25,8 +25,8 @@ use std::time::Duration;
 
 use crate::storage::Style;
 use crate::terminal::Frame;
-use classic::Classic;
 use fancy::Fancy;
+use plain::Plain;
 
 pub use duel::Duel;
 #[cfg(test)]
@@ -46,7 +46,7 @@ pub struct Painter {
     pub style: Style,
     /// Whether the player is in another window. Nobody needs a landscape that moves then.
     pub is_alone: bool,
-    classic: Classic,
+    plain: Plain,
     fancy: Fancy,
 }
 
@@ -55,7 +55,7 @@ impl Painter {
         Self {
             style,
             is_alone: false,
-            classic: Classic::default(),
+            plain: Plain::default(),
             fancy: Fancy::default(),
         }
     }
@@ -68,9 +68,9 @@ impl Painter {
         } else {
             // By the time it is back, something else may be going on.
             self.fancy = Fancy::default();
-            self.classic.draw(frame, screen);
+            self.plain.draw(frame, screen);
         }
-        frame.min_size = classic::MIN_SIZE;
+        frame.min_size = plain::MIN_SIZE;
         // Otherwise the wheel would move the piece.
         frame.captures_mouse = screen.is_playing();
     }

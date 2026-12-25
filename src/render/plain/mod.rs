@@ -1,4 +1,4 @@
-//! Plain blocks and thin lines on the background of the terminal.
+//! The style of a terminal: plain blocks and thin lines on whatever background it has.
 
 mod canvas;
 mod main_menu;
@@ -16,11 +16,11 @@ use main_menu::Heap;
 pub const MIN_SIZE: (usize, usize) = (34, 23);
 
 #[derive(Default)]
-pub struct Classic {
+pub struct Plain {
     heap: Heap,
 }
 
-impl Classic {
+impl Plain {
     pub fn draw(&mut self, frame: &mut Frame, screen: &Screen) {
         let mut canvas = Canvas { frame };
         if matches!(screen, Screen::Main(..)) {

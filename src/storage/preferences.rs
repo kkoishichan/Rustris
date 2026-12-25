@@ -17,7 +17,7 @@ pub enum Style {
     /// Lines and blocks on the background of the terminal. This also stands for whatever style a later
     /// version may have saved.
     #[serde(other)]
-    Classic,
+    Terminal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -153,7 +153,7 @@ mod tests {
         for setting in Setting::all() {
             for up in [true, false] {
                 let mut preferences = Preferences {
-                    style: Some(if up { Style::Fancy } else { Style::Classic }),
+                    style: Some(if up { Style::Fancy } else { Style::Terminal }),
                     bgm: up,
                     sfx: !up,
                     ..Preferences::default()
@@ -313,6 +313,6 @@ mod tests {
             settings, style, ..
         } = *open(&dir).content();
         assert_eq!((settings.level, settings.next_count), (1, 6));
-        assert_eq!(style, Some(Style::Classic));
+        assert_eq!(style, Some(Style::Terminal));
     }
 }

@@ -114,7 +114,7 @@ impl MenuKeys {
 /// Every style also has its own sound.
 fn band(style: Style) -> Band {
     match style {
-        Style::Classic => Band::Chips,
+        Style::Terminal => Band::Chips,
         Style::Fancy => Band::Night,
     }
 }
@@ -124,7 +124,7 @@ fn usual_style(terminal: &Terminal) -> Style {
     if terminal.has_all_colors() {
         Style::Fancy
     } else {
-        Style::Classic
+        Style::Terminal
     }
 }
 
