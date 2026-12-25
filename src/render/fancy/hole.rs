@@ -153,24 +153,22 @@ pub fn beside(
         }
         let [best_x, best_y] = best(size);
         let highest = (best_y - size).max(1.2 * size) as i32;
+        // The rows around its middle that it reaches into, and how far.
+        let rows = (-2 * radius..=2 * radius)
+            .filter_map(|down| Some((down, reach(size, down as f32 + 0.5, with_end)?)));
+        let rows: Vec<(i32, f32)> = rows.collect();
         for y in (highest..=best_y.round() as i32).rev() {
             let most = size - WORTH * 1.5 * (best_y - y as f32).abs();
             // Further up, or if it is smaller, it does not get any better.
             if found.is_some_and(|(worth, _)| worth >= most) {
                 break;
             }
-            let limit = |row: i32| {
-                let reach = reach(size, (row - y) as f32 + 0.5, with_end)?;
-                Some(edge(row)? as f32 - reach)
-            };
-            let mut around = y - 2 * radius..=y + 2 * radius;
-            let x = around.try_fold(best_x, |x, row| {
-                let x = limit(row).map_or(x, |limit| x.min(limit));
-                (x.round() >= (MARGIN * size).round()).then_some(x)
-            });
-            let Some(x) = x.map(|x| x.round() as i32) else {
+            let limit = |&(down, reach)| Some(edge(y + down)? as f32 - reach);
+            let x = rows.iter().filter_map(limit).fold(best_x, f32::min);
+            if x.round() < (MARGIN * size).round() {
                 continue;
-            };
+            }
+            let x = x.round() as i32;
             let worth = most - WORTH * (best_x - x as f32).abs();
             if found.is_none_or(|(most, _)| worth > most) {
                 found = Some((worth, Sun { x, y, radius }));

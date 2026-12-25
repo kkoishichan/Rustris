@@ -117,6 +117,7 @@ fn space(about: &MainMenu, size: (i32, i32)) -> Landscape {
     let below = (room.about..room.items).find(|row| edge(*row).is_none());
     let below = below.unwrap_or(room.items);
     let is_hidden = |(x, y)| y < below && edge(y).is_some_and(|edge| edge <= x);
+    // As long as all of the river's light can be seen.
     let worth = |horizon: i32, hole: &Sun| {
         let radius = hole.radius as f32;
         // Nobody misses the tip of the disc.
@@ -126,8 +127,7 @@ fn space(about: &MainMenu, size: (i32, i32)) -> Landscape {
         let loss = 0.7 * lower * lower / height as f32;
         let lowest = horizon as f32 - solo::ABOVE_WATER * radius;
         let higher = (lowest.round() - hole.y as f32).max(0.0);
-        let hidden = hidden_light(size, horizon, hole, ford, is_hidden);
-        radius - loss - CUT * cut - HIGHER * higher - HIDDEN * hidden
+        radius - loss - CUT * cut - HIGHER * higher
     };
     let end = if room.columns() > 1 {
         room.items
@@ -135,14 +135,25 @@ fn space(about: &MainMenu, size: (i32, i32)) -> Landscape {
         (LOWEST * height as f32) as i32
     };
     // There may be more room for it above those words than beside them.
-    let places =
-        (below..end).flat_map(|horizon| [horizon, room.about].map(|floor| (horizon, floor)));
-    let holes = places.filter_map(|(horizon, floor)| {
-        let hole = hole_above(floor)?;
-        Some((worth(horizon, &hole), (horizon, hole)))
+    let above = hole_above(room.about);
+    let places = (below..end).flat_map(|horizon| {
+        let holes = [hole_above(horizon), above].into_iter().flatten();
+        holes.map(move |hole| (horizon, hole))
     });
     // The first one of the best.
-    let best = holes.reduce(|a, b| if b.0 > a.0 { b } else { a });
+    let mut best: Option<(f32, (i32, Sun))> = None;
+    for (horizon, hole) in places {
+        let worth = worth(horizon, &hole);
+        let is_better = |worth: f32| best.is_none_or(|(most, _)| worth > most);
+        // How much of the light is hidden takes longest to find out.
+        if is_better(worth) {
+            let hidden = hidden_light(size, horizon, &hole, ford, is_hidden);
+            let worth = worth - HIDDEN * hidden;
+            if is_better(worth) {
+                best = Some((worth, (horizon, hole)));
+            }
+        }
+    }
     let nowhere = || (usual, solo::sunset(about.mode.mode, size));
     let (horizon, hole) = best.map_or_else(nowhere, |(_, place)| place);
     let mut landscape = Landscape {
