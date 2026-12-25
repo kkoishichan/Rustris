@@ -4,7 +4,9 @@ use std::net::TcpStream;
 
 use super::{NetError, NetMessage};
 
-const MAX_MESSAGE_LEN: usize = 64 * 1024;
+/// Several times the length of a board, which is the longest message. Reading more than that would only
+/// keep the processor busy.
+const MAX_MESSAGE_LEN: usize = 4 * 1024;
 /// Unsent bytes at which a peer is considered gone. At a few kilobytes per second this is minutes
 /// of a peer that keeps the connection open without reading from it.
 const MAX_BACKLOG: usize = 256 * 1024;
@@ -229,6 +231,22 @@ pub(super) mod tests {
             raw.write_all(bytes).unwrap();
             assert_eq!(receive(&mut conn), Err(NetError::InvalidMessage));
         }
+    }
+
+    #[test]
+    fn nothing_is_much_longer_than_a_board() {
+        let board = NetMessage::BoardState(BoardSnapshot {
+            board: vec![u8::MAX; 200],
+            ..BoardSnapshot::default()
+        });
+        let (mut one, mut two) = pair();
+        one.send(&board);
+        assert_eq!(receive(&mut two), Ok(board));
+
+        let (mut conn, mut raw) = raw_pair();
+        raw.write_all(&frame(&format!("\"Ready\"{}", " ".repeat(5000))))
+            .unwrap();
+        assert_eq!(receive(&mut conn), Err(NetError::InvalidMessage));
     }
 
     #[test]
