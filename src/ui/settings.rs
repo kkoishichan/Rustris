@@ -290,23 +290,18 @@ fn run_page(
     }
 }
 
-/// Adds what there is to say about an item, and which keys do something with it. It always takes the
-/// same room, or the page would move up and down with the cursor.
+/// Adds what there is to say about an item. It always takes the same room, or the page would move up
+/// and down with the cursor.
 fn explain(page: Panel<Item>, item: Item, facts: &Facts) -> Panel<Item> {
     let page = page.blank().hint(about(item, facts));
-    let page = match item {
+    match item {
         _ if !facts.can_save => page.alert("Could not save"),
         Item::Setting(setting) if !setting.is_default(facts.settings) => {
             let (_, default) = text::setting(setting, &Settings::default());
             page.muted(&format!("Default {default}"))
         }
         _ => page.blank(),
-    };
-    let key = match item {
-        Item::Setting(_) | Item::Style | Item::Sound(_) => "← → Change",
-        Item::Advanced | Item::Restore(_) | Item::Undo | Item::Back => "Enter OK",
-    };
-    page.keys(&format!("↑ ↓ Select   {key}   Esc Back"))
+    }
 }
 
 fn add_look_and_sound(page: Panel<Item>, facts: &Facts) -> Panel<Item> {

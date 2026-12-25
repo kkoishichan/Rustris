@@ -146,7 +146,6 @@ impl Fancy {
             age: act.age(now),
             depth: 0,
             has_water: false,
-            has_keys: !pages::keys_of(screen).is_empty(),
             words: Vec::new(),
             places: Vec::new(),
         };

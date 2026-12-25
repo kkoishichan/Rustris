@@ -9,7 +9,7 @@
 //! happens can be read below the next one.
 
 use super::menu::{self, Column, Grid, Note, headlines, wrap, write_row};
-use super::{first_or_last, last_line, write_keys_below, write_menu_keys};
+use super::{first_or_last, last_line};
 use crate::game::{BOARD_WIDTH, COUNTING_ORDER, VISIBLE_HEIGHT};
 use crate::game::{Game, GameMode, LAST_SECONDS, Progress, Queue};
 use crate::render::board::{Field, lengths_of, time_to_fade, time_to_flash};
@@ -91,7 +91,7 @@ impl Room {
         let large = (Font::Large, top.max(Font::Large.height()));
         let tops = [large, (font, top)];
         let tops = &tops[usize::from(block < 4)..];
-        let (number, y) = place_above(size.1, block, tops, font)?;
+        let (number, y) = place_above(size.1, block, tops)?;
         let room = Self::around((size, mode), block, (number, y), others, font);
         let least = match others {
             Others::Stacked => font.width("312480"),
@@ -105,7 +105,7 @@ impl Room {
     fn plain(size: (i32, i32), mode: GameMode) -> Self {
         let (block, font) = (2, Font::Plain);
         let fonts = [(Font::Small, Font::Small.height()), (font, font.height())];
-        let place = |tops| place_above(size.1, block, tops, font);
+        let place = |tops| place_above(size.1, block, tops);
         let place = |tops| place(tops).unwrap_or(((0, font), 2));
         let around = |place, others| Self::around((size, mode), block, place, others, font);
         let room = around(place(&fonts), Self::usual(mode));
@@ -209,15 +209,9 @@ impl Room {
         ]
     }
 
-    /// Where something is called out if there is no room beside the board. Where the window ends, there
-    /// is only one line for that and for the keys.
+    /// Where something is called out if there is no room beside the board.
     fn line_below(&self) -> i32 {
         (self.floor() + 4).min(last_line(Font::Plain, self.size.1))
-    }
-
-    /// Whether something can be called out while there is something to read about the keys.
-    fn has_room_for_both(&self) -> bool {
-        !self.is_narrow() || self.line_below() + 4 <= last_line(Font::Plain, self.size.1)
     }
 
     /// From one of the numbers at the floor to the next one.
@@ -297,17 +291,11 @@ pub fn piece_block(block: i32) -> i32 {
 
 /// Finds the place for a board in a window of this height, and the one for a number above it. What that
 /// can be written in comes with how high everything is that is above the board, the best one first. If
-/// possible, there is a free row of blocks below it, where pieces come in, and the keys below the board
-/// can be written in the font `keys`. A quarter of what is free is above all that.
-pub fn place_above(
-    height: i32,
-    block: i32,
-    tops: &[(Font, i32)],
-    keys: Font,
-) -> Option<((i32, Font), i32)> {
-    // Below the board are its floor and the keys.
-    let board = block * VISIBLE_HEIGHT as i32;
-    let free = height - board - 3;
+/// possible, there is a free row of blocks below it, where pieces come in. A quarter of what is free is
+/// above all that.
+pub fn place_above(height: i32, block: i32, tops: &[(Font, i32)]) -> Option<((i32, Font), i32)> {
+    // Below the board, there is at least its floor.
+    let free = height - block * VISIBLE_HEIGHT as i32 - 3;
     let tops = tops.iter().copied();
     let with_row = tops.clone();
     let with_row = with_row.flat_map(|top| (block..block + 4).rev().map(move |gap| (top, gap)));
@@ -328,10 +316,7 @@ pub fn place_above(
         let number = (above + top - font.height(), font);
         (y <= free).then_some((number, y))
     };
-    // A smaller number is better than smaller keys.
-    let has_keys = |&(_, y): &(_, i32)| y + board + 3 <= last_line(keys, height);
-    let with_keys = with_row.clone().filter_map(place).find(has_keys);
-    with_keys.or_else(|| with_row.chain(without).find_map(place))
+    with_row.chain(without).find_map(place)
 }
 
 /// Leaves out what is above a board at `y` unless there is a free row of blocks below the number.
@@ -342,13 +327,13 @@ pub fn below_number(mut field: Field, y: i32, block: i32, number: (i32, Font)) -
     field
 }
 
-pub fn draw(u: &mut dyn Surface, game: &Game, state: &SoloState, keys: &str) {
+pub fn draw(u: &mut dyn Surface, game: &Game, state: &SoloState) {
     let room = Room::new(u.size(), game.mode);
     match state {
-        SoloState::Playing { is_waiting, .. } => {
+        SoloState::Playing { is_waiting } => {
             let score = shown_points(u, game, *is_waiting);
             let start = news::start(game, *is_waiting);
-            draw_game(u, &room, game, &Numbers::of(game, score), start, keys);
+            draw_game(u, &room, game, &Numbers::of(game, score), start);
         }
         // Nobody can think about the next move while the game stands still.
         SoloState::Paused(menu) => menu::draw(u, *menu, [Some(summary(game)), None]),
@@ -358,7 +343,6 @@ pub fn draw(u: &mut dyn Surface, game: &Game, state: &SoloState, keys: &str) {
                 verdict.draw(u);
                 draw_numbers(u, &room, &Numbers::of(game, game.score));
                 draw_counts(u, &room, game);
-                write_menu_keys(u, room.floor(), keys, room.font);
             }
             None => menu::draw(u, *menu, [Some(summary(game)), None]),
         },
@@ -382,7 +366,6 @@ pub fn draw_game(
     game: &Game,
     numbers: &Numbers,
     start: Option<News>,
-    mut keys: &str,
 ) {
     keep_board(u, game);
     let start = kept(u, start);
@@ -396,20 +379,12 @@ pub fn draw_game(
     match start {
         Some(ready) if goes_on && room.is_narrow() => {
             call_out_below(u, room, &[(ready.lines.join(" "), Ink::Normal)]);
-            if !room.has_room_for_both() {
-                keys = "";
-            }
         }
         Some(ready) if goes_on => room.stage().draw_headline(u, &ready, Ink::Normal),
         Some(_) => {}
-        None if room.is_narrow() => {
-            if keys.is_empty() || room.has_room_for_both() {
-                draw_news_below(u, room, game);
-            }
-        }
+        None if room.is_narrow() => draw_news_below(u, room, game),
         None => room.stage().draw(u, game),
     }
-    write_keys_below(u, room.floor(), keys, room.font, Ink::Quiet);
 }
 
 /// `word` is what there is to read on the board before the game begins.

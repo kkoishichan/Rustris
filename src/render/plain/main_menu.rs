@@ -59,8 +59,7 @@ pub fn draw_behind(canvas: &mut Canvas, heap: &mut Heap) {
     let size = canvas.size();
     let scale = scale_for(size);
     let room = Room::new(size);
-    // It is at the end of the window, or there is only the line about the keys below it.
-    let ground = size.1 / 2 - if room.has_keys() { 2 } else { 0 };
+    let ground = size.1 / 2;
     let block = 2 * scale;
     let columns = [size.0 / block + 1, free_columns(&room, size.0) / block];
     for &((column, height), kind) in heap.blocks_for(columns.map(|count| count as usize)) {

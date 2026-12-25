@@ -15,16 +15,6 @@ const READY_TIME: Duration = Duration::from_secs(1);
 /// How long a game has to go on after a pause before it waits again after the next one.
 const TIME_BETWEEN_WAITS: Duration = Duration::from_secs(10);
 
-/// The most important keys during a game, where Esc does what `esc` says.
-pub fn key_hints(game: &Game, esc: &str) -> String {
-    let more = match game.mode {
-        GameMode::Classic => "",
-        _ if game.settings.hold_enabled => "Space Drop  C Hold  ",
-        _ => "Space Drop  ",
-    };
-    format!("← → ↓ Move  ↑ Turn  {more}Esc {esc}")
-}
-
 /// Everything that can change in a match from one moment to the next: whether it waits for the player,
 /// and both boards.
 type View = (bool, BoardSnapshot, Option<BoardSnapshot>);
@@ -35,11 +25,10 @@ pub fn show_match(
     console: &mut Console,
     duel: &Duel,
     is_waiting: bool,
-    keys: &str,
     last: &mut Option<View>,
 ) -> io::Result<()> {
     let view = Some((is_waiting, duel.game.snapshot(), duel.opponent.cloned()));
-    let screen = Screen::Duel(duel, DuelState::Playing { is_waiting, keys });
+    let screen = Screen::Duel(duel, DuelState::Playing { is_waiting });
     if *last == view {
         return console.refresh(&screen);
     }
@@ -520,26 +509,6 @@ mod tests {
         assert_eq!(session.react(repetition, true), [Event::Moved]);
         // From now on, the game does the repeating.
         assert_eq!(session.react(repetition, true), []);
-    }
-
-    #[test]
-    fn only_keys_that_do_something_are_explained() {
-        let without_hold = Settings {
-            hold_enabled: false,
-            ..Settings::default()
-        };
-        for (mode, settings, expected) in [
-            (
-                GameMode::Sprint,
-                Settings::default(),
-                "Space Drop  C Hold  ",
-            ),
-            (GameMode::Sprint, without_hold, "Space Drop  "),
-            (GameMode::Classic, Settings::default(), ""),
-        ] {
-            let hints = key_hints(&Game::new(mode, &settings), "Pause");
-            assert_eq!(hints, format!("← → ↓ Move  ↑ Turn  {expected}Esc Pause"));
-        }
     }
 
     #[test]

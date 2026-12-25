@@ -9,7 +9,7 @@ use crate::render::{Lobby, Menu, text};
 pub fn draw(u: &mut dyn Surface, lobby: &Lobby, menu: Menu) {
     let size = u.size();
     let note = Note::ending_with_a_fact(&[&text::FIREWALL_HINT]);
-    let sheets = Sheet::all(size, [&Note::default(), &note], menu);
+    let sheets = Sheet::all(size, [&Note::default(), &note]);
     let addresses = Font::ALL.into_iter();
     let addresses = addresses.filter(|font| font.width(lobby.ip) <= size.0 - 4);
     let ways = addresses.flat_map(|address| {

@@ -25,8 +25,7 @@ const SIZES: [(usize, usize); 9] = [
 
 pub fn playing(game: &Game) -> Screen<'_> {
     let is_waiting = false;
-    let keys = "";
-    Screen::Solo(game, SoloState::Playing { is_waiting, keys })
+    Screen::Solo(game, SoloState::Playing { is_waiting })
 }
 
 /// A mode that has been there for some time.
@@ -37,10 +36,7 @@ pub const fn resting(mode: GameMode) -> ModeSlide {
     }
 }
 
-pub const IN_A_MATCH: DuelState = DuelState::Playing {
-    is_waiting: false,
-    keys: "",
-};
+pub const IN_A_MATCH: DuelState = DuelState::Playing { is_waiting: false };
 
 pub const fn counting(count: Option<u8>) -> DuelState<'static> {
     let is_leaving = false;
@@ -57,11 +53,11 @@ pub fn duel<'a>(game: &'a Game, opponent: &'a BoardSnapshot) -> Duel<'a> {
 }
 
 /// What there is to see of somebody who plays, with or without an opponent.
-pub fn in_play<'a>(duel: &'a Duel, is_waiting: bool, keys: &'a str) -> Screen<'a> {
+pub fn in_play<'a>(duel: &'a Duel, is_waiting: bool) -> Screen<'a> {
     if duel.game.mode.is_match() {
-        Screen::Duel(duel, DuelState::Playing { is_waiting, keys })
+        Screen::Duel(duel, DuelState::Playing { is_waiting })
     } else {
-        Screen::Solo(duel.game, SoloState::Playing { is_waiting, keys })
+        Screen::Solo(duel.game, SoloState::Playing { is_waiting })
     }
 }
 
@@ -146,7 +142,6 @@ fn settings_page(mode: GameMode, is_advanced: bool) -> Panel<usize> {
         .blank()
         .hint(["Hold ← → this long", "to slide a piece"])
         .muted("Default 1000ms")
-        .keys("↑ ↓ Select   Enter OK   Esc Back")
 }
 
 /// Shows every kind of screen for all modes, with the longest texts that there are. Marathon looks
@@ -166,8 +161,7 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
         .item(1, "Settings")
         .item(2, "Help")
         .item(3, "Retry")
-        .item_or_question(4, "End game", Some(4))
-        .menu_keys("R Retry   Esc Resume");
+        .item_or_question(4, "End game", Some(4));
     let results = [("GAME OVER", Tone::Alert), ("NEW RECORD!", Tone::Highlight)];
     let results = results.map(|(title, tone)| {
         Panel::toned(title, tone)
@@ -177,7 +171,6 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
             .blank()
             .item(0, "Retry")
             .item(1, "Menu")
-            .menu_keys("R Retry   Esc Menu")
     });
     let options = Panel::new("OPTIONS")
         .muted("Game goes on")
@@ -186,8 +179,7 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
         .item_or_question(1, "Forfeit", Some(1))
         .blank()
         .choice(2, "Music", Value::switch(true), false)
-        .choice(3, "Effects", Value::switch(false), false)
-        .menu_keys("Esc Resume");
+        .choice(3, "Effects", Value::switch(false), false);
     let verdicts = [("YOU LOSE", Tone::Alert), ("YOU WIN!", Tone::Highlight)];
     let verdicts = verdicts.map(|(title, tone)| {
         Panel::toned(title, tone)
@@ -195,7 +187,6 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
             .blank()
             .item(0, "Rematch")
             .item(1, "Menu")
-            .menu_keys("Esc Menu")
     });
     for mode in GameMode::ALL {
         let levels = match mode {
@@ -208,8 +199,7 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
             .item(2, "Stats")
             .item(3, "Settings")
             .item(4, "Help")
-            .item(5, "Quit")
-            .keys("← → Mode   ↑ ↓ Select   Enter OK");
+            .item(5, "Quit");
         let page = settings_page(mode, false);
         for &level in levels {
             for cursor in 0..=5 {
@@ -265,9 +255,8 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
                 (game.level, game.lines) = (level, 10 * level - 9);
                 let opponent = game.snapshot();
                 let duel = duel(&game, &opponent);
-                let keys = "← → ↓ Move  ↑ Turn  Space Drop  C Hold  Esc Pause";
-                show(&in_play(&duel, false, ""));
-                show(&in_play(&duel, true, keys));
+                show(&in_play(&duel, false));
+                show(&in_play(&duel, true));
                 for menu in [0, 4].map(|cursor| pause.at(cursor)) {
                     show(&Screen::Solo(&game, SoloState::Paused(menu)));
                 }
@@ -281,7 +270,7 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
     }
     let advanced = settings_page(GameMode::Marathon, true);
     show(&Screen::Settings(GameMode::Marathon, 1, advanced.at(1)));
-    let page = Panel::new("RECORDS").keys("← → Mode   Esc Back");
+    let page = Panel::new("RECORDS");
     for mode in RANKED_MODES {
         for count in [0, 1, records.len()] {
             show(&Screen::Records(
@@ -291,7 +280,7 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
             ));
         }
     }
-    let page = Panel::new("STATS").keys("← → Mode   Esc Back");
+    let page = Panel::new("STATS");
     for statistics in [Statistics::default(), statistics()] {
         for mode in SUMMARIES {
             let about = Overview {
@@ -310,8 +299,7 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
         .item(1, "Join")
         .item(2, "Back")
         .blank()
-        .muted("Enter an address")
-        .menu_keys("Esc Back");
+        .muted("Enter an address");
     let join = Panel::new("JOIN GAME")
         .input(0, "IP", "192.168.100.200", "255.255.255.255")
         .input(1, "Port", "21711", "65535")
@@ -319,8 +307,7 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
         .item(2, "Confirm")
         .item(3, "Back")
         .blank()
-        .alert("Invalid IP")
-        .menu_keys("Del Clear   Esc Back");
+        .alert("Invalid IP");
     let failed = Panel::new("JOIN GAME")
         .text("Cannot join")
         .blank()
@@ -330,8 +317,7 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
         .pair("Port", "21711")
         .blank()
         .item(0, "Retry")
-        .item(1, "Back")
-        .menu_keys("Esc Back");
+        .item(1, "Back");
     for (page, last) in [(versus, 2), (join, 3), (failed, 1)] {
         for cursor in 0..=last {
             show(&Screen::Panel(page.at(cursor)));
@@ -339,20 +325,21 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
     }
     for error in ["", "Update your Rustris"] {
         let (ip, port) = ("192.168.100.200", 21711);
-        let page = Panel::new("HOST GAME").keys("Esc Back");
+        let page = Panel::new("HOST GAME");
         show(&Screen::Lobby(Lobby { ip, port, error }, page.at(())));
     }
     let help = Panel::new("HELP")
         .pair("Move", "← →")
-        .pair("Soft drop", "↓")
-        .pair("Hard drop", "Space")
-        .pair("Hold", "C")
-        .blank()
         .pair("Turn right", "↑ / X")
         .pair("Turn left", "Z")
+        .pair("Soft drop", "↓")
+        .pair("Hard drop", "Space")
+        .blank()
+        .pair("Hold", "C")
         .pair("Pause", "Esc / P")
-        .pair("Quit", "Ctrl+C")
-        .keys("Esc Back");
+        .pair("Retry", "R")
+        .pair("Back", "Esc")
+        .pair("Quit", "Ctrl+C");
     let notes: &[&[&str]] = &[
         &["No hard drop and", "no hold in Classic"],
         &["Rustris 0.9.0"],
@@ -530,7 +517,7 @@ fn every_state_of_a_game_can_be_drawn() {
                 let size = SIZES[turn / 20 % SIZES.len()];
                 turn += 1;
                 for painter in &mut painters {
-                    let screen = in_play(&duel, false, "");
+                    let screen = in_play(&duel, false);
                     painter.draw(&mut Frame::new(size), &screen, now);
                 }
             }

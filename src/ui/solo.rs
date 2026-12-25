@@ -5,7 +5,7 @@ use crossterm::event::KeyCode;
 
 use super::console::Console;
 use super::opponent::Opponent;
-use super::session::{Session, is_menu_key, key_hints, show_match};
+use super::session::{Session, is_menu_key, show_match};
 use super::{help, settings};
 use crate::audio::Sfx;
 use crate::game::{BoardSnapshot, Game, GameMode, LAST_SECONDS, Phase};
@@ -76,7 +76,6 @@ fn play(
     mut opponent: Option<&mut Opponent>,
 ) -> io::Result<End> {
     let mode = session.game.mode;
-    let keys = key_hints(&session.game, "Pause");
     let mut has_begun = false;
     let mut last_seconds = seconds_left(&session.game);
     let mut last_view = None;
@@ -109,12 +108,9 @@ fn play(
         if let Some(opponent) = &opponent {
             let board = opponent.board();
             let duel = duel(game, &board);
-            show_match(console, &duel, is_waiting, &keys, &mut last_view)?;
+            show_match(console, &duel, is_waiting, &mut last_view)?;
         } else {
-            let state = SoloState::Playing {
-                is_waiting,
-                keys: &keys,
-            };
+            let state = SoloState::Playing { is_waiting };
             console.show(&Screen::Solo(game, state))?;
         }
         let key = console.terminal.poll_key(timeout)?;
@@ -186,18 +182,12 @@ fn pause_menu(game: &Game, asked: Option<Item>) -> Panel<Item> {
         End::Finished => "End game",
         _ => "Menu",
     };
-    let keys = if game.mode.is_race() {
-        "R Retry   Esc Resume"
-    } else {
-        "Esc Resume"
-    };
     Panel::new("PAUSED")
         .item(Item::Resume, "Resume")
         .item(Item::Settings, "Settings")
         .item(Item::Help, "Help")
         .item_or_question(Item::Retry, "Retry", asked)
         .item_or_question(Item::Leave, leave, asked)
-        .menu_keys(keys)
 }
 
 /// Lets the player choose something from the pause menu. Returns `None` if the game goes on.
@@ -315,10 +305,7 @@ impl Outcome<'_> {
         if self.placement.as_ref().is_some_and(|new| !new.saved) {
             page = page.alert("Could not save it");
         }
-        page.blank()
-            .item(true, "Retry")
-            .item(false, "Menu")
-            .menu_keys("R Retry   Esc Menu")
+        page.blank().item(true, "Retry").item(false, "Menu")
     }
 }
 

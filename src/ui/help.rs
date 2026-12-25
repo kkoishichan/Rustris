@@ -21,19 +21,21 @@ pub fn run(console: &mut Console) -> io::Result<()> {
     Ok(())
 }
 
-/// Two groups, so that they can be next to each other.
+/// Whatever moves a piece, and everything else, so that both can be next to each other. No other page
+/// says anything about keys.
 fn page() -> Panel<()> {
     Panel::new("HELP")
         .pair("Move", "← →")
-        .pair("Soft drop", "↓")
-        .pair("Hard drop", "Space")
-        .pair("Hold", "C")
-        .blank()
         .pair("Turn right", "↑ / X")
         .pair("Turn left", "Z")
+        .pair("Soft drop", "↓")
+        .pair("Hard drop", "Space")
+        .blank()
+        .pair("Hold", "C")
         .pair("Pause", "Esc / P")
+        .pair("Retry", "R")
+        .pair("Back", "Esc")
         .pair("Quit", "Ctrl+C")
-        .keys("Esc Back")
 }
 
 #[cfg(test)]

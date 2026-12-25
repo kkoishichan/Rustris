@@ -37,8 +37,6 @@ pub struct Brush<'a> {
     pub depth: i32,
     /// Whether there is water in front of them.
     pub has_water: bool,
-    /// Whether there is something to read about the keys below them.
-    pub has_keys: bool,
     /// The columns and rows of all letters.
     pub words: Vec<(i32, i32)>,
     /// Where pieces come and go.

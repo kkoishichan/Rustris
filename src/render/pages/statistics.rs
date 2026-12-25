@@ -426,11 +426,10 @@ fn draw_results(
 
 pub fn draw(u: &mut dyn Surface, about: &Overview, menu: Menu) {
     let size = u.size();
-    let sheets = Sheet::all(size, [&Note::default(), &Note::default()], menu);
+    let sheets = Sheet::all(size, [&Note::default(), &Note::default()]);
     let [two, one, none] = Way::all(size.0, Font::Small);
     let plain = Way::all(size.0, Font::Plain).concat();
-    // Charts need some air above and below them. Before there are smaller letters, nothing is said
-    // about the keys.
+    // Charts need some air above and below them.
     let groups = [
         (Font::Small, 4.., two),
         (Font::Small, 4.., one),

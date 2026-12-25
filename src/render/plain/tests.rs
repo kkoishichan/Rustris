@@ -55,7 +55,7 @@ const MATCH: &str = "
  Lines  ▕        ▒▒          ▏▇                   ▕                  ▒▒▏ Lines
    5    ▕      ▒▒▒▒▒▒        ▏▇                  ▇▕████  ██████████████▏   17
          ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔                      ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-               ←→↓ Move   ↑ Turn   Space Drop   C Hold   Esc Menu";
+";
 
 /// One screen in full: whatever moves or disappears by accident shows up here.
 #[test]
@@ -87,11 +87,13 @@ fn a_match_looks_like_this() {
         opponent: Some(&opponent),
         wins: Some([2, 1]),
     };
-    let keys = "←→↓ Move  ↑ Turn  Space Drop  C Hold  Esc Menu";
     let is_waiting = false;
-    let screen = Screen::Duel(&duel, DuelState::Playing { is_waiting, keys });
+    let screen = Screen::Duel(&duel, DuelState::Playing { is_waiting });
     let expected: Vec<_> = MATCH.strip_prefix('\n').unwrap().lines().collect();
-    assert_eq!(drawn(&screen, (80, 24)).text(), expected);
+    let shown = drawn(&screen, (80, 24)).text();
+    // Below the boards, there is nothing.
+    assert_eq!(shown[..expected.len()], expected);
+    assert!(shown[expected.len()..].iter().all(String::is_empty));
 }
 
 /// Themes can have any background, and it has to stay in sight.

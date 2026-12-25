@@ -72,10 +72,6 @@ pub fn run(console: &mut Console) -> io::Result<()> {
     loop {
         let mode = modes.mode();
         console.audio.play_from_afar(mode);
-        let keys = match cursor {
-            Item::Play => "← → Mode   ↓ More   Enter Play",
-            _ => "← → Mode   ↑ ↓ Select   Enter OK",
-        };
         let menu = Panel::new("MAIN MENU")
             .item(Item::Play, text::mode(mode))
             .item(Item::Records, "Records")
@@ -83,8 +79,7 @@ pub fn run(console: &mut Console) -> io::Result<()> {
             .item(Item::Settings, "Settings")
             .item(Item::Help, "Help")
             .item(Item::Quit, "Quit")
-            .side_by_side(render::items_side_by_side(console.terminal.size()))
-            .keys(keys);
+            .side_by_side(render::items_side_by_side(console.terminal.size()));
         let settings = console.settings;
         let objective = text::objective(mode, &settings);
         let best = best_result(&history.records, mode, &settings);
@@ -105,7 +100,7 @@ pub fn run(console: &mut Console) -> io::Result<()> {
             };
             Screen::Main(about, menu)
         };
-        // Moving the cursor changes the explanation of the keys, so `ask_on` would not do.
+        // How many items are side by side can change with the window, so `ask_on` would not do.
         let item = match console.poll(screen, &menu, &mut cursor, None)? {
             None => continue,
             Some((KeyCode::Enter, item)) => item,
@@ -149,12 +144,9 @@ fn best_result(records: &Records, mode: GameMode, settings: &Settings) -> String
     }
 }
 
-/// The keys of a page that has nothing to choose but the mode that it is about.
-const LEAF_KEYS: &str = "← → Mode   Esc Back";
-
 fn show_records(console: &mut Console, records: &Records, mode: GameMode) -> io::Result<()> {
     let modes = Modes::new(&RANKED_MODES, mode);
-    let page = Panel::new("RECORDS").keys(LEAF_KEYS);
+    let page = Panel::new("RECORDS");
     leaf_through(console, modes, mode, &page, |slide, menu| {
         Screen::Records(slide, records.list(slide.mode), menu)
     })
@@ -166,7 +158,7 @@ fn show_statistics(
     home: GameMode,
 ) -> io::Result<()> {
     let modes = Modes::new(&SUMMARIES, None);
-    let page = Panel::new("STATS").keys(LEAF_KEYS);
+    let page = Panel::new("STATS");
     leaf_through(console, modes, home, &page, |slide, menu| {
         let about = Overview {
             slide,

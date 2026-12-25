@@ -125,7 +125,6 @@ fn form(title: &str, address: &mut Address, fields: &[Field], error: &str) -> Pa
         .item(Item::Back, "Back")
         .blank()
         .alert(error)
-        .menu_keys("Del Clear   Esc Back")
 }
 
 /// Lets the player fill in `fields` until `parse` is satisfied. Returns `None` if they leave.

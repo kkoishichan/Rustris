@@ -15,7 +15,9 @@ use crate::render::surface::Board;
 use crate::render::tests::{
     IN_A_MATCH, after_play, duel, in_play, playing, quiet_game, resting, show_all,
 };
-use crate::render::{Duel, Ending, MainMenu, Panel, Tone, Value, items_side_by_side, text};
+use crate::render::{
+    Duel, DuelState, Ending, MainMenu, Panel, SoloState, Tone, Value, items_side_by_side, text,
+};
 use crate::storage::ScoreRecord;
 
 /// Something on a page.
@@ -361,7 +363,7 @@ fn whatever_is_called_out_can_be_read() {
             game.update(Duration::from_millis(800));
             let opponent = game.snapshot();
             let duel = duel(&game, &opponent);
-            let screen = in_play(&duel, false, "");
+            let screen = in_play(&duel, false);
             assert_tidy(&screen);
             for size in [(80, 24), (100, 34), (120, 30), (160, 50), (200, 60)] {
                 let sketch = Sketch::of(&screen, size);
@@ -399,7 +401,7 @@ fn a_new_opponent_is_called_out() {
         (160, 50),
         (251, 63),
     ] {
-        let sketch = Sketch::of(&in_play(&duel, false, ""), size);
+        let sketch = Sketch::of(&in_play(&duel, false), size);
         // Beside a board, there may only be room for one word in a line.
         let is_there = sketch.shows("LEVEL 2") || sketch.shows("LEVEL");
         assert!(is_there, "in {size:?}");
@@ -422,9 +424,7 @@ fn the_font_of_the_terminal_is_only_for_small_windows() {
                 let Thing::Text(text, Font::Plain, _) = thing else {
                     continue;
                 };
-                // Below a board, there may be only one row for the keys.
-                let is_about_keys = screen.keys().contains(text.trim());
-                assert!(is_about_keys && size.1 < 63, "{text} in {size:?}");
+                panic!("{text} in {size:?}");
             }
         }
     });
@@ -493,72 +493,6 @@ fn titles_are_in_the_middle() {
             );
         }
     });
-}
-
-/// Those who do not know the game yet have to find out what to do.
-#[test]
-fn keys_stay_in_the_window() {
-    let keys = "↑ ↓ Select   Enter OK   R Retry   Esc Menu";
-    for width in 34..=260 {
-        for (floor, lines) in [(80, 2), (106, 1), (115, 1)] {
-            let mut sketch = Sketch::new((width, 60));
-            write_keys_below(&mut sketch, floor, keys, Font::Small, Ink::Quiet);
-            let texts = sketch.texts();
-            assert_eq!(texts.last().unwrap().0, "Esc Menu", "{width}");
-            for (_, area) in texts {
-                let is_inside = area.x.start >= 0 && area.x.end <= 2 * width as i32;
-                let rows = floor + 3..120;
-                assert!(is_inside && rows.start <= area.y.start && area.y.end <= rows.end);
-                let last = sketch.place_of("Esc Menu").y.start;
-                assert!(last - area.y.start <= (lines - 1) * Font::Small.pitch());
-            }
-        }
-    }
-}
-
-#[test]
-fn every_page_tells_the_keys() {
-    show_all(&[1], |screen| {
-        for size in [(34, 23), (60, 24), (80, 24), (190, 48), (251, 63)] {
-            let sketch = Sketch::of(screen, size);
-            let (last, _) = sketch.texts().pop().unwrap();
-            let is_known = keys_of(screen).is_empty();
-            // The first page of all shows no more than what there is to choose, if it can do that in
-            // letters of our own.
-            let is_poster = matches!(screen, Screen::Main(..)) && size.0 >= 160;
-            // Whoever has something to choose finds out about the keys alone, if they have no room
-            // beside a board or in a small window.
-            let has_choice = !sketch.selected().is_empty();
-            let has_choice = has_choice && (size.0 < 160 || !sketch.figures().is_empty());
-            // Where there is no room for all of them, the first ones are missing.
-            if !is_known && !is_poster && !has_choice && !screen.keys().is_empty() {
-                assert!(screen.keys().ends_with(last), "{last} in {size:?}");
-            }
-        }
-    });
-}
-
-/// Where there is nothing to choose, only the keys tell how to get back.
-#[test]
-fn every_page_without_items_says_how_to_leave_it() {
-    let mut count = 0;
-    show_all(&[1], |screen| {
-        let has_no_items = matches!(
-            screen,
-            Screen::Records(..) | Screen::Statistics(..) | Screen::Controls(..) | Screen::Lobby(..)
-        );
-        if !has_no_items {
-            return;
-        }
-        for width in WIDTHS {
-            for rows in HEIGHTS {
-                let sketch = Sketch::of(screen, (width, rows));
-                assert!(sketch.shows("Esc Back"), "in {width} x {rows}");
-                count += 1;
-            }
-        }
-    });
-    assert!(count > 0);
 }
 
 /// Whoever waits in vain cannot see why nobody comes.
@@ -707,7 +641,7 @@ fn a_match_against_a_bot_is_about_points() {
     let duel = duel(&game, &opponent);
     let menu = Panel::new("GAME OVER").item((), "Retry");
     let screens = [
-        in_play(&duel, false, ""),
+        in_play(&duel, false),
         after_play(&duel, Ending::Lost, menu.at(())),
     ];
     for screen in &screens {
@@ -765,7 +699,7 @@ fn every_window_tells_that_a_game_waits() {
             let duel = duel(&game, &opponent);
             for size in [(34, 23), (80, 24), (100, 50), (251, 63)] {
                 let words = |is_waiting| {
-                    let sketch = Sketch::of(&in_play(&duel, is_waiting, ""), size);
+                    let sketch = Sketch::of(&in_play(&duel, is_waiting), size);
                     let word = sketch.board().0.map(str::to_string);
                     (word, sketch.shows("READY"))
                 };
@@ -793,8 +727,8 @@ fn a_game_that_has_ended_shows_all_points() {
         let result = Panel::toned("GAME OVER", Tone::Alert).item((), "Retry");
         for (screen, expected) in [
             (after_play(&duel, Ending::Lost, result.at(())), "214"),
-            (in_play(&duel, true, ""), "214"),
-            (in_play(&duel, false, ""), "164"),
+            (in_play(&duel, true), "214"),
+            (in_play(&duel, false), "164"),
         ] {
             let sketch = Sketch::of(&screen, (251, 63));
             assert!(sketch.shows(expected), "{expected} in {mode:?}");
@@ -856,8 +790,7 @@ fn no_pane_is_in_front_of_a_comma() {
         .muted("Best 1,312,480")
         .blank()
         .item(true, "Retry")
-        .item(false, "Menu")
-        .menu_keys("R Retry   Esc Menu");
+        .item(false, "Menu");
     for mode in [GameMode::Marathon, GameMode::Challenge] {
         let game = quiet_game(mode);
         let opponent = game.snapshot();
@@ -1003,7 +936,7 @@ fn records_have_room_for_every_result() {
         date: String::new(),
     };
     let records = vec![record; 10];
-    let menu = Panel::new("RECORDS").keys("Esc Back");
+    let menu = Panel::new("RECORDS");
     let page = |mode| Screen::Records(resting(mode), &records, menu.at(()));
     assert_tidy(&page(GameMode::Endless));
     assert_tidy(&page(GameMode::Sprint));
@@ -1030,8 +963,7 @@ const MAIN_MENU: [&str; 6] = ["Ultra", "Records", "Stats", "Settings", "Help", "
 
 fn main_menu() -> Panel<usize> {
     let items = MAIN_MENU.into_iter().enumerate();
-    let menu = items.fold(Panel::new(""), |menu, (i, item)| menu.item(i, item));
-    menu.keys("Enter Play")
+    items.fold(Panel::new(""), |menu, (i, item)| menu.item(i, item))
 }
 
 fn main_page(alert: &str) -> MainMenu<'_> {

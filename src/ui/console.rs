@@ -305,7 +305,7 @@ impl Console {
 
     /// Shows a message with a single "Back" item until the player leaves it.
     pub fn read(&mut self, message: Panel<()>) -> io::Result<()> {
-        let message = message.blank().item((), "Back").keys("Esc Back");
+        let message = message.blank().item((), "Back");
         self.choose(Screen::Panel, &message, &mut (), ())?;
         self.audio.play(Sfx::MenuBack);
         Ok(())

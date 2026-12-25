@@ -2,7 +2,7 @@
 //! around all that is up to each style.
 
 use super::menu::{Column, Grid, Row, gap, write_row, write_rows};
-use super::{last_line, scale_for, slider, write_keys};
+use super::{last_line, scale_for, slider};
 use crate::game::GameMode;
 use crate::render::MainMenu;
 use crate::render::letters::Font;
@@ -107,12 +107,6 @@ impl Room {
         self.columns
     }
 
-    /// This is the first thing that players see. Arrows and Enter are what everybody tries first, so a
-    /// page in letters of our own does without a line about the keys.
-    pub fn has_keys(&self) -> bool {
-        self.fonts[1] == Font::Plain
-    }
-
     /// The columns on each side of this mode that are free in a window with so many of them.
     pub fn margin_of(&self, mode: GameMode, width: i32) -> i32 {
         slider::margin(width, &[mode], self.fonts[0])
@@ -127,6 +121,7 @@ impl Room {
     fn row_of_alert(&self, height: i32) -> Option<i32> {
         let font = self.fonts[1];
         let last = last_line(font, height);
+        // Something else can be in the way there in the font of the terminal.
         let row = if font == Font::Plain { last - 4 } else { last };
         let rows = ITEMS.div_ceil(self.columns) as i32;
         (self.items + rows * self.pitch + 2 <= row).then_some(row)
@@ -248,9 +243,5 @@ pub fn draw(u: &mut dyn Surface, about: &MainMenu, menu: Menu) {
             Column::new(menu, item..item + 1, grid, room.width).draw(u, (x, y));
             x += room.width_of(2) - room.width;
         }
-    }
-
-    if room.has_keys() {
-        write_keys(u, &menu.content.keys, 1, font, Ink::Quiet);
     }
 }

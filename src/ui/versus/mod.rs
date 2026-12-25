@@ -57,7 +57,6 @@ fn menu(cursor: Item) -> Panel<Item> {
         .item(Item::Back, "Back")
         .blank()
         .muted(about)
-        .menu_keys("Esc Back")
 }
 
 pub fn run(console: &mut Console, choices: &mut Choices, history: &mut History) -> io::Result<()> {

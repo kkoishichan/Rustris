@@ -69,8 +69,8 @@ pub struct Lobby<'a> {
 
 /// What is going on in a game for one player.
 pub enum SoloState<'a> {
-    /// These are the keys to press. The game may wait until the player is ready.
-    Playing { is_waiting: bool, keys: &'a str },
+    /// The game may wait until the player is ready.
+    Playing { is_waiting: bool },
     /// All pieces are out of sight.
     Paused(Menu<'a>),
     /// The result, beside the last board.
@@ -92,8 +92,8 @@ pub enum DuelState<'a> {
     /// How many seconds are left, once the host has told. The player may have been asked whether to
     /// leave already.
     Countdown { count: Option<u8>, is_leaving: bool },
-    /// These are the keys to press. A match against a bot may wait until the player is ready.
-    Playing { is_waiting: bool, keys: &'a str },
+    /// A match against a bot may wait until the player is ready.
+    Playing { is_waiting: bool },
     /// The match goes on while the player looks at a menu.
     Menu(Menu<'a>),
     /// `won` is `None` if nobody has lost, or if a new record matters more.
@@ -107,31 +107,5 @@ impl Screen<'_> {
             self,
             Self::Solo(_, SoloState::Playing { .. }) | Self::Duel(_, DuelState::Playing { .. })
         )
-    }
-
-    /// Which keys there are to press.
-    pub(super) fn keys(&self) -> &str {
-        match self {
-            Self::Main(_, menu)
-            | Self::Panel(menu)
-            | Self::Settings(_, _, menu)
-            | Self::Records(_, _, menu)
-            | Self::Statistics(_, menu)
-            | Self::Controls(menu, _)
-            | Self::Lobby(_, menu)
-            | Self::Solo(_, SoloState::Paused(menu) | SoloState::Over { menu, .. })
-            | Self::Duel(_, DuelState::Menu(menu) | DuelState::Over { menu, .. }) => {
-                &menu.content.keys
-            }
-            Self::Solo(_, SoloState::Playing { keys, .. })
-            | Self::Duel(_, DuelState::Playing { keys, .. }) => keys,
-            Self::Duel(_, DuelState::Countdown { is_leaving, .. }) => {
-                if *is_leaving {
-                    "Esc again to leave"
-                } else {
-                    "Esc Cancel"
-                }
-            }
-        }
     }
 }

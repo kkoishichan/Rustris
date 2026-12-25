@@ -24,8 +24,6 @@ pub const FLASH_STEPS: f32 = 7.0;
 pub const FADE_STEPS: f32 = 15.0;
 /// Lines of a board that can be seen in the water below it. The word on a board is above them.
 const MIRRORED: i32 = 8;
-/// The rows of pixels at the bottom of the window that belong to the keys.
-const KEYS: i32 = 9;
 
 impl Brush<'_> {
     pub fn draw_board(&mut self, place: (i32, i32), board: &Board) {
@@ -215,10 +213,7 @@ impl Brush<'_> {
         let wave = wave(self.clock.drift());
         let floor = y + block * ROWS;
         let top = floor + 1;
-        let (height, mut end) = (2 * self.picture.height, top + MIRRORED * block);
-        if self.has_keys {
-            end = end.min(height - KEYS);
-        }
+        let (height, end) = (2 * self.picture.height, top + MIRRORED * block);
         for y in top..end.min(height) {
             let depth = (y - top) as f32;
             let shift = (0.8 * (1.9 * (depth / 2.0).floor() + wave).sin()).round() as i32;
@@ -262,7 +257,6 @@ mod tests {
             age: Duration::ZERO,
             depth,
             has_water: false,
-            has_keys: false,
             words: Vec::new(),
             places: Vec::new(),
         });

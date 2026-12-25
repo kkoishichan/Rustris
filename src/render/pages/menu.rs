@@ -815,15 +815,15 @@ impl<'a> Plan<'a> {
     }
 }
 
-/// A menu or a message on a page of its own, with a note below its title and another one above the
-/// keys. Without that one, there is what comes after the last item.
+/// A menu or a message on a page of its own, with a note below its title and another one at the bottom.
+/// Without that one, there is what comes after the last item.
 pub fn draw(u: &mut dyn Surface, menu: Menu, [about, note]: [Option<Note>; 2]) {
     let lines = &menu.content.lines;
     let last = lines.iter().rposition(Line::is_selectable);
     let end = last.map_or(lines.len(), |last| last + 1);
     let about = about.unwrap_or_default();
     let note = note.unwrap_or_else(|| Note::of_lines(&lines[end..]));
-    let sheets = Sheet::all(u.size(), [&about, &note], menu);
+    let sheets = Sheet::all(u.size(), [&about, &note]);
     let places = sheets.iter().map(|sheet| (sheet.font, sheet.place.clone()));
     let places: Vec<_> = places.collect();
     if let Some((i, plan)) = Plan::find(menu, end, &places, false) {

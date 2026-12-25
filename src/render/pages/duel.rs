@@ -9,7 +9,7 @@ use super::menu::{self, Note, Plan, headlines};
 use super::solo::{
     self, Numbers, Shelf, Stage, below_number, keep_board, kept, place_above, within,
 };
-use super::{Place, first_or_last, last_line, write_keys_below, write_menu_keys};
+use super::{Place, first_or_last};
 use crate::game::{BOARD_WIDTH, Game, GameMode, Queue, VISIBLE_HEIGHT};
 use crate::render::duel::{Duel, Side};
 use crate::render::letters::Font;
@@ -259,7 +259,7 @@ impl Room {
             _ => *other == Font::Small || (*other == Font::Large && block > 3),
         });
         let tops: Vec<(Font, i32)> = fonts.map(|font| (font, font.height())).collect();
-        let (number, y) = place_above(height - shape.below, block, &tops, font)?;
+        let (number, y) = place_above(height - shape.below, block, &tops)?;
         Some(Self {
             size,
             block,
@@ -367,7 +367,7 @@ impl Room {
                 } else {
                     self.font.pitch() + 2
                 };
-                self.floor() + 3 + numbers..last_line(self.font, self.size.1) - 1
+                self.floor() + 3 + numbers..self.size.1 - 3
             }
         }
     }
@@ -416,9 +416,8 @@ impl Room {
             Words::BelowBoards => (3..self.size.0 - 3, self.free().start),
             _ => (self.inside.clone(), self.y),
         };
-        // It is better to do without the keys than without larger letters.
-        let keys = last_line(self.font, self.size.1);
-        let ends = [self.floor(), keys - 4, keys - 1, self.size.1 - 1];
+        let bottom = self.size.1;
+        let ends = [self.floor(), bottom - 4, bottom - 1];
         let places = ends.into_iter().filter(|end| *end > start).map(|end| {
             let place = Place {
                 x: x.clone(),
@@ -434,42 +433,30 @@ impl Room {
     }
 }
 
-pub fn draw(u: &mut dyn Surface, duel: &Duel, state: &DuelState, keys: &str) {
+pub fn draw(u: &mut dyn Surface, duel: &Duel, state: &DuelState) {
     let room = Room::new(u.size());
-    if !room.has_opponent() {
-        draw_alone(u, duel, state, keys);
-        return;
-    }
-    let end = draw_both(u, &room, duel, state);
-    match state {
-        DuelState::Menu(_) | DuelState::Over { .. } => {
-            write_menu_keys(u, room.floor().max(end - 2), keys, room.font);
-        }
-        _ => write_keys_below(u, room.floor(), keys, room.font, ink_of_keys(state)),
+    if room.has_opponent() {
+        draw_both(u, &room, duel, state);
+    } else {
+        draw_alone(u, duel, state);
     }
 }
 
-/// What there is to read about the keys can be a question to the player.
-fn ink_of_keys(state: &DuelState) -> Ink {
-    match state {
-        DuelState::Countdown { is_leaving, .. } if *is_leaving => Ink::Alert,
-        _ => Ink::Quiet,
-    }
-}
-
-/// Returns the row of pixels below everything.
-fn draw_both(u: &mut dyn Surface, room: &Room, duel: &Duel, state: &DuelState) -> i32 {
+fn draw_both(u: &mut dyn Surface, room: &Room, duel: &Duel, state: &DuelState) {
     let goes_on = !matches!(state, DuelState::Over { .. });
+    // Only the player is asked something.
+    let is_asked = matches!(state, DuelState::Countdown { .. });
     let sides = duel.sides(goes_on);
     keep_board(u, duel.game);
     let mut word = kept(u, start(duel.game, state));
     let ready = word.take_if(|word| word.is_for_a_return(duel.game));
     for (i, side) in sides.iter().enumerate() {
         let is_loser = matches!(state, DuelState::Over { won, .. } if *won == Some(i == 1));
+        let word = word.as_ref().filter(|_| i == 0 || !is_asked);
         let board = Board {
             field: &below_number(side.field.clone(), room.y, room.block, room.number),
             block: room.block,
-            word: word.as_ref().map(|news| news.lines[0].as_str()),
+            word: word.map(|news| news.lines[0].as_str()),
             progress: None,
             is_in_danger: goes_on && side.field.is_in_danger(),
             is_lost: is_loser,
@@ -496,14 +483,13 @@ fn draw_both(u: &mut dyn Surface, room: &Room, duel: &Duel, state: &DuelState) -
             None => room.stage().draw(u, duel.game),
         },
         // The match goes on, so both boards have to stay in sight.
-        DuelState::Menu(menu) => return draw_menu(u, room, *menu, false),
-        DuelState::Over { menu, .. } => return draw_menu(u, room, *menu, true),
+        DuelState::Menu(menu) => draw_menu(u, room, *menu, false),
+        DuelState::Over { menu, .. } => draw_menu(u, room, *menu, true),
     }
-    room.floor()
 }
 
 /// Only the player, or only the menu.
-fn draw_alone(u: &mut dyn Surface, duel: &Duel, state: &DuelState, keys: &str) {
+fn draw_alone(u: &mut dyn Surface, duel: &Duel, state: &DuelState) {
     let game = duel.game;
     let room = solo::Room::new(u.size(), game.mode);
     let wins = duel.wins.map(text::wins);
@@ -520,30 +506,34 @@ fn draw_alone(u: &mut dyn Surface, duel: &Duel, state: &DuelState, keys: &str) {
         },
         None => Numbers::of(game, current_points(u, game, state)),
     };
-    let is_leaving = ink_of_keys(state) == Ink::Alert;
-    let (hints, question) = if is_leaving { ("", keys) } else { (keys, "") };
-    solo::draw_game(u, &room, game, &numbers, start(game, state), hints);
-    write_keys_below(u, room.floor(), question, Font::Plain, Ink::Alert);
+    solo::draw_game(u, &room, game, &numbers, start(game, state));
     let corner = (room.x + room.width() + 1, room.floor());
     u.garbage(corner, (1, room.block), game.pending_garbage());
-    if let DuelState::Countdown { count, .. } = state {
+    // There is only one place for this and for a question.
+    if let DuelState::Countdown {
+        count,
+        is_leaving: false,
+    } = state
+    {
         let middle = room.x + room.width() / 2;
         u.countdown((middle, (room.y + room.floor()) / 2), &shown(*count));
     }
 }
 
-/// What there is to read on the boards when a match begins.
+/// What there is to read on the boards when a match begins, or before that if the player wants to
+/// leave. Whoever means it presses the same key again.
 fn start(game: &Game, state: &DuelState) -> Option<News> {
     match state {
-        DuelState::Playing { is_waiting, .. } => news::start(game, *is_waiting),
+        DuelState::Countdown { is_leaving, .. } => is_leaving.then(|| News::waiting("LEAVE?")),
+        DuelState::Playing { is_waiting } => news::start(game, *is_waiting),
         DuelState::Menu(_) => news::start(game, false),
-        _ => None,
+        DuelState::Over { .. } => None,
     }
 }
 
 /// How many points can be seen already.
 fn current_points(u: &mut dyn Surface, game: &Game, state: &DuelState) -> u32 {
-    let is_running = matches!(state, DuelState::Playing { is_waiting, .. } if !is_waiting);
+    let is_running = matches!(state, DuelState::Playing { is_waiting: false });
     solo::shown_points(u, game, !is_running)
 }
 
@@ -700,9 +690,8 @@ fn draw_lines(u: &mut dyn Surface, room: &Room, sides: &[Side; 2]) {
     }
 }
 
-/// Draws a menu so that both boards stay in sight, and its title if somebody should read that. Returns
-/// the row of pixels below it.
-fn draw_menu(u: &mut dyn Surface, room: &Room, menu: Menu, has_title: bool) -> i32 {
+/// Draws a menu so that both boards stay in sight, and its title if somebody should read that.
+fn draw_menu(u: &mut dyn Surface, room: &Room, menu: Menu, has_title: bool) {
     let content = menu.content;
     let (mut titles, mut places) = (Vec::new(), Vec::new());
     for (font, place) in room.places() {
@@ -733,7 +722,7 @@ fn draw_menu(u: &mut dyn Surface, room: &Room, menu: Menu, has_title: bool) -> i
     }
     let is_low = room.words == Words::BelowBoards;
     let Some((way, plan)) = Plan::find(menu, content.lines.len(), &places, is_low) else {
-        return room.floor();
+        return;
     };
     let (font, lines, height) = &titles[way];
     let rows = plan.rows();
@@ -745,5 +734,4 @@ fn draw_menu(u: &mut dyn Surface, room: &Room, menu: Menu, has_title: bool) -> i
         u.write_centered((x.0, y), x.1, line, *font, Ink::from(content.tone));
     }
     plan.draw(u);
-    rows.end
 }

@@ -33,7 +33,7 @@ pub const EMBERS: Color = Color::AnsiValue(52);
 pub const ALERT: Color = Color::AnsiValue(203);
 /// Whatever is good to know but should not stand out.
 pub const MUTED: Color = Color::AnsiValue(246);
-/// For the line about the keys.
+/// The same for what only those need who look for it.
 pub const QUIET: Color = Color::AnsiValue(243);
 /// Every other line of garbage, so that one can count them.
 pub const STRIPE: Color = Color::AnsiValue(244);

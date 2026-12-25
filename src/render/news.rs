@@ -24,6 +24,15 @@ pub struct News {
 }
 
 impl News {
+    /// What can be read for as long as the game waits for the player.
+    pub fn waiting(word: &str) -> Self {
+        Self {
+            lines: vec![word.to_string()],
+            age: Duration::MAX,
+            lasts: None,
+        }
+    }
+
     /// News that are worth reading until they reach a certain age.
     fn until(age: Duration, end: Duration, lines: impl FnOnce() -> Vec<String>) -> Option<Self> {
         let lasts = end.checked_sub(age).filter(|left| !left.is_zero())?;
@@ -44,11 +53,7 @@ impl News {
 /// What is called out while the game waits for the player, and when it begins.
 pub fn start(game: &Game, is_waiting: bool) -> Option<News> {
     if is_waiting {
-        return Some(News {
-            lines: vec!["READY".to_string()],
-            age: Duration::MAX,
-            lasts: None,
-        });
+        return Some(News::waiting("READY"));
     }
     News::until(game.elapsed(), GO_TIME, || vec!["GO!".to_string()])
 }

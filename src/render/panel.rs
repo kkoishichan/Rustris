@@ -129,8 +129,6 @@ pub(super) struct Content {
     pub title: String,
     pub tone: Tone,
     pub lines: Vec<Line>,
-    /// Which keys there are to press.
-    pub keys: String,
 }
 
 /// A menu with the cursor on one of its items.
@@ -164,7 +162,6 @@ impl<T: Copy + PartialEq> Panel<T> {
                 title: title.to_string(),
                 tone,
                 lines: Vec::new(),
-                keys: String::new(),
             },
             items: Vec::new(),
             columns: 1,
@@ -174,17 +171,6 @@ impl<T: Copy + PartialEq> Panel<T> {
     /// Says how many items are side by side on the page, after the first one.
     pub fn side_by_side(self, columns: usize) -> Self {
         Self { columns, ..self }
-    }
-
-    /// Sets the explanation of keys at the bottom of the screen.
-    pub fn keys(mut self, keys: &str) -> Self {
-        self.content.keys = keys.to_string();
-        self
-    }
-
-    /// The usual explanation for a menu, followed by what is special about it. This comes last.
-    pub fn menu_keys(self, keys: &str) -> Self {
-        self.keys(&format!("↑ ↓ Select   Enter OK   {keys}"))
     }
 
     fn line(mut self, line: Line) -> Self {

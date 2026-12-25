@@ -59,7 +59,7 @@ fn wait_for_client(
 ) -> io::Result<Option<Connection>> {
     let ip = net::local_ip().map_or("No network".to_string(), |ip| ip.to_string());
     let mut error = String::new();
-    let page = Panel::new(HOST_TITLE).keys("Esc Back");
+    let page = Panel::new(HOST_TITLE);
     // Those that have connected but not introduced themselves yet, and since when. One that stays
     // silent must not keep the others waiting.
     let mut guests: VecDeque<(Handshake, Instant)> = VecDeque::new();
@@ -151,11 +151,10 @@ fn failed(addr: SocketAddr, error: NetError) -> Panel<bool> {
         .blank()
         .item(true, "Retry")
         .item(false, "Back")
-        .menu_keys("Esc Back")
 }
 
 fn connect(console: &mut Console, addr: SocketAddr) -> Result<(Connection, Settings), Failure> {
-    let page = message(JOIN_TITLE, &["Connecting..."], None).keys("Esc Cancel");
+    let page = message(JOIN_TITLE, &["Connecting..."], None);
     let page = with_address(page, addr);
     let mut attempt = Connecting::to(addr);
     let conn = wait_for(
@@ -166,7 +165,7 @@ fn connect(console: &mut Console, addr: SocketAddr) -> Result<(Connection, Setti
         || attempt.poll(),
     )?;
 
-    let page = message(JOIN_TITLE, &["Connected!", "Starting..."], None).keys("Esc Cancel");
+    let page = message(JOIN_TITLE, &["Connected!", "Starting..."], None);
     let mut handshake = Handshake::as_client(conn);
     let settings = wait_for(
         console,

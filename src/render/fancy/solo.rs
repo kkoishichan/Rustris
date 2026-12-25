@@ -305,10 +305,7 @@ mod tests {
     use crate::render::fancy::tests::draw_at_rest;
     use crate::render::tests::playing;
 
-    const PLAYING: SoloState = SoloState::Playing {
-        is_waiting: false,
-        keys: "",
-    };
+    const PLAYING: SoloState = SoloState::Playing { is_waiting: false };
 
     fn landscape(game: &Game, state: &SoloState, size: (i32, i32)) -> Landscape {
         Standing::of(game, state).landscape(size)

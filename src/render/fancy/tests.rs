@@ -218,8 +218,7 @@ fn everything_can_be_read_in_front_of_northern_lights() {
         .muted("Was 1,312,480")
         .blank()
         .item(true, "Retry")
-        .item(false, "Menu")
-        .menu_keys("R Retry   Esc Menu");
+        .item(false, "Menu");
     let start = Panel::new("").item((), "Classic");
     lost_in(
         [(84, 63), (125, 63), (200, 60), (320, 90), (426, 120)],
@@ -310,8 +309,7 @@ fn a_record_can_be_read_near_a_black_hole() {
         .muted("Was 1,312,480")
         .blank()
         .item(true, "Retry")
-        .item(false, "Menu")
-        .menu_keys("R Retry   Esc Menu");
+        .item(false, "Menu");
     for level in [10, 16, 20] {
         let mut game = quiet_game(GameMode::Endless);
         (game.level, game.lines) = (level, 10 * level - 5);
@@ -397,8 +395,7 @@ fn matches_with_bots_can_be_read_at_every_level() {
         .muted("Best 1,312,480")
         .blank()
         .item(0, "Retry")
-        .item(1, "Menu")
-        .menu_keys("R Retry   Esc Menu");
+        .item(1, "Menu");
     let action = ClearAction {
         sent: 4,
         ..great_action()
@@ -530,7 +527,7 @@ fn no_light_comes_and_goes_with_the_pieces() {
             game.update(Duration::from_secs(seconds));
             let opponent = game.snapshot();
             let duel = duel(&game, &opponent);
-            seen.push(lights(&in_play(&duel, false, ""), size).0);
+            seen.push(lights(&in_play(&duel, false), size).0);
         }
         seen.dedup();
         assert_eq!(seen.len(), 1, "{mode:?} in {size:?}: {seen:?}");
@@ -619,7 +616,7 @@ fn pieces_stand_out_from_the_glass() {
         game.level = level;
         let opponent = game.snapshot();
         let duel = duel(&game, &opponent);
-        let screen = in_play(&duel, false, "");
+        let screen = in_play(&duel, false);
         let whole = (size.0 as i32, 2 * size.1 as i32);
         let (x, y, scale) = if mode.is_match() {
             let room = pages::duel::Room::new(whole);
@@ -726,7 +723,7 @@ fn nothing_moves_around_a_player_who_does_nothing() {
         game.update(Duration::from_secs(5));
         let opponent = game.snapshot();
         let duel = duel(&game, &opponent);
-        let screen = in_play(&duel, false, "");
+        let screen = in_play(&duel, false);
         for size in SIZES {
             let mut style = Fancy::default();
             let mut draw = |now| {
@@ -766,7 +763,7 @@ fn a_match_against_a_bot_pauses_where_it_takes_place() {
             words: Vec::new(),
             ..landscape(screen, (width as i32, 2 * height as i32), None, None)
         };
-        assert!(place(&pause) == place(&in_play(&duel, false, "")));
+        assert!(place(&pause) == place(&in_play(&duel, false)));
     }
 }
 

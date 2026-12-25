@@ -10,7 +10,7 @@ use crate::net::{Connection, MatchOutcome, NetError, NetMessage};
 use crate::render::{Duel, DuelState, Panel, Screen, Tone, text};
 use crate::storage::History;
 use crate::ui::console::{Console, add_sound_switches};
-use crate::ui::session::{Session, is_menu_key, key_hints, show_match};
+use crate::ui::session::{Session, is_menu_key, show_match};
 
 const COUNTDOWN_START: u8 = 3;
 const COUNTDOWN_STEP: Duration = Duration::from_secs(1);
@@ -196,7 +196,6 @@ fn fight(
     // While this menu is open, the match goes on.
     let mut options: Option<Options> = None;
     let mut last_heard = Instant::now();
-    let keys = key_hints(&session.game, "Options");
     let mut last_view = None;
     console.audio.start_bgm(&session.game);
     console.audio.play(Sfx::Go);
@@ -247,7 +246,7 @@ fn fight(
             last_view = None;
             continue;
         }
-        show_match(console, &duel, false, &keys, &mut last_view)?;
+        show_match(console, &duel, false, &mut last_view)?;
         match console.terminal.poll_key(timeout)? {
             Some(key) if is_menu_key(key.code) && !key.repeated => {
                 console.audio.play(Sfx::Pause);
@@ -324,7 +323,7 @@ impl Options {
             .item(OptionsItem::Resume, "Resume")
             .item_or_question(OptionsItem::Forfeit, "Forfeit", self.asked)
             .blank();
-        add_sound_switches(menu, audio, OptionsItem::Sound).menu_keys("Esc Resume")
+        add_sound_switches(menu, audio, OptionsItem::Sound)
     }
 
     /// Shows the menu and waits up to `timeout` for a key. Returns whether to give up once the player
@@ -393,15 +392,13 @@ impl Rematch {
         }
         .blank();
         if self.lost_peer.is_some() {
-            page.gone("Rematch").item(false, "Menu").keys("Esc Menu")
+            page.gone("Rematch").item(false, "Menu")
         } else if self.we_asked {
             // A request cannot be taken back, one can only leave. That is not an item, because then
             // pressing Enter once too often would be enough to lose the opponent.
-            page.gone("Rematch").gone("Menu").keys("Esc Menu")
+            page.gone("Rematch").gone("Menu")
         } else {
-            page.item(true, "Rematch")
-                .item(false, "Menu")
-                .menu_keys("Esc Menu")
+            page.item(true, "Rematch").item(false, "Menu")
         }
     }
 }
