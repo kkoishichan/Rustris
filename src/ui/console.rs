@@ -210,11 +210,30 @@ impl Console {
     /// For a screen that is there already: shows it again if it is going to look different by now. A
     /// landscape is too much work to paint it each time.
     pub fn refresh(&mut self, screen: &Screen) -> io::Result<()> {
-        self.audio.set_focus(self.terminal.has_focus());
-        if self.terminal.is_due() {
+        let has_focus = self.terminal.has_focus();
+        self.audio.set_focus(has_focus);
+        // What stands still while the player is away moves again as soon as they are back.
+        let is_back = self.painter.is_alone && has_focus;
+        if self.terminal.is_due() || is_back {
             self.show(screen)?;
         }
         Ok(())
+    }
+
+    /// For a screen that somebody has to look after again and again: shows it if there is something new
+    /// since the last time, and refreshes it if not. `view` is all that can change on it, and `last`
+    /// remembers that.
+    pub fn show_news<V: PartialEq>(
+        &mut self,
+        screen: &Screen,
+        view: V,
+        last: &mut Option<V>,
+    ) -> io::Result<()> {
+        if last.as_ref() == Some(&view) {
+            return self.refresh(screen);
+        }
+        *last = Some(view);
+        self.show(screen)
     }
 
     /// Makes menus ignore keys for a moment. What is pressed when something comes to a sudden end was
@@ -288,6 +307,16 @@ impl Console {
         timeout: impl Into<Option<Duration>>,
     ) -> io::Result<Option<(KeyCode, T)>> {
         self.show(&screen(menu.at(*cursor)))?;
+        self.listen(menu, cursor, timeout)
+    }
+
+    /// Like `poll`, for a menu that is on the screen already.
+    pub fn listen<T: Copy + PartialEq>(
+        &mut self,
+        menu: &Panel<T>,
+        cursor: &mut T,
+        timeout: impl Into<Option<Duration>>,
+    ) -> io::Result<Option<(KeyCode, T)>> {
         let Some(key) = self.terminal.poll_key(timeout)? else {
             return Ok(None);
         };

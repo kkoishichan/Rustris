@@ -73,6 +73,7 @@ fn number_of(amount: &str) -> &str {
     amount.trim_end_matches(char::is_lowercase)
 }
 
+#[derive(Clone, PartialEq)]
 pub(super) enum Line {
     Text(String, Tone),
     /// Something that comes and goes. It always has the same room.
@@ -125,6 +126,7 @@ impl Line {
 }
 
 /// The texts of a menu or a message.
+#[derive(Clone, PartialEq)]
 pub(super) struct Content {
     pub title: String,
     pub tone: Tone,
@@ -142,6 +144,7 @@ pub struct Menu<'a> {
 /// A menu or a message, whatever it looks like.
 ///
 /// What the cursor can be on carries an id of type `T`.
+#[derive(Clone, PartialEq)]
 pub struct Panel<T> {
     content: Content,
     /// The lines that the cursor can be on, and their ids.

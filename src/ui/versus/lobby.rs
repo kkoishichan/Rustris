@@ -65,6 +65,7 @@ fn wait_for_client(
     // Those that have connected but not introduced themselves yet, and since when. One that stays
     // silent must not keep the others waiting.
     let mut guests: VecDeque<(Handshake, Instant)> = VecDeque::new();
+    let mut last_view = None;
     loop {
         for conn in listener.incoming() {
             if guests.len() == MAX_GUESTS {
@@ -85,17 +86,6 @@ fn wait_for_client(
                 Err(e) => error = text::net_error(e),
             }
         }
-        let screen = |menu| {
-            let error = &error;
-            Screen::Lobby(
-                Lobby {
-                    ip: &ip,
-                    port,
-                    error,
-                },
-                menu,
-            )
-        };
         let page = Panel::new(HOST_TITLE);
         // Nobody can choose what cannot be seen.
         let page = if render::has_way_back(console.terminal.size(), &ip) {
@@ -104,7 +94,14 @@ fn wait_for_client(
             stays = true;
             page
         };
-        let answer = console.poll(screen, &page, &mut stays, CALM_POLL_INTERVAL)?;
+        let lobby = Lobby {
+            ip: &ip,
+            port,
+            error: &error,
+        };
+        let screen = Screen::Lobby(lobby, page.at(stays));
+        console.show_news(&screen, (stays, error.clone()), &mut last_view)?;
+        let answer = console.listen(&page, &mut stays, CALM_POLL_INTERVAL)?;
         if let Some((KeyCode::Esc, _) | (KeyCode::Enter, false)) = answer {
             console.audio.play(Sfx::MenuBack);
             return Ok(None);

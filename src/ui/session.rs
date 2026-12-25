@@ -19,21 +19,16 @@ const TIME_BETWEEN_WAITS: Duration = Duration::from_secs(10);
 /// and both boards.
 type View = (bool, BoardSnapshot, Option<BoardSnapshot>);
 
-/// Shows a match that is being played. Somebody has to look after it so often that it does not get
-/// painted again if there is nothing new since the last time, which `last` remembers.
+/// Shows a match that is being played.
 pub fn show_match(
     console: &mut Console,
     duel: &Duel,
     is_waiting: bool,
     last: &mut Option<View>,
 ) -> io::Result<()> {
-    let view = Some((is_waiting, duel.game.snapshot(), duel.opponent.cloned()));
+    let view = (is_waiting, duel.game.snapshot(), duel.opponent.cloned());
     let screen = Screen::Duel(duel, DuelState::Playing { is_waiting });
-    if *last == view {
-        return console.refresh(&screen);
-    }
-    *last = view;
-    console.show(&screen)
+    console.show_news(&screen, view, last)
 }
 
 /// Opens and closes the menu during a game.

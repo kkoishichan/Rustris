@@ -428,6 +428,7 @@ fn show_result(
 
     let mut rematch = Rematch::default();
     let mut cursor = true;
+    let mut last_view = None;
     console.settle();
     loop {
         if rematch.lost_peer.is_none() {
@@ -470,11 +471,14 @@ fn show_result(
             opponent: end.opponent.as_ref(),
             wins: Some(end.wins_after(wins)),
         };
-        let screen = |menu| {
-            let won = Some(end.won);
-            Screen::Duel(&duel, DuelState::Over { won, menu })
+        let state = DuelState::Over {
+            won: Some(end.won),
+            menu: page.at(cursor),
         };
-        match console.poll(screen, &page, &mut cursor, CALM_POLL_INTERVAL)? {
+        // Who has won is on the page.
+        let view = (cursor, page.clone(), end.opponent.clone());
+        console.show_news(&Screen::Duel(&duel, state), view, &mut last_view)?;
+        match console.listen(&page, &mut cursor, CALM_POLL_INTERVAL)? {
             Some((KeyCode::Enter, true)) if rematch.we_asked => {}
             Some((KeyCode::Enter, true)) => {
                 // The end of this match must not be heard in the next one.

@@ -598,6 +598,47 @@ fn news_and_landscapes_ask_for_the_next_frame() {
     assert!(lasts(Style::Fancy, &Screen::Panel(menu.at(()))).is_some());
 }
 
+/// A page that waits for somebody else is not painted again before the time that it asks for.
+#[test]
+fn nothing_changes_before_the_next_frame() {
+    let game = quiet_game(GameMode::Versus);
+    let opponent = game.snapshot();
+    let duel = duel(&game, &opponent);
+    let menu = Panel::new("").item((), "");
+    let lobby = Lobby {
+        ip: "10.0.0.1",
+        port: 1,
+        error: "",
+    };
+    let pages = [
+        Screen::Lobby(lobby, menu.at(())),
+        after_play(&duel, Ending::Lost, menu.at(())),
+    ];
+    let draw = |painter: &mut Painter, screen: &Screen, now| {
+        let mut frame = Frame::new((80, 24));
+        painter.draw(&mut frame, screen, now);
+        frame
+    };
+    for style in [Style::Terminal, Style::Fancy] {
+        for page in &pages {
+            // One of them never stops painting.
+            let [mut busy, mut calm] = [(); 2].map(|()| Painter::new(style));
+            for painter in [&mut busy, &mut calm] {
+                draw(painter, &in_play(&duel, false), Duration::ZERO);
+            }
+            let mut since = Duration::ZERO;
+            let mut shown = draw(&mut calm, page, since);
+            for now in (0..2000).step_by(20).map(Duration::from_millis) {
+                if shown.lasts.is_some_and(|time| now - since >= time) {
+                    (shown, since) = (draw(&mut calm, page, now), now);
+                }
+                let frame = draw(&mut busy, page, now);
+                assert!(shown.rows().eq(frame.rows()), "{style:?} after {now:?}");
+            }
+        }
+    }
+}
+
 /// In every style.
 #[test]
 fn a_match_counts_down() {
