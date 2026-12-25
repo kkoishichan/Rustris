@@ -1,4 +1,4 @@
-//! The title above a heap of pieces.
+//! The title, and a heap of pieces on both sides of the menu.
 
 use super::canvas::Canvas;
 use super::palette::{MUTED, RAINBOW, piece_color};
@@ -10,8 +10,12 @@ use crate::render::pages::main_menu::Room;
 use crate::render::pages::{first_or_last, scale_for};
 use crate::render::surface::Surface;
 
-/// How high the heap is at the edges and in the middle, with up to one more block here and there.
-const HEAP_HEIGHTS: [f32; 2] = [6.0, 0.0];
+/// How high the heap is at the edges, in blocks. In a wide window, there is one more for every so many
+/// columns, and there can be one more here and there. In the middle, there is nothing.
+const HEAP_HEIGHT: f32 = 5.0;
+const HIGHER_EVERY: f32 = 24.0;
+/// In even wider windows, there are more free columns between both sides.
+const MOST_COLUMNS: usize = 64;
 /// How many heaps to try.
 const HEAPS: u32 = 32;
 
@@ -20,7 +24,7 @@ type Place = (usize, usize);
 /// That, and the kind of piece that it belongs to.
 type Block = (Place, usize);
 
-/// The pieces below the title. Finding their places takes longer than everything else on the page.
+/// The pieces beside the menu. Finding their places takes longer than everything else on the page.
 #[derive(Default)]
 pub struct Heap {
     columns: usize,
@@ -30,23 +34,31 @@ pub struct Heap {
 impl Heap {
     fn blocks_for(&mut self, columns: usize) -> &[Block] {
         if self.columns != columns {
-            *self = Self {
-                columns,
-                blocks: heap(columns),
-            };
+            let count = columns.min(MOST_COLUMNS);
+            let mut blocks = heap(count);
+            for ((column, _), _) in &mut blocks {
+                if *column >= count / 2 {
+                    *column += columns - count;
+                }
+            }
+            *self = Self { columns, blocks };
         }
         &self.blocks
     }
 }
 
-/// Draws what is above the names of the modes.
+/// Draws what is around the menu.
 pub fn draw_behind(canvas: &mut Canvas, heap: &mut Heap) {
     let size = canvas.size();
     let scale = scale_for(size);
-    let ground = Room::new(size).modes / 2 - 2 * scale;
+    // Below it, there is only the line about the keys.
+    let ground = if scale > 1 {
+        size.1 / 2
+    } else {
+        size.1 / 2 - 2
+    };
     let block = 2 * scale;
-    let columns = size.0.div_euclid(block) + 1;
-    let blocks = heap.blocks_for(columns as usize);
+    let blocks = heap.blocks_for((size.0 / block + 1) as usize);
     for &((column, height), kind) in blocks {
         let row = ground - scale * (height as i32 + 1);
         let place = (block * column as i32, row);
@@ -56,21 +68,11 @@ pub fn draw_behind(canvas: &mut Canvas, heap: &mut Heap) {
         canvas.put(x, ground, '▔', MUTED);
     }
 
-    let (width, height) = title::size(scale);
+    let (width, _) = title::size(scale);
     let is_large = width + 2 <= size.0;
-    let (width, height) = if is_large {
-        (width, height)
-    } else {
-        SMALL_TITLE
-    };
+    let width = if is_large { width } else { SMALL_TITLE };
     let left = (size.0 - width) / 2;
-    // In the middle between the upper edge of the window and the highest block below the title.
-    let below = blocks.iter().filter(|((column, _), _)| {
-        let x = block * *column as i32;
-        (left - block..left + width).contains(&x)
-    });
-    let highest = below.map(|((_, height), _)| *height as i32 + 1).max();
-    let row = (ground - scale * highest.unwrap_or(0) - height).max(0) / 2;
+    let row = Room::new(size).title / 2;
     if is_large {
         title::draw(canvas, (left, row), scale);
     } else {
@@ -78,8 +80,8 @@ pub fn draw_behind(canvas: &mut Canvas, heap: &mut Heap) {
     }
 }
 
-/// Columns and rows of the title in small letters.
-const SMALL_TITLE: (i32, i32) = (22, 3);
+/// Columns of the title in small letters.
+const SMALL_TITLE: i32 = 22;
 
 fn draw_small_title(canvas: &mut Canvas, (x, row): (i32, i32)) {
     let mut left = 2 * x;
@@ -107,17 +109,21 @@ fn heap(columns: usize) -> Vec<Block> {
 /// Also returns how many of them touch another one of their colour, but gives up as soon as that is no
 /// better than what there is already.
 fn pile_up(columns: usize, first_turn: u32, most: usize) -> Option<(Vec<Block>, usize)> {
+    let edge = HEAP_HEIGHT + columns as f32 / HIGHER_EVERY;
     let limits = (0..columns).map(|column| {
         let from_middle = (2.0 * column as f32 / columns as f32 - 1.0).abs();
-        let [edge, middle] = HEAP_HEIGHTS;
-        let height = middle + (edge - middle) * from_middle.powi(2);
-        let height = (height + noise(0, column)) as usize;
+        let height = (edge * from_middle.powi(2) + noise(0, column)) as usize;
         // Nothing but a long flat piece would fit there.
         if height < 2 { 0 } else { height }
     });
     let limits: Vec<usize> = limits.collect();
     let mut tops = vec![0; columns];
     let (mut blocks, mut lumps) = (Vec::new(), 0);
+    // What is at every place, with some room around all of them.
+    let width = columns + 2;
+    let index = |(column, height): Place| (height + 1) * width + column + 1;
+    let highest = limits.iter().copied().max().unwrap_or(0);
+    let mut kinds_at = vec![None; width * (highest + 2)];
     // Columns where nothing fits any more.
     let mut is_done = vec![false; columns];
     for turn in first_turn.. {
@@ -126,10 +132,11 @@ fn pile_up(columns: usize, first_turn: u32, most: usize) -> Option<(Vec<Block>, 
         }
         // The next piece goes where the heap is lowest.
         let open = (0..columns).filter(|&column| !is_done[column] && tops[column] < limits[column]);
-        let Some(lowest) = open.min_by_key(|&column| (tops[column], pick(turn, column, 100)))
-        else {
+        let Some(top) = open.clone().map(|column| tops[column]).min() else {
             break;
         };
+        let lowest: Vec<usize> = open.filter(|&column| tops[column] == top).collect();
+        let lowest = lowest[pick(turn, columns + 1, lowest.len())];
         let fits = |(_, places): &(usize, [Place; 4])| {
             places.iter().all(|&(column, height)| {
                 let is_closed = |top| height == top || places.contains(&(column, height - 1));
@@ -138,9 +145,11 @@ fn pile_up(columns: usize, first_turn: u32, most: usize) -> Option<(Vec<Block>, 
         };
         // Together, they would look like one lump.
         let touches = |(kind, places): &(usize, [Place; 4])| {
-            let own = blocks.iter().filter(|(_, other)| other == kind);
-            let mut places = own.flat_map(|(other, _)| places.iter().map(move |own| (own, other)));
-            places.any(|(a, b): (&Place, &Place)| a.0.abs_diff(b.0) + a.1.abs_diff(b.1) == 1)
+            let around = places.iter().flat_map(|&place| {
+                let i = index(place);
+                [i - width, i - 1, i + 1, i + width]
+            });
+            around.into_iter().any(|i| kinds_at[i] == Some(*kind))
         };
         let place = (lowest, tops[lowest]);
         let start = pick(turn, columns, KIND_COUNT);
@@ -159,6 +168,7 @@ fn pile_up(columns: usize, first_turn: u32, most: usize) -> Option<(Vec<Block>, 
         lumps += usize::from(touches(&(kind, places)));
         for (column, height) in places {
             tops[column] = tops[column].max(height + 1);
+            kinds_at[index((column, height))] = Some(kind);
             blocks.push(((column, height), kind));
         }
     }
@@ -188,23 +198,23 @@ mod tests {
     #[test]
     fn the_heap_consists_of_pieces_without_holes_between_them() {
         for columns in [17, 40, 63, 100, 150] {
-            let blocks = heap(columns);
-            for &((column, height), _) in &blocks {
+            let mut heap = Heap::default();
+            let blocks = heap.blocks_for(columns);
+            for &((column, height), _) in blocks {
                 let is_block = |place| blocks.iter().any(|(other, _)| *other == place);
                 assert!(height == 0 || is_block((column, height - 1)));
-                assert!(height < 7);
+                assert!(height < 12);
             }
-            // The title is above a place that is free.
+            // The menu is there.
             let is_free = |column: usize| blocks.iter().all(|((other, _), _)| *other != column);
             let middle = columns / 3..2 * columns / 3;
             assert!(middle.filter(|&column| is_free(column)).count() > columns / 6);
         }
     }
 
-    /// In even wider heaps, that may happen here and there.
     #[test]
     fn pieces_of_a_colour_do_not_touch() {
-        for columns in 17..=72 {
+        for columns in 17..=MOST_COLUMNS {
             let blocks = heap(columns);
             let pieces: Vec<&[Block]> = blocks.chunks(4).collect();
             let touches = |(a, b): (&[Block], &[Block])| {

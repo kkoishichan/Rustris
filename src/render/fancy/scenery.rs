@@ -68,9 +68,9 @@ pub struct Sun {
 }
 
 impl Sun {
-    /// `height` is 0 at the horizon and 1 as high as it gets in a window with this many rows.
-    pub fn new(x: i32, rows: i32, radius: i32, height: f32) -> Self {
-        let low = horizon(2 * rows) as f32 + 0.1 * radius as f32;
+    /// `height` is 0 at the horizon, which is that row of pixels, and 1 as high as it gets.
+    pub fn new(x: i32, horizon: i32, radius: i32, height: f32) -> Self {
+        let low = horizon as f32 + 0.1 * radius as f32;
         let high = (radius + 3) as f32;
         Self {
             x,
@@ -110,6 +110,9 @@ pub struct Landscape {
     /// How red the sun gets on its way down, from 0 to 1. Words can be in front of it there.
     pub haze: f32,
     pub sun: Sun,
+    /// The first row of pixels below the sky. The higher it is, the smaller is everything in front of
+    /// it.
+    pub horizon: i32,
     pub is_eclipsed: bool,
     pub stars: usize,
     /// How much of the tree in the garden is in blossom, up to 1, and how many petals fall from it.
@@ -120,7 +123,8 @@ pub struct Landscape {
 }
 
 impl Landscape {
-    pub fn new(place: GameMode, look: Look, sun: Sun, width: i32) -> Self {
+    /// For a window with these columns and rows.
+    pub fn new(place: GameMode, look: Look, sun: Sun, (width, rows): (i32, i32)) -> Self {
         let stars = match place {
             GameMode::Marathon => width / 3,
             GameMode::Endless => 2 * width / 3,
@@ -133,6 +137,7 @@ impl Landscape {
             dimmed: 0.0,
             haze: 0.0,
             sun,
+            horizon: horizon(2 * rows),
             is_eclipsed: false,
             stars: stars as usize,
             bloom: 1.0,
@@ -143,8 +148,11 @@ impl Landscape {
 
     /// Whether it is the same as another one, except for the time of day.
     pub fn is_like(&self, other: &Self) -> bool {
-        let sun = |landscape: &Self| (landscape.sun.x, landscape.sun.radius);
-        (self.place, self.look, sun(self)) == (other.place, other.look, sun(other))
+        let place = |landscape: &Self| {
+            let Sun { x, radius, .. } = landscape.sun;
+            (landscape.place, x, radius, landscape.horizon)
+        };
+        self.look == other.look && place(self) == place(other)
     }
 
     /// Whether anything in it moves by itself. In the desert, there is only sand.
@@ -161,10 +169,10 @@ impl Landscape {
             look,
             haze: self.haze,
             sun: self.sun,
-            unit: 2.0 * rows as f32 / HEIGHT,
+            unit: self.horizon as f32 / (HORIZON * HEIGHT),
             width,
             height: 2 * rows,
-            horizon: horizon(2 * rows),
+            horizon: self.horizon,
             wave: wave(tick),
         };
         let mut stars = view.stars(self.stars, tick);
@@ -275,10 +283,14 @@ fn sunlight(look: &Look, haze: f32, y: i32, height: i32) -> Rgb {
 /// The pixels of a sky, in which the sun has a halo of flat rings.
 fn sky(landscape: &Landscape, (width, height): (i32, i32), rings: &[Ring]) -> Vec<Rgb> {
     let Landscape {
-        look, sun, haze, ..
+        look,
+        sun,
+        horizon,
+        haze,
+        ..
     } = landscape;
     let outer = RING_NIGHTS.map(|part| look.glow.mix(look.night, part));
-    let edges = RINGS.map(|part| part * height as f32);
+    let edges = RINGS.map(|part| part * *horizon as f32 / HORIZON);
     let pixels = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
     let color = |(x, y)| {
         let distance = sun.distance(x, y) - sun.radius as f32;
@@ -294,7 +306,12 @@ fn sky(landscape: &Landscape, (width, height): (i32, i32), rings: &[Ring]) -> Ve
     pixels.map(color).collect()
 }
 
-/// The first row of pixels below the sky.
+/// How far from the middle of a sun with this radius nothing bright can be read.
+pub fn glare(radius: i32, horizon: i32) -> i32 {
+    (HALO_WIDTH * (radius as f32 + RINGS[1] * horizon as f32 / HORIZON)).ceil() as i32
+}
+
+/// The usual horizon in a window with so many rows of pixels.
 pub fn horizon(height: i32) -> i32 {
     (HORIZON * height as f32 / 2.0).round() as i32 * 2
 }
@@ -342,7 +359,7 @@ impl View {
     fn stars(&self, count: usize, tick: i32) -> Vec<Star> {
         // Steps of these sizes spread any number of them evenly.
         const STEPS: [f32; 2] = [0.754_877_7, 0.569_840_3];
-        let halo = self.sun.radius as f32 + RINGS[1] * self.height as f32;
+        let halo = self.sun.radius as f32 + RINGS[1] * self.horizon as f32 / HORIZON;
         let star = |i: usize| {
             let [x, y] = STEPS.map(|step| (0.5 + step * i as f32).fract());
             let twinkle = if (i + tick as usize) % 9 == 0 {
@@ -552,8 +569,10 @@ impl View {
                 let place = (y * self.width + i) as usize;
                 let shift = (1.5 * (self.wave + y as f32).sin()).round() as i32;
                 let x = pick(21, place, self.width as usize) as i32 + shift;
+                // Fewer waves catch the light far away from the sun.
+                let away = (x - self.sun.x).abs() as f32 / self.width as f32;
                 for x in x..x + 2 + pick(22, place, 6) as i32 {
-                    self.picture.blend(x, y, glow, 0.16);
+                    self.picture.blend(x, y, glow, 0.15 * (1.0 - away));
                 }
             }
             // The way of the sun over the water.
@@ -561,7 +580,7 @@ impl View {
                 let narrow = if y % 2 == 0 { 1.0 } else { 0.55 };
                 let half = radius * (1.1 - 0.5 * depth) * narrow;
                 let half = (half + 1.6 * (2.3 * y as f32 + self.wave).sin()).round() as i32;
-                let color = tone.mix(sun, strength * (0.75 - 0.5 * depth));
+                let color = tone.mix(sun, strength * (0.66 - 0.4 * depth));
                 self.picture
                     .paint((self.sun.x - half, y), (2 * half, 1), color);
             }
@@ -641,9 +660,10 @@ impl View {
         for x in 0..self.width {
             self.column(x, shore(self.horizon, x), self.look.ink);
         }
-        // The moon is in the middle of the room that there is.
+        // The moon is in the middle of the room that there is. In a narrow window, the tree is below
+        // something else.
         let Sun { x, radius, .. } = self.sun;
-        let (room, radius) = (2 * x, radius as f32);
+        let (room, radius) = ((2 * x).max(24), radius as f32);
         let height = (self.horizon as f32 / 2.0).min(room as f32 / (CROWN[0] + CROWN[1]));
         let trunk = (x as f32 - 0.8 * radius).max(CROWN[0] * height).round() as i32;
         self.tree(trunk, height, bloom, tick, petals);
@@ -652,7 +672,7 @@ impl View {
         if lantern + 4 * size < room {
             self.lantern(lantern, size);
         }
-        self.lake(0.5);
+        self.lake(0.58);
     }
 
     /// Raises the shore around `x`. Returns the row of its top.

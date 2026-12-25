@@ -6,7 +6,7 @@ use super::look::{ALERT, Look};
 use super::motion::{Clock, Phase};
 use super::scenery::{Landscape, Ring, Sun, horizon};
 use crate::game::{GameMode, VISIBLE_HEIGHT};
-use crate::render::pages::duel::Room;
+use crate::render::pages::duel::{Room, Words};
 use crate::render::pages::scale_for;
 use crate::render::surface::Surface;
 use crate::render::{Duel, DuelState};
@@ -29,10 +29,10 @@ fn sun(state: &DuelState, (width, rows): (i32, i32)) -> Sun {
     let (room, scale) = (Room::new(size), scale_for(size));
     let (x, _) = room.center();
     match state {
-        // It has to be above the houses, and there it must not be behind any pieces.
-        DuelState::Countdown { .. } if !room.is_low => {
+        // As far above the houses as possible, but not behind any pieces.
+        DuelState::Countdown { .. } if room.words == Words::Between => {
             let radius = (9 * scale).min((room.middle.end - room.middle.start) / 2);
-            let y = room.y + radius;
+            let y = room.y + radius - 2;
             Sun { x, y, radius }
         }
         DuelState::Countdown { .. } | DuelState::Playing { .. } | DuelState::Menu(_) => Sun {
@@ -51,7 +51,7 @@ fn sun(state: &DuelState, (width, rows): (i32, i32)) -> Sun {
 /// In a window with these columns and rows.
 pub fn landscape(duel: &Duel, state: &DuelState, size: (i32, i32)) -> Landscape {
     let look = Look::of(GameMode::Versus, 1);
-    let mut landscape = Landscape::new(GameMode::Versus, look, sun(state, size), size.0);
+    let mut landscape = Landscape::new(GameMode::Versus, look, sun(state, size), size);
     landscape.dimmed = match state {
         DuelState::Countdown { .. } => DIMMED[0],
         DuelState::Playing { .. } | DuelState::Menu(_) => DIMMED[1],
@@ -85,10 +85,11 @@ pub fn rings(act: &Phase<Act>, clock: &mut Clock) -> Vec<Ring> {
 /// Attacks of the player are on their way for a moment, and so are those of the opponent. They pass
 /// behind the words about them.
 pub fn draw_behind(brush: &mut Brush, duel: &Duel, state: &DuelState) {
+    let room = Room::new(brush.size());
+    brush.add_water(room.floor());
     if matches!(state, DuelState::Over { .. }) {
         return;
     }
-    let room = Room::new(brush.size());
     let sent = duel.game.last_action();
     let sent = sent.map(|(action, age)| (action.sent, age));
     let received = duel.game.last_attack();

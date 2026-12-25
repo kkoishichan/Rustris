@@ -141,7 +141,7 @@ fn failed(addr: SocketAddr, error: NetError) -> Panel<bool> {
     with_address(page, addr)
         .blank()
         .item(true, "Retry")
-        .beside(false, "Back")
+        .item(false, "Back")
         .menu_keys("Esc Back")
 }
 

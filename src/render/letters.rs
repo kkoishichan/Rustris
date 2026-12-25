@@ -4,7 +4,7 @@
 /// The rows of every letter from top to bottom. Some of them go below the line. There are only
 /// capitals.
 #[rustfmt::skip]
-const LETTERS: [(char, &str); 57] = [
+const LETTERS: [(char, &str); 61] = [
     ('A', ".####. ##..## ##..## ###### ##..## ##..##"),
     ('B', "#####. ##..## #####. ##..## ##..## #####."),
     ('C', ".####. ##..## ##.... ##.... ##..## .####."),
@@ -60,6 +60,10 @@ const LETTERS: [(char, &str); 57] = [
     (')', "##. .## .## .## .## ##."),
     ('←', ".......... ...##..... .####..... ########## .####..... ...##....."),
     ('→', ".......... .....##... .....####. ########## .....####. .....##..."),
+    ('◂', "...... ....## ..#### ###### ..#### ....##"),
+    ('▸', "...... ##.... ####.. ###### ####.. ##...."),
+    ('◄', "......## ....#### ..###### ######## ..###### ....#### ......##"),
+    ('►', "##...... ####.... ######.. ######## ######.. ####.... ##......"),
     ('↑', "..##.. .####. ###### ..##.. ..##.. ..##.."),
     ('↓', "..##.. ..##.. ..##.. ###### .####. ..##.."),
 ];
@@ -218,8 +222,8 @@ mod tests {
     #[test]
     fn letters_have_straight_edges() {
         for (letter, rows) in LETTERS {
-            // Only a comma goes below the line.
-            let height = if letter == ',' {
+            // Only a comma goes below the line, and what stands beside large letters.
+            let height = if ",◄►".contains(letter) {
                 7
             } else {
                 Font::Small.height()
@@ -262,7 +266,7 @@ mod tests {
     #[test]
     fn no_letter_is_missing() {
         let letters = ('a'..='z').chain('A'..='Z').chain('0'..='9');
-        for letter in letters.chain("←→↑↓.,:;!?'\"+-*/_#%()".chars()) {
+        for letter in letters.chain("←→◂▸◄►↑↓.,:;!?'\"+-*/_#%()".chars()) {
             assert!(dots(rows_of(letter)).next().is_some(), "{letter:?}");
         }
     }

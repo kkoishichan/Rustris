@@ -10,7 +10,7 @@ use crate::game::{
 use crate::render::board::Field;
 use crate::render::pages::solo::Room;
 use crate::render::tests::playing;
-use crate::render::{Duel, DuelState, Ending, Panel, SoloState, Tone};
+use crate::render::{Duel, DuelState, Ending, MainMenu, ModeSlide, Panel, SoloState, Tone};
 
 fn drawn(screen: &Screen, size: (usize, usize)) -> Frame {
     let mut frame = Frame::new(size);
@@ -55,7 +55,7 @@ const MATCH: &str = "
  Lines  ▕        ▒▒          ▏▇                   ▕                  ▒▒▏ Lines
    5    ▕      ▒▒▒▒▒▒        ▏▇                  ▇▕████  ██████████████▏   17
          ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔                      ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-                 ←→↓ Move  ↑ Turn  Space Drop  C Hold  Esc Menu";
+               ←→↓ Move   ↑ Turn   Space Drop   C Hold   Esc Menu";
 
 /// One screen in full: whatever moves or disappears by accident shows up here.
 #[test]
@@ -109,15 +109,49 @@ fn only_the_cursor_has_a_background() {
         &Screen::Solo(&game, SoloState::Paused(menu.at(1))),
         (80, 24),
     );
-    let row = frame
-        .text()
-        .iter()
-        .position(|row| row.contains("Menu"))
-        .unwrap();
-    let marked = frame.rows().nth(row).unwrap();
-    let marked = marked.iter().filter(|cell| cell.background == PANE).count();
+    let cells = frame.rows().flatten();
+    let marked = cells.filter(|cell| cell.background == PANE).count();
     assert!(marked > "Menu".len());
     assert_eq!(backgrounds(&frame), marked);
+}
+
+/// Whoever presses → sees the next mode come from the right while the last one leaves on the left.
+#[test]
+fn modes_slide_against_the_key() {
+    let menu = Panel::new("").item((), "Play");
+    let draw = |arrival| {
+        let slide = ModeSlide {
+            mode: GameMode::Sprint,
+            arrival,
+        };
+        let about = MainMenu {
+            mode: slide,
+            level: 1,
+            objective: "",
+            best: "",
+            alert: "",
+        };
+        let frame = drawn(&Screen::Main(about, menu.at(())), (34, 23));
+        let row = frame.rows().nth(10).unwrap();
+        let row: String = row.iter().map(|cell| cell.symbol).collect();
+        (row, frame.lasts)
+    };
+    let soon = Some(Duration::from_millis(30));
+    for (is_next, age, row) in [
+        (true, 0, "           hon        S           "),
+        (true, 30, "                  Sprin           "),
+        (true, 60, "               Sprint             "),
+        // The one that was here before comes from the other side.
+        (false, 0, "                     Ul           "),
+        (false, 30, "           print                  "),
+    ] {
+        let frame = draw(Some((is_next, Duration::from_millis(age))));
+        assert_eq!(frame, (row.into(), soon), "{is_next} {age}");
+    }
+    // Then nothing moves any more.
+    let at_rest = ("           ◄  Sprint  ►           ".into(), None);
+    assert_eq!(draw(Some((true, Duration::from_millis(120)))), at_rest);
+    assert_eq!(draw(None), at_rest);
 }
 
 /// A player who looks at nothing else should notice both.

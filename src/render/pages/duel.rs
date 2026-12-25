@@ -1,16 +1,16 @@
 //! A match. One half of the page is the mirror image of the other one: the player is on the left and
 //! the opponent on the right. What is on hold is on the outer sides of their boards, what comes next on
-//! the inner ones, and whatever has just happened is between them. In a narrow window, there is only
-//! the player, as in a game for one.
+//! the inner ones, and whatever has just happened is between them, or where there is little room, below
+//! that or below the boards. In a narrow window, there is only the player, as in a game for one.
 
 use std::ops::Range;
 
-use super::menu::{self, Column, Grid, Note};
+use super::menu::{self, Note, Plan, headlines};
 use super::solo::{
-    self, Numbers, Shelf, Stage, below_number, font_below, keep_board, kept, place_above,
+    self, Numbers, Shelf, Stage, below_number, keep_board, kept, place_above, within,
 };
-use super::{draw_keys, first_or_last, font_for, write_keys};
-use crate::game::{BOARD_WIDTH, Game, VISIBLE_HEIGHT};
+use super::{Place, first_or_last, last_line, write_keys_below, write_menu_keys};
+use crate::game::{BOARD_WIDTH, Game, Queue, VISIBLE_HEIGHT};
 use crate::render::duel::{Duel, Side};
 use crate::render::letters::Font;
 use crate::render::news::{self, News};
@@ -18,10 +18,159 @@ use crate::render::panel::Menu;
 use crate::render::surface::{Align, Board, Ink, Surface};
 use crate::render::{DuelState, text};
 
-/// The least that there has to be between the boards, and the most with which this still looks like one
-/// page, with letters of our own and without them.
+/// The least that there has to be between the boards.
 const LEAST_MIDDLE: i32 = 19;
-const MOST_MIDDLE: [i32; 2] = [99, 63];
+
+/// Where words are that do not belong to one of the players.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Words {
+    /// Between the next pieces of both players.
+    Between,
+    /// Below these pieces.
+    BelowPieces,
+    BelowBoards,
+}
+
+/// How large everything is.
+#[derive(Clone, Copy)]
+struct Shape {
+    /// What everything is written in that is not important enough for larger letters.
+    font: Font,
+    /// How many pixels a block has in every direction, and how many it would have on boards that all
+    /// other pieces belong to. Where there is little room, these are smaller.
+    block: i32,
+    shelf: i32,
+    /// Whether there is room for words beside the boards. Otherwise, the pieces there speak for
+    /// themselves.
+    is_named: bool,
+    words: Words,
+    /// The columns between the edge of the window and what is on hold, and from there to the wall.
+    margin: i32,
+    gap: i32,
+    /// The columns between the wall and the bar that shows garbage, how wide that is, and the columns
+    /// between the bar and what is inside.
+    bar: [i32; 3],
+    /// From the next pieces to what is between them.
+    distance: i32,
+    /// The most columns between the boards with which this still looks like one page.
+    most: i32,
+    /// The rows of pixels that should be free below the boards.
+    below: i32,
+}
+
+impl Shape {
+    /// The ways to use a window with these columns and rows of pixels, the best one first.
+    fn all((width, height): (i32, i32)) -> impl Iterator<Item = Self> {
+        let large = Self {
+            font: Font::Small,
+            block: 4,
+            shelf: 4,
+            is_named: true,
+            words: Words::Between,
+            margin: 2,
+            gap: if width < 214 { 3 } else { 5 },
+            bar: [1, 2, 3],
+            distance: 3,
+            most: 99,
+            below: 0,
+        };
+        let medium = Self {
+            block: 3,
+            shelf: 3,
+            gap: 2,
+            bar: [1, 2, 2],
+            ..large
+        };
+        let small = Self {
+            block: 2,
+            shelf: 2,
+            margin: 1,
+            gap: 1,
+            bar: if width < 123 { [0, 1, 1] } else { [1, 1, 1] },
+            distance: 2,
+            most: 63,
+            ..large
+        };
+        // The boards of a narrow window are close to each other, and there is room for words below
+        // them.
+        let low = Self {
+            words: Words::BelowBoards,
+            most: 27,
+            below: 24,
+            ..small
+        };
+        let high = Self {
+            block: 3,
+            below: 38,
+            ..low
+        };
+        let narrow = Self {
+            is_named: false,
+            margin: 0,
+            gap: if width < 82 { 0 } else { 1 },
+            bar: [0, 1, 0],
+            below: 36,
+            ..low
+        };
+        let ways = [
+            (190, 94, large),
+            (160, 76, medium),
+            (123, 112, high),
+            (120, 58, small),
+            (104, 76, low),
+            (80, 90, narrow),
+        ];
+        let ways = ways.into_iter();
+        let ways = ways.filter(move |(columns, rows, _)| width >= *columns && height >= *rows);
+        ways.map(|(_, _, shape)| shape)
+    }
+
+    /// In the font of the terminal.
+    fn plain(width: i32) -> Self {
+        let shape = Self {
+            font: Font::Plain,
+            block: 2,
+            shelf: 2,
+            is_named: true,
+            words: Words::Between,
+            margin: 0,
+            gap: 0,
+            bar: [0, 1, 0],
+            distance: 1,
+            most: 63,
+            below: 0,
+        };
+        // First of all, there has to be some room between the boards.
+        let gap = (width - 2 * shape.side() - LEAST_MIDDLE) / 2;
+        Self {
+            gap: gap.clamp(0, 3),
+            ..shape
+        }
+    }
+
+    fn board(self) -> i32 {
+        self.block * BOARD_WIDTH as i32
+    }
+
+    /// How many columns the next pieces take.
+    fn queue(self) -> i32 {
+        4 * solo::piece_block(self.shelf)
+    }
+
+    /// The same for what is on hold. In letters of our own, the word there is wider than a small piece.
+    fn hold(self) -> i32 {
+        if self.font == Font::Plain || !self.is_named {
+            self.queue()
+        } else {
+            self.queue().max(14)
+        }
+    }
+
+    /// From what is on hold to the inner wall of the board.
+    fn side(self) -> i32 {
+        self.hold() + self.gap + 1 + self.board() + 1
+    }
+}
 
 /// Where everything is in a window of a certain size, in pixels.
 pub struct Room {
@@ -45,10 +194,10 @@ pub struct Room {
     bar: i32,
     /// Everything between the bars.
     inside: Range<i32>,
-    /// What the next pieces leave free of that.
+    /// What the next pieces leave free of that, unless all words are somewhere else.
     pub middle: Range<i32>,
-    /// Whether that is too narrow for words, so they have to be below these pieces.
-    pub is_low: bool,
+    is_named: bool,
+    pub words: Words,
     /// Where the numbers above the middle are, and how large they can be.
     number: (i32, Font),
     /// For everything else.
@@ -57,92 +206,78 @@ pub struct Room {
 
 impl Room {
     /// For a window with these columns and rows of pixels.
-    pub fn new((width, height): (i32, i32)) -> Self {
-        let size = (width, height);
-        let font = font_for(size);
-        let is_large = font != Font::Plain;
-        let largest = if width < 118 {
-            2
-        } else if width < 190 {
-            3
-        } else {
-            4
-        };
-        let block = super::block_for(size).min(largest);
-        let board = block * BOARD_WIDTH as i32;
-        // Where there is little room, what is beside a board is smaller than what is on it.
-        let shelf = if width < 150 { 2 } else { block };
-        let queue = 4 * solo::piece_block(shelf);
-        let hold = if is_large {
-            queue.max(font.width("HOLD"))
-        } else {
-            queue
-        };
-        // With a wall on each side of a board.
-        let free = width - 2 * (hold + board + 2);
-        let (gap, bar) = match width {
-            _ if !is_large => {
-                // First of all, there has to be some room between the boards.
-                let wanted = if block > 2 { 38 } else { LEAST_MIDDLE };
-                (((free - wanted) / 2).clamp(0, 3), 1)
-            }
-            _ if width < 190 => (2, 2),
-            _ if width < 214 => (3, 2),
-            _ => (5, 2),
-        };
-        // Letters of our own do not touch the edges of the window.
-        let margin = if is_large { 4 } else { 0 };
-        let most = MOST_MIDDLE[usize::from(!is_large)];
-        let between = (free - 2 * gap - margin).clamp(LEAST_MIDDLE, most);
+    pub fn new(size: (i32, i32)) -> Self {
+        let mut rooms = Shape::all(size).filter_map(|shape| Self::with(size, shape));
+        let room = rooms.next();
+        room.unwrap_or_else(|| {
+            let plain = Shape::plain(size.0);
+            // Boards that are too high are cut off at the bottom.
+            let is_cut_off = |height| Self::with((size.0, height), plain);
+            let room = (size.1..).find_map(is_cut_off);
+            room.map_or_else(|| unreachable!(), |room| Self { size, ..room })
+        })
+    }
+
+    /// Returns `None` if the window is not high enough.
+    fn with(size: (i32, i32), shape: Shape) -> Option<Self> {
+        let (width, height) = size;
+        let Shape {
+            font, block, shelf, ..
+        } = shape;
+        let (board, side, queue) = (shape.board(), shape.side(), shape.queue());
+        let between = width - 2 * (shape.margin + side);
+        let between = between.clamp(LEAST_MIDDLE, shape.most);
         // Both halves are equally wide if there is room for all of them.
         let is_odd = between > LEAST_MIDDLE && (width - between) % 2 != 0;
         let between = between - i32::from(is_odd);
-        let side = hold + gap + 1 + board + 1;
         let left = ((width - between) / 2 - side).max(0);
         let (from, to) = (left + side, left + side + between);
 
-        // Bars do not touch anything if there is enough room.
-        let (space, distance) = match (is_large, block) {
-            (false, _) => ([0, 0], 1),
-            (_, ..4) => ([1, 2], 3),
-            _ => ([1, 3], 3),
-        };
-        let bars = [from + space[0], to - space[0] - bar];
-        let inside = bars[0] + bar + space[1]..bars[1] - space[1];
-        let is_low = {
-            let free = inside.end - inside.start - 2 * (queue + distance);
-            free < Font::Small.width("TETRIS")
-        };
-        // Without letters of our own, they touch the bars if there is no other way.
-        let is_tight = inside.end - inside.start < 2 * queue + 4;
-        let queues = if is_large || is_tight {
-            [inside.start, inside.end]
-        } else {
+        let [before, bar, behind] = shape.bar;
+        let bars = [from + before, to - before - bar];
+        let inside = bars[0] + bar + behind..bars[1] - behind;
+        let free = inside.end - inside.start;
+        // Without letters of our own, the next pieces touch the bars if there is no other way.
+        let queues = if font == Font::Plain && free >= 2 * queue + 4 {
             [inside.start + 1, inside.end - 1]
-        };
-        let middle = if is_low {
-            inside.clone()
         } else {
-            queues[0] + queue + distance..queues[1] - queue - distance
+            [inside.start, inside.end]
         };
-        let (number, y) = place_above(height, block, &Font::ALL, font);
-        Self {
+        let distance = shape.distance;
+        let words = match font {
+            Font::Plain if free - 2 * (queue + distance) < 18 => Words::BelowPieces,
+            _ => shape.words,
+        };
+        let middle = if words == Words::Between {
+            queues[0] + queue + distance..queues[1] - queue - distance
+        } else {
+            inside.clone()
+        };
+        let fonts = Font::ALL.into_iter().filter(|other| match font {
+            Font::Plain => *other != Font::Large,
+            // Beside smaller blocks, larger numbers would be too much.
+            _ => *other == Font::Small || (*other == Font::Large && block > 3),
+        });
+        let tops: Vec<(Font, i32)> = fonts.map(|font| (font, font.height())).collect();
+        let (number, y) = place_above(height - shape.below, block, &tops, font, 4)?;
+        Some(Self {
             size,
             block,
             boards: [from - 1 - board, to + 1],
             y,
-            holds: [left + hold, to + 1 + board + 1 + gap],
-            hold,
+            holds: [left + shape.hold(), to + 1 + board + 1 + shape.gap],
+            hold: shape.hold(),
             queues,
             shelf,
             bars,
             bar,
             inside,
             middle,
-            is_low,
+            is_named: shape.is_named,
+            words,
             number,
             font,
-        }
+        })
     }
 
     pub fn board_width(&self) -> i32 {
@@ -176,74 +311,142 @@ impl Room {
         }
     }
 
-    /// The next pieces of a player.
-    fn queue(&self, side: usize) -> Shelf {
-        Shelf {
-            place: (self.queues[side], self.y),
-            align: [Align::Left, Align::Right][side],
+    /// The pieces that a player has on hold, or those that come next.
+    fn shelf(&self, (x, align): (i32, Align)) -> Shelf {
+        let shelf = Shelf {
+            place: (x, self.y),
+            align,
             block: self.shelf,
             font: self.font,
+        };
+        if self.is_named {
+            shelf
+        } else {
+            shelf.without_name()
         }
     }
 
-    /// The pixel in the middle of everything, or of what is free below the next pieces.
+    /// The next pieces of a player.
+    fn queue(&self, side: usize) -> Shelf {
+        self.shelf((self.queues[side], [Align::Left, Align::Right][side]))
+    }
+
+    /// Whether the next pieces are narrower than the word for them. Then it is in the middle and
+    /// belongs to those of both players.
+    fn has_one_name(&self) -> bool {
+        self.font != Font::Plain && self.shelf < 3
+    }
+
+    /// The rows of pixels that are free for words.
+    pub fn free(&self) -> Range<i32> {
+        match self.words {
+            Words::Between if self.has_one_name() => self.y + self.font.pitch()..self.floor(),
+            Words::Between => self.y..self.floor(),
+            Words::BelowPieces => self.queue(0).end_of(Shelf::FEW)..self.floor(),
+            Words::BelowBoards => {
+                // The numbers of both players are there as well if they have no other place.
+                let numbers = if self.is_named {
+                    0
+                } else {
+                    self.font.pitch() + 2
+                };
+                self.floor() + 3 + numbers..last_line(self.font, self.size.1) - 1
+            }
+        }
+    }
+
+    /// The pixel in the middle of what is free before a match.
     pub fn center(&self) -> (i32, i32) {
-        let top = if self.is_low {
-            self.queue(0).end_of(Shelf::FEW)
-        } else {
-            self.y
+        let free = match self.words {
+            Words::Between => self.y..self.floor(),
+            _ => self.free(),
         };
         let x = (self.inside.start + self.inside.end) / 2;
-        (x, (top + self.floor()) / 2)
+        (x, (free.start + free.end) / 2)
     }
 
     /// Where it is called out what the player has done.
     fn stage(&self) -> Stage {
-        let start = if self.is_low {
-            self.queue(0).end_of(Shelf::FEW) + 2
-        } else {
-            self.y
-        };
-        let whole = self.floor() - start;
-        let height = match self.font {
+        let free = self.free();
+        let whole = free.end - free.start;
+        let (start, height) = match (self.font, self.words) {
             // One or two lines in small letters of our own.
-            Font::Plain if whole < 20 => 8,
-            Font::Plain if self.is_low => 16,
-            Font::Plain => 6 * self.block / 2 * 2 + 10,
-            _ if self.block > 3 => 48,
-            _ => 36,
+            (Font::Plain, Words::BelowPieces) if whole < 22 => (free.start + 2, 8),
+            (Font::Plain, Words::BelowPieces) => (free.start + 2, 16),
+            (Font::Plain, _) => (free.start, 6 * self.block / 2 * 2 + 10),
+            // One line in large letters, if there is another one below it.
+            (_, Words::BelowBoards) if whole < 22 => (free.start, 8),
+            (_, Words::BelowBoards) => (free.start, 16),
+            _ => (free.start, whole / 2),
         };
-        let width = self.middle.end - self.middle.start;
-        let most = if self.font == Font::Plain { 24 } else { 48 };
+        let (width, most) = match (self.font, self.words) {
+            (_, Words::BelowBoards) => (self.size.0 - 4, self.size.0),
+            (Font::Plain, _) => (self.middle.end - self.middle.start, 24),
+            _ => (self.middle.end - self.middle.start, 48),
+        };
         Stage {
             place: (self.inside.start + self.inside.end, start + height),
             align: Align::Center,
             limits: [width.min(most), width],
             height,
-            bottom: self.floor(),
+            bottom: free.end,
             font: self.font,
         }
+    }
+
+    /// The places that a menu can have while both boards stay in sight, the best one first.
+    fn places(&self) -> Vec<(Font, Place)> {
+        let below = |end| {
+            let place = Place {
+                x: 3..self.size.0 - 3,
+                y: self.free().start..end,
+            };
+            (self.font, place)
+        };
+        let between = |font| {
+            let place = Place {
+                x: self.inside.clone(),
+                y: self.y..self.floor(),
+            };
+            (font, place)
+        };
+        if self.words == Words::BelowBoards {
+            // It is better to do without the keys than without larger letters.
+            let keys = last_line(self.font, self.size.1);
+            let ends = [keys - 4, keys - 1, self.size.1 - 1];
+            let mut places: Vec<_> = ends.map(below).into();
+            places.push(between(Font::Plain));
+            return places;
+        }
+        [self.font, Font::Plain].map(between).into()
     }
 }
 
 pub fn draw(u: &mut dyn Surface, duel: &Duel, state: &DuelState, keys: &str) {
     let room = Room::new(u.size());
-    // What there is to read about the keys can be a question to the player.
-    let is_leaving = matches!(state, DuelState::Countdown { is_leaving, .. } if *is_leaving);
-    let (hints, question) = if is_leaving { ("", keys) } else { (keys, "") };
-    let font = if room.has_opponent() {
-        draw_both(u, &room, duel, state);
-        let font = font_below(room.font, room.floor(), room.size.1);
-        draw_keys(u, hints, font);
-        font
-    } else {
-        draw_alone(u, duel, state, hints);
-        Font::Plain
-    };
-    write_keys(u, question, font, Ink::Alert);
+    if !room.has_opponent() {
+        draw_alone(u, duel, state, keys);
+        return;
+    }
+    let end = draw_both(u, &room, duel, state);
+    match state {
+        DuelState::Menu(_) | DuelState::Over { .. } => {
+            write_menu_keys(u, room.floor().max(end - 2), keys, room.font);
+        }
+        _ => write_keys_below(u, room.floor(), keys, room.font, ink_of_keys(state)),
+    }
 }
 
-fn draw_both(u: &mut dyn Surface, room: &Room, duel: &Duel, state: &DuelState) {
+/// What there is to read about the keys can be a question to the player.
+fn ink_of_keys(state: &DuelState) -> Ink {
+    match state {
+        DuelState::Countdown { is_leaving, .. } if *is_leaving => Ink::Alert,
+        _ => Ink::Quiet,
+    }
+}
+
+/// Returns the row of pixels below everything.
+fn draw_both(u: &mut dyn Surface, room: &Room, duel: &Duel, state: &DuelState) -> i32 {
     let goes_on = !matches!(state, DuelState::Over { .. });
     let sides = duel.sides(goes_on);
     keep_board(u, duel.game);
@@ -262,23 +465,25 @@ fn draw_both(u: &mut dyn Surface, room: &Room, duel: &Duel, state: &DuelState) {
         u.board((room.boards[i], room.y), &board);
         let corner = (room.bars[i], room.floor());
         u.garbage(corner, (room.bar, room.block), side.pending_garbage);
-        if goes_on {
-            draw_pieces(u, room, duel, state, i, side);
-        }
+    }
+    if goes_on {
+        draw_pieces(u, room, duel, state, &sides);
     }
     draw_names(u, room, duel, state);
-    match state {
-        DuelState::Countdown { count, .. } if room.is_low => {
-            u.write_count(room.center(), &shown(*count));
-        }
-        DuelState::Countdown { count, .. } => u.countdown(room.center(), &shown(*count)),
-        DuelState::Playing { .. } => room.stage().draw(u, duel.game),
-        DuelState::Menu(menu) => draw_menu(u, room, *menu),
-        DuelState::Over { menu, .. } => draw_verdict(u, room, *menu),
-    }
     if matches!(state, DuelState::Playing { .. } | DuelState::Menu(_)) {
         draw_lines(u, room, &sides);
     }
+    match state {
+        DuelState::Countdown { count, .. } if room.words == Words::Between => {
+            u.countdown(room.center(), &shown(*count));
+        }
+        DuelState::Countdown { count, .. } => u.write_count(room.center(), &shown(*count)),
+        DuelState::Playing { .. } => room.stage().draw(u, duel.game),
+        // The match goes on, so both boards have to stay in sight.
+        DuelState::Menu(menu) => return draw_menu(u, room, *menu, false),
+        DuelState::Over { menu, .. } => return draw_menu(u, room, *menu, true),
+    }
+    room.floor()
 }
 
 /// Only the player, or only the menu.
@@ -286,7 +491,7 @@ fn draw_alone(u: &mut dyn Surface, duel: &Duel, state: &DuelState, keys: &str) {
     let (room, game) = (solo::Room::new(u.size()), duel.game);
     let wins = text::wins(duel.wins);
     if let DuelState::Menu(menu) | DuelState::Over { menu, .. } = state {
-        menu::draw(u, *menu, [Some(Note::line(&wins)), None]);
+        menu::draw(u, *menu, [Some(Note::of(&[&[&wins]])), None]);
         return;
     }
     let lines = text::grouped(game.lines);
@@ -295,7 +500,10 @@ fn draw_alone(u: &mut dyn Surface, duel: &Duel, state: &DuelState, keys: &str) {
         is_time: false,
         others: vec![("Lines", lines)],
     };
-    solo::draw_game(u, &room, game, &numbers, start(game, state), keys);
+    let is_leaving = ink_of_keys(state) == Ink::Alert;
+    let (hints, question) = if is_leaving { ("", keys) } else { (keys, "") };
+    solo::draw_game(u, &room, game, &numbers, start(game, state), hints);
+    write_keys_below(u, room.floor(), question, Font::Plain, Ink::Alert);
     let corner = (room.x + room.width() + 1, room.floor());
     u.garbage(corner, (1, room.block), game.pending_garbage());
     if let DuelState::Countdown { count, .. } = state {
@@ -316,50 +524,90 @@ fn shown(count: Option<u8>) -> String {
     count.map_or("...".to_string(), |count| count.to_string())
 }
 
-/// What a player has on hold and what comes next.
+/// What the players have on hold and what comes next.
 fn draw_pieces(
     u: &mut dyn Surface,
     room: &Room,
     duel: &Duel,
     state: &DuelState,
-    i: usize,
-    side: &Side,
+    sides: &[Side; 2],
 ) {
     let settings = &duel.game.settings;
-    let next = room.queue(i);
-    if settings.hold_enabled && room.has_hold(i) {
-        let (x, align) = room.outer(i);
-        let hold = Shelf {
-            place: (x, room.y),
-            align,
-            ..next
-        };
-        hold.draw_hold(u, &side.queue);
+    // A menu takes their place, unless it is somewhere else.
+    let is_covered = matches!(state, DuelState::Menu(_)) && room.words != Words::BelowBoards;
+    let has_next = settings.next_count > 0 && !is_covered;
+    // Before a match, there is something else in the middle.
+    let is_free = !matches!(state, DuelState::Countdown { .. }) || room.words == Words::BelowBoards;
+    let most = match room.words {
+        Words::BelowPieces => Shelf::FEW,
+        _ => usize::MAX,
+    };
+    for (i, side) in sides.iter().enumerate() {
+        let Queue { hold, next, .. } = &side.queue;
+        if settings.hold_enabled && room.has_hold(i) {
+            let name = if room.is_named { "Hold" } else { "" };
+            let is_usable = !side.queue.hold_used;
+            let shelf = room.shelf(room.outer(i));
+            shelf.draw(u, name, hold.as_slice(), is_usable);
+        }
+        if has_next {
+            let name = if room.has_one_name() { "" } else { "Next" };
+            room.queue(i)
+                .draw(u, name, &next[..most.min(next.len())], true);
+        }
     }
-    // The menu takes their place.
-    if settings.next_count > 0 && !matches!(state, DuelState::Menu(_)) {
-        let most = if room.is_low { Shelf::FEW } else { usize::MAX };
-        next.draw_next(u, &side.queue, most);
+    if has_next && room.has_one_name() && room.is_named && is_free {
+        let width = room.inside.end - room.inside.start;
+        let place = (room.inside.start, room.y);
+        u.write_centered(place, width, "Next", room.font, Ink::Muted);
     }
 }
 
 /// The players, and how many matches they have won.
 fn draw_names(u: &mut dyn Surface, room: &Room, duel: &Duel, state: &DuelState) {
-    let (y, font) = room.number;
-    let name_y = y + font.height() - room.font.height();
+    let (y, largest) = room.number;
+    let bottom = y + largest.height();
+    let middle = (room.inside.start + room.inside.end) / 2;
+    let wins = duel.wins.map(|wins| wins.to_string());
+    let gap = |font| match font {
+        Font::Plain => 1,
+        Font::Small => 3,
+        Font::Large => 5,
+    };
+    let half = |font: Font| {
+        let widths = wins.iter().map(|wins| font.width(wins));
+        font.width(":") / 2 + 1 + gap(font) + widths.max().unwrap_or(0)
+    };
+    // There can be any number of matches.
+    let most = (room.boards[1] - room.boards[0] - room.board_width()) / 2;
+    let fonts = Font::ALL.into_iter();
+    let fonts = fonts.filter(|font| font.height() <= largest.height());
+    let Some(font) = first_or_last(fonts, |font| half(*font) <= most) else {
+        return;
+    };
     for (i, name) in ["You", "Opponent"].into_iter().enumerate() {
         let has_won = matches!(state, DuelState::Over { won, .. } if *won == (i == 0));
         let ink = if has_won { Ink::Accent } else { Ink::Muted };
-        let place = (room.boards[i], name_y);
-        u.write_centered(place, room.board_width(), name, room.font, ink);
+        let width = room.font.width(name);
+        let centered = 2 * room.boards[i] + room.board_width() - width;
+        // Long ones are closer to the outer edge of the window.
+        let distance = half(font) + gap(room.font);
+        let left = match i {
+            0 => centered.min(2 * (middle - distance - width)).max(0),
+            _ => centered
+                .max(2 * (middle + distance))
+                .min(2 * (room.size.0 - width)),
+        };
+        let place = (left, bottom - room.font.height());
+        u.write_at(place, name, room.font, ink);
     }
-    let gap = if font == Font::Plain { 1 } else { 5 };
-    let left = room.center().0 - font.width(":") / 2;
-    let [own, opponent] = duel.wins.map(|wins| wins.to_string());
+    let (y, gap) = (bottom - font.height(), gap(font));
+    let left = middle - font.width(":") / 2;
+    let [own, opponent] = &wins;
     u.write((left, y), ":", font, Ink::Muted);
-    u.write_right((left - gap, y), &own, font, Ink::Normal);
+    u.write_right((left - gap, y), own, font, Ink::Normal);
     let right = left + font.width(":") + gap;
-    u.write((right, y), &opponent, font, Ink::Normal);
+    u.write((right, y), opponent, font, Ink::Normal);
 }
 
 /// How many lines both players have cleared.
@@ -368,68 +616,77 @@ fn draw_lines(u: &mut dyn Surface, room: &Room, sides: &[Side; 2]) {
     let pitch = font.pitch();
     let y = room.floor() - pitch - font.height();
     for (i, side) in sides.iter().enumerate() {
-        if room.has_hold(i) {
+        if !room.is_named {
+            // The numbers are next to each other.
+            let mut texts = [
+                ("Lines", Ink::Muted),
+                (&side.lines.to_string(), Ink::Normal),
+            ];
+            if i == 1 {
+                texts.reverse();
+            }
+            let widths = texts.map(|(text, _)| font.half_columns(text));
+            let gap = 2 * 4;
+            let spare = 2 * room.board_width() - widths[0] - gap - widths[1];
+            let left = 2 * room.boards[i] + spare / 2;
+            for ((text, ink), left) in texts.into_iter().zip([left, left + widths[0] + gap]) {
+                u.write_at((left, room.floor() + 3), text, font, ink);
+            }
+        } else if room.has_hold(i) {
             let (x, align) = room.outer(i);
-            let (number, number_font) = within(room.hold, side.lines, font);
+            let texts = [text::grouped(side.lines), side.lines.to_string()];
+            let texts = texts.each_ref().map(String::as_str);
+            let (number, number_font) = within(room.hold, &texts, font);
             u.write_beside((2 * x, y), align, "Lines", font, Ink::Muted);
-            u.write_beside((2 * x, y + pitch), align, &number, number_font, Ink::Normal);
+            u.write_beside((2 * x, y + pitch), align, number, number_font, Ink::Normal);
         }
     }
 }
 
-/// A number that takes no more than so many columns, and what it is written in. It does without commas
-/// before it gets smaller.
-fn within(columns: i32, number: u32, font: Font) -> (String, Font) {
-    let texts = [text::grouped(number), number.to_string()];
-    for font in [font, Font::Plain] {
-        for text in &texts {
-            if font.width(text) <= columns {
-                return (text.clone(), font);
+/// Draws a menu so that both boards stay in sight, and its title if somebody should read that. Returns
+/// the row of pixels below it.
+fn draw_menu(u: &mut dyn Surface, room: &Room, menu: Menu, has_title: bool) -> i32 {
+    let content = menu.content;
+    let (mut titles, mut places) = (Vec::new(), Vec::new());
+    for (font, place) in room.places() {
+        if !has_title {
+            titles.push((font, Vec::new(), 0));
+            places.push((font, place));
+            continue;
+        }
+        let fonts = match font {
+            Font::Plain => &Font::ALL[1..],
+            _ => &Font::ALL[..2],
+        };
+        for (title_font, lines) in headlines(&content.title, fonts) {
+            let is_narrow = lines
+                .iter()
+                .all(|line| title_font.width(line) <= place.x.end - place.x.start);
+            let distances: &[i32] = if font == Font::Plain { &[0] } else { &[4, 0] };
+            for distance in distances.iter().filter(|_| is_narrow) {
+                let height = lines.len() as i32 * (title_font.height() + 2) + distance;
+                let below = Place {
+                    y: place.y.start + height..place.y.end,
+                    ..place.clone()
+                };
+                titles.push((title_font, lines.clone(), height));
+                places.push((font, below));
             }
         }
     }
-    // An opponent can claim anything.
-    let [_, digits] = texts;
-    let first = digits.chars().take(columns.max(0) as usize);
-    (first.collect(), Font::Plain)
-}
-
-/// The match goes on, so both boards have to stay in sight.
-fn draw_menu(u: &mut dyn Surface, room: &Room, menu: Menu) {
-    let (width, height) = (room.inside.end - room.inside.start, room.floor() - room.y);
-    let columns = Grid::all(room.font).map(|grid| {
-        let width = width - 2 * grid.padding();
-        Column::whole(menu, grid, width.min(60))
-    });
-    if let Some(column) = first_or_last(columns, |column| column.height() <= height) {
-        let x = room.inside.start + (width - column.width) / 2;
-        let y = room.y + (height - column.height()) / 4 * 2;
-        column.draw(u, (x, y));
+    let is_low = room.words == Words::BelowBoards;
+    let Some((way, plan)) = Plan::find(menu, &(0..content.lines.len()), &places, is_low) else {
+        return room.floor();
+    };
+    let (font, lines, height) = &titles[way];
+    let rows = plan.rows();
+    let x = (room.inside.start, room.inside.end - room.inside.start);
+    for (y, line) in (rows.start - height..)
+        .step_by(font.height() as usize + 2)
+        .zip(lines)
+    {
+        u.write_centered((x.0, y), x.1, line, *font, Ink::from(content.tone));
     }
-}
-
-/// What everybody wants to know is a bit above the middle.
-fn draw_verdict(u: &mut dyn Surface, room: &Room, menu: Menu) {
-    let (width, content) = (room.inside.end - room.inside.start, menu.content);
-    // Two lines are better than smaller letters.
-    let (font, title) = match Font::fitting(&Font::ALL, &content.title, width) {
-        Font::Plain => (Font::Small, content.title.split(' ').collect()),
-        font => (font, vec![&*content.title]),
-    };
-    let mut y = room.y + (room.floor() - room.y) * 3 / 10;
-    for line in title {
-        let place = (room.inside.start, y);
-        u.write_centered(place, width, line, font, Ink::from(content.tone));
-        y += font.height() + 2;
-    }
-    let distance = match (room.font, room.block) {
-        (Font::Plain, _) => 0,
-        (_, ..4) => 2,
-        _ => 4,
-    };
-    let Some(grid) = Grid::all(room.font).nth(1) else {
-        return;
-    };
-    let column = Column::whole(menu, grid, width - 2 * grid.padding());
-    column.draw(u, (room.inside.start + grid.padding(), y + distance));
+    plan.draw(u);
+    rows.end
 }

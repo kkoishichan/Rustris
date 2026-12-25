@@ -1,43 +1,114 @@
-//! What there is to choose, at the lower edge of the window. The title and what is around it is up to
-//! each style.
+//! One mode at a time, and below it everything else that there is to choose. The title and what is
+//! around all that is up to each style.
 
-use super::menu::{Bar, WIDE, write_note};
-use super::{draw_keys, font_for};
+use super::menu::{Column, Grid, Row, gap, write_row, write_rows};
+use super::{last_line, scale_for, slider, write_keys};
 use crate::game::GameMode;
+use crate::render::MainMenu;
 use crate::render::letters::Font;
-use crate::render::panel::{Line, Menu};
+use crate::render::panel::Menu;
 use crate::render::surface::{Ink, Surface};
-use crate::render::{MainMenu, text};
+
+/// How many items there are below the mode.
+const ITEMS: usize = 4;
+/// How high the title is if it is not enlarged.
+const TITLE: i32 = 14;
+/// In windows that are narrower than this, what there is to say about a mode takes two lines: in the
+/// font of the terminal, and in letters of our own.
+const WIDE: [i32; 2] = [60, 116];
+/// The least that letters of our own need for that.
+const LEAST: i32 = 70;
 
 /// Where everything is in a window of a certain size, in rows of pixels.
 pub struct Room {
-    font: Font,
-    /// The modes, what there is to say about the current one, and everything else that can be selected.
-    pub modes: i32,
-    about: i32,
+    /// What the current mode is written in, and everything else.
+    fonts: [Font; 2],
+    /// The columns on each side of the mode that are always free.
+    pub margin: i32,
+    /// Where the title begins, the mode, what there is to say about it, and the items.
+    pub title: i32,
+    mode: i32,
+    pub about: i32,
     items: i32,
+    /// How many items are one below the other, and how far it is from one to the next.
+    rows: usize,
+    pitch: i32,
+    /// How wide the pane is that shows which of them is selected.
+    width: i32,
 }
 
 impl Room {
     /// For a window with these columns and rows of pixels.
-    pub fn new((width, height): (i32, i32)) -> Self {
-        if font_for((width, height)) == Font::Small {
-            // This is the first thing that players see, so there is nothing about keys. Arrows and
-            // Enter are what everybody tries first.
-            return Self {
-                font: Font::Small,
-                modes: height - 38,
-                about: height - 27,
-                items: height - 12,
-            };
+    pub fn new(size: (i32, i32)) -> Self {
+        // How many items are one below the other, how far it is from one to the next, and from what
+        // there is to say about the mode to the mode and to the items.
+        const WAYS: [(usize, i32, [i32; 2]); 4] = [
+            (ITEMS, 10, [6, 8]),
+            (ITEMS, 8, [4, 6]),
+            (ITEMS, 8, [4, 4]),
+            (ITEMS / 2, 8, [4, 4]),
+        ];
+        let fonts = [Font::Large, Font::Small].into_iter();
+        let mut fonts = fonts.flat_map(|font| WAYS.map(|way| (font, way)));
+        let room = fonts.find_map(|(font, way)| Self::with_letters(size, font, way));
+        room.unwrap_or_else(|| Self::plain(size))
+    }
+
+    /// With letters of our own, if there is enough room.
+    fn with_letters(
+        (width, height): (i32, i32),
+        font: Font,
+        (rows, pitch, gaps): (usize, i32, [i32; 2]),
+    ) -> Option<Self> {
+        let small = Font::Small;
+        let margin = slider::margin(width, &GameMode::ALL, font);
+        let title = TITLE * scale_for((width, height));
+        let lines = if width < WIDE[1] { 2 } else { 1 };
+        let about = lines * small.pitch() - small.margin();
+        let items = (rows as i32 - 1) * pitch + small.height();
+        let needed = title + font.height() + gaps[0] + about + gaps[1] + items;
+        // At least two pixels between all that and the edges of the window, and some more if possible.
+        let spare = height - needed - 6;
+        if spare < 0 || margin < 2 || width < LEAST {
+            return None;
         }
-        // Whatever takes two lines in a narrow window.
-        let more = if width < WIDE { 2 } else { 0 };
+        // Whole rows of cells are the only ones that can have a pane.
+        let items = (height - 2 - spare / 6 - items) / 2 * 2;
+        let about = items - gaps[1] - about;
+        Some(Self {
+            fonts: [font, small],
+            margin,
+            title: 2 + spare / 4,
+            mode: about - gaps[0] - font.height(),
+            about,
+            items,
+            rows,
+            pitch,
+            width: 40.min((width - 28) / 2),
+        })
+    }
+
+    /// In the font of the terminal.
+    fn plain((width, height): (i32, i32)) -> Self {
+        let is_high = height >= 72;
+        let pitch = if is_high { 4 } else { 2 };
+        let items = height - 10 - (ITEMS as i32 - 1) * pitch;
+        // Narrow windows have no room for a mode in large letters.
+        let (font, about) = if width < WIDE[0] {
+            (Font::Plain, items - 6)
+        } else {
+            (Font::Small, items - 2 - pitch)
+        };
         Self {
-            font: Font::Plain,
-            modes: height - 16 - more,
-            about: height - 12 - more,
-            items: height - 8,
+            fonts: [font, Font::Plain],
+            margin: slider::margin(width, &GameMode::ALL, font),
+            title: if is_high { 6 } else { 2 },
+            mode: about - 2 - font.height(),
+            about,
+            items,
+            rows: ITEMS,
+            pitch,
+            width: 12,
         }
     }
 }
@@ -46,67 +117,58 @@ pub fn draw(u: &mut dyn Surface, about: &MainMenu, menu: Menu) {
     let size = u.size();
     let (width, height) = size;
     let room = Room::new(size);
-    draw_modes(
-        u,
-        room.modes,
-        &GameMode::ALL,
-        about.mode,
-        menu.selected(0).is_some(),
-        room.font,
-        Ink::Normal,
-    );
-
-    let mut parts = vec![(about.objective, Ink::Muted), (about.best, Ink::Muted)];
-    if room.font == Font::Plain {
-        u.write_centered((0, height - 4), width, about.alert, Font::Plain, Ink::Alert);
-        draw_keys(u, &menu.content.keys, Font::Plain);
+    let [large, font] = room.fonts;
+    let ink = if menu.cursor == Some(0) {
+        Ink::Accent
     } else {
-        // It does not have a line of its own there.
-        parts.push((about.alert, Ink::Alert));
+        Ink::Normal
+    };
+    slider::draw(u, room.mode, &GameMode::ALL, about.mode, large, ink);
+
+    // What has gone wrong is at the bottom, or else it takes the place of something else.
+    let last = last_line(font, height);
+    let alert_at = if font == Font::Plain { last - 4 } else { last };
+    let has_place = room.items + room.rows as i32 * room.pitch + 2 <= alert_at;
+    let best = if has_place || about.alert.is_empty() {
+        (about.best, Ink::Muted)
+    } else {
+        (about.alert, Ink::Alert)
+    };
+    if has_place {
+        u.write_centered((0, alert_at), width, about.alert, font, Ink::Alert);
     }
-    parts.retain(|(text, _)| !text.is_empty());
-    // Next to each other, or else one below the other.
-    if !write_note(u, room.about, &parts, room.font) {
-        for (y, (text, ink)) in (room.about..).step_by(2).zip(parts) {
-            u.write_centered((0, y), width, text, Font::Plain, ink);
+    let row = [(about.objective, Ink::Muted), best].into_iter();
+    let row = row.filter(|(text, _)| !text.is_empty());
+    let row: Row = row.map(|(text, ink)| (text.to_string(), ink)).collect();
+    if width < WIDE[usize::from(font != Font::Plain)] {
+        let rows: Vec<Row> = row.into_iter().map(|text| vec![text]).collect();
+        write_rows(u, room.about, &rows, font);
+    } else {
+        // What has gone wrong can be a bit longer.
+        let mut gaps = [gap(font), gap(font) * 2 / 3].into_iter();
+        let is_there = gaps.any(|gap| write_row(u, room.about, &row, font, [gap, 2]));
+        if !is_there {
+            write_row(u, room.about, &row[1..], font, [0, 0]);
         }
     }
 
-    if let Some(Line::Items(labels)) = menu.content.lines.get(1) {
-        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-        if let Some(bar) = Bar::new(&labels, room.font, width) {
-            let x = (width - bar.width()) / 2;
-            let selected = menu.selected(1);
-            bar.draw(u, (x, room.items), selected, true, Ink::Normal);
-        }
+    let grid = Grid::new(font, room.pitch);
+    let columns = (1..menu.content.lines.len())
+        .step_by(room.rows)
+        .map(|start| {
+            let end = (start + room.rows).min(menu.content.lines.len());
+            Column::new(menu, start..end, grid, room.width)
+        });
+    let step = room.width + 12;
+    let mut x = (width - (columns.len() as i32 * step - 12)) / 2;
+    for column in columns {
+        column.draw(u, (x, room.items));
+        x += step;
     }
-}
 
-/// All modes next to each other, or only the current one if there is no room for the others, which are
-/// written with `others`.
-pub fn draw_modes(
-    u: &mut dyn Surface,
-    y: i32,
-    modes: &[GameMode],
-    mode: GameMode,
-    is_selected: bool,
-    font: Font,
-    others: Ink,
-) {
-    let (width, _) = u.size();
-    let names: Vec<&str> = modes.iter().map(|mode| text::mode(*mode)).collect();
-    let current = modes.iter().position(|other| *other == mode);
-    if let Some(bar) = Bar::new(&names, font, width) {
-        let x = (width - bar.width()) / 2;
-        bar.draw(u, (x, y), current, is_selected, others);
-        return;
+    // This is the first thing that players see. Arrows and Enter are what everybody tries first, so a
+    // page in letters of our own does without a line about the keys.
+    if font == Font::Plain {
+        write_keys(u, last, &menu.content.keys, 1, font, Ink::Quiet);
     }
-    let name = text::mode(mode);
-    let x = (width - font.width(name)) / 2;
-    if is_selected {
-        u.mark((x - 3, y), font.width(name) + 6, font, Ink::Accent);
-        u.write_right((x - 5, y), "←", font, Ink::Accent);
-        u.write((x + font.width(name) + 5, y), "→", font, Ink::Accent);
-    }
-    u.write((x, y), name, font, Ink::Accent);
 }

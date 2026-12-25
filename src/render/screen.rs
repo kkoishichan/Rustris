@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::duel::Duel;
 use super::panel::Menu;
 use crate::game::{Game, GameMode};
@@ -12,7 +14,7 @@ pub enum Screen<'a> {
     /// The settings for games in this mode, which start with this level or have reached it.
     Settings(GameMode, u32, Menu<'a>),
     /// The leaderboard of a mode, best result first. The menu has a title, but nothing to choose.
-    Records(GameMode, &'a [ScoreRecord], Menu<'a>),
+    Records(ModeSlide, &'a [ScoreRecord], Menu<'a>),
     /// What the keys do, and which release this is.
     Controls(Menu<'a>, &'a str),
     /// Waiting for somebody to join, with such a menu as well.
@@ -23,9 +25,18 @@ pub enum Screen<'a> {
     Duel(&'a Duel<'a>, DuelState<'a>),
 }
 
+/// The one of several modes that can be seen.
+#[derive(Clone, Copy)]
+pub struct ModeSlide {
+    pub mode: GameMode,
+    /// How long ago the player has turned to it, and whether it is the one after the last one that
+    /// could be seen, not the one before it.
+    pub arrival: Option<(bool, Duration)>,
+}
+
 /// What the main menu says about the mode that is selected.
 pub struct MainMenu<'a> {
-    pub mode: GameMode,
+    pub mode: ModeSlide,
     /// The level that a game would start with.
     pub level: u32,
     pub objective: &'a str,

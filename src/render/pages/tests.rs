@@ -9,7 +9,7 @@ use crate::game::{BoardSnapshot, ClearAction, Game, GameMode, GarbageAttack, Set
 use crate::render::board::{Cell, blocks_of, columns_of};
 use crate::render::news;
 use crate::render::surface::Board;
-use crate::render::tests::{IN_A_MATCH, duel, playing, quiet_game, show_all};
+use crate::render::tests::{IN_A_MATCH, duel, playing, quiet_game, resting, show_all};
 use crate::render::{Duel, Ending, MainMenu, Panel, Tone, Value, text};
 use crate::storage::ScoreRecord;
 
@@ -68,12 +68,17 @@ pub struct Sketch {
 }
 
 impl Sketch {
-    /// A screen in a window with so many columns and rows.
-    pub fn of(screen: &Screen, (width, rows): (usize, usize)) -> Self {
-        let mut sketch = Self {
+    /// Nothing in a window with so many columns and rows.
+    fn new((width, rows): (usize, usize)) -> Self {
+        Self {
             size: (width as i32, 2 * rows as i32),
             things: Vec::new(),
-        };
+        }
+    }
+
+    /// A screen in such a window.
+    pub fn of(screen: &Screen, size: (usize, usize)) -> Self {
+        let mut sketch = Self::new(size);
         draw(&mut sketch, screen);
         sketch
     }
@@ -109,6 +114,23 @@ impl Sketch {
         texts
             .find(|(_, area)| is_beside(area))
             .map(|(text, _)| text)
+    }
+
+    /// The number that belongs to a word beside a board. It is on the right of it, or else below it.
+    fn number_of(&self, name: &str) -> Option<&str> {
+        let place = self.place_of(name);
+        let numbers = self.things.iter().filter_map(|(thing, area)| match thing {
+            Thing::Text(text, _, Ink::Normal) => Some((text.trim(), area)),
+            _ => None,
+        });
+        let beside = numbers.clone().filter(|(_, area)| {
+            area.y == place.y && (0..12).contains(&(area.x.start - place.x.end))
+        });
+        let below = numbers.filter(|(_, area)| {
+            let distance = area.y.start - place.y.end;
+            (0..4).contains(&distance) && area.x.start < place.x.end && place.x.start < area.x.end
+        });
+        beside.chain(below).map(|(text, _)| text).next()
     }
 
     /// The texts that are marked as the place of the cursor.
@@ -261,16 +283,21 @@ fn flaws(screen: &Screen, size: (usize, usize)) -> Vec<String> {
 }
 
 /// Windows that make a difference, and some others.
-const WIDTHS: [usize; 15] = [
-    34, 40, 48, 52, 59, 60, 70, 79, 80, 100, 149, 150, 189, 190, 251,
+const WIDTHS: [usize; 28] = [
+    34, 40, 48, 52, 59, 60, 70, 79, 80, 84, 92, 93, 100, 103, 104, 113, 119, 120, 123, 125, 149,
+    150, 159, 160, 189, 190, 214, 251,
 ];
-const HEIGHTS: [usize; 12] = [23, 24, 27, 30, 36, 45, 46, 47, 48, 50, 54, 63];
+const HEIGHTS: [usize; 20] = [
+    23, 24, 27, 28, 29, 31, 34, 36, 38, 40, 44, 45, 46, 47, 48, 50, 54, 56, 60, 63,
+];
 
 /// Checks that nothing on a page overlaps or gets cut off, however large the window is.
 pub fn assert_tidy(screen: &Screen) {
-    let sizes = WIDTHS
-        .into_iter()
-        .flat_map(|width| HEIGHTS.map(|height| (width, height)));
+    let sizes = (0..).zip(WIDTHS).flat_map(|(i, width)| {
+        // A few heights for every width, and others for the next one.
+        let heights = HEIGHTS.into_iter().skip(i % 3).step_by(3);
+        heights.map(move |height| (width, height))
+    });
     let mut all = Vec::new();
     for size in sizes {
         all.extend(
@@ -337,7 +364,7 @@ fn whatever_is_called_out_can_be_read() {
                     .map(|(text, _)| text.to_uppercase());
                 let shown = texts.collect::<Vec<_>>().join(" ");
                 // What the player has seen anyway may be missing.
-                for news in [news::headline(&game), news::details(&game, 2)] {
+                for news in [news::headline(&game), news::details(&game, 3)] {
                     let lines = news.map_or(Vec::new(), |news| news.lines);
                     let mut words = lines.iter().flat_map(|line| line.split(' '));
                     let is_there = words.all(|word| shown.contains(&word.to_uppercase()));
@@ -348,24 +375,26 @@ fn whatever_is_called_out_can_be_read() {
     }
 }
 
+/// It goes with nothing else on the screen.
 #[test]
-fn letters_depend_on_the_window_and_not_on_the_page() {
+fn the_font_of_the_terminal_is_only_for_small_windows() {
     show_all(&[1], |screen| {
-        let fonts = |size| {
-            let things = Sketch::of(screen, size).things.into_iter();
-            let fonts = things.filter_map(|(thing, _)| match thing {
-                Thing::Text(_, font, _) => Some(font),
-                _ => None,
-            });
-            fonts.collect::<Vec<Font>>()
-        };
-        // In the smallest window with letters of our own, a line can be too long for them.
-        assert!(!fonts((251, 63)).contains(&Font::Plain));
-        assert!(fonts((160, 48)).contains(&Font::Small));
-        // During a solo game, they come along with large blocks.
-        if !matches!(screen, Screen::Solo(..)) {
-            for size in [(159, 63), (160, 47), (80, 24)] {
-                assert!(fonts(size).contains(&Font::Plain), "{size:?}");
+        for size in [
+            (251, 63),
+            (251, 31),
+            (200, 50),
+            (160, 50),
+            (125, 63),
+            (125, 40),
+            (84, 63),
+        ] {
+            for (thing, _) in Sketch::of(screen, size).things {
+                let Thing::Text(text, Font::Plain, _) = thing else {
+                    continue;
+                };
+                // Below a board, there may be only one row for the keys.
+                let is_about_keys = screen.keys().contains(text.trim());
+                assert!(is_about_keys && size.1 < 63, "{text} in {size:?}");
             }
         }
     });
@@ -375,15 +404,15 @@ fn letters_depend_on_the_window_and_not_on_the_page() {
 fn only_what_the_cursor_is_on_is_marked() {
     let menu = Panel::new("TITLE")
         .item(0, "Alone")
-        .item(1, "Left")
-        .beside(2, "Right")
+        .item(1, "First")
+        .item(2, "Second")
         .choice(3, "Choice", Value::switch(true), false)
-        .input(4, "Label", "17", 5)
+        .input(4, "Label", "17", "65535")
         .item(5, "Last");
     for (cursor, expected) in [
         (0, &["Alone"][..]),
-        (1, &["Left"]),
-        (2, &["Right"]),
+        (1, &["First"]),
+        (2, &["Second"]),
         (3, &["Choice", "On"]),
         (4, &["Label", "17_"]),
         (5, &["Last"]),
@@ -399,7 +428,7 @@ fn only_what_the_cursor_is_on_is_marked() {
 fn names_and_values_line_up() {
     let menu = Panel::new("TITLE")
         .pair("IP", "1.2.3.4")
-        .input(0, "Label", "17", 5)
+        .input(0, "Label", "17", "65535")
         .text("between")
         .pair("Port", "21711")
         .item(1, "Back");
@@ -438,6 +467,26 @@ fn titles_are_in_the_middle() {
 
 /// Those who do not know the game yet have to find out what to do.
 #[test]
+fn keys_stay_in_the_window() {
+    let keys = "↑ ↓ Select   Enter Confirm   R Retry   Esc Menu";
+    for width in 34..=260 {
+        for (floor, lines) in [(80, 2), (106, 1), (115, 1)] {
+            let mut sketch = Sketch::new((width, 60));
+            write_keys_below(&mut sketch, floor, keys, Font::Small, Ink::Quiet);
+            let texts = sketch.texts();
+            assert_eq!(texts.last().unwrap().0, "Esc Menu", "{width}");
+            for (_, area) in texts {
+                let is_inside = area.x.start >= 0 && area.x.end <= 2 * width as i32;
+                let rows = floor + 3..120;
+                assert!(is_inside && rows.start <= area.y.start && area.y.end <= rows.end);
+                let last = sketch.place_of("Esc Menu").y.start;
+                assert!(last - area.y.start <= (lines - 1) * Font::Small.pitch());
+            }
+        }
+    }
+}
+
+#[test]
 fn every_page_tells_the_keys() {
     show_all(&[1], |screen| {
         for size in [(34, 23), (60, 24), (80, 24), (190, 48), (251, 63)] {
@@ -446,10 +495,14 @@ fn every_page_tells_the_keys() {
             let is_known = matches!(screen, Screen::Solo(game, SoloState::Playing { .. })
                 if game.last_drop().is_some());
             // The first page of all shows no more than what there is to choose, if it can do that in
-            // large letters.
+            // letters of our own.
             let is_poster = matches!(screen, Screen::Main(..)) && size.0 >= 160;
+            // Whoever has something to choose finds out about the keys alone, if they have no room
+            // beside a board or in a small window.
+            let has_choice = !sketch.selected().is_empty();
+            let has_choice = has_choice && (size.0 < 160 || !sketch.figures().is_empty());
             // Where there is no room for all of them, the first ones are missing.
-            if !is_known && !is_poster && !screen.keys().is_empty() {
+            if !is_known && !is_poster && !has_choice && !screen.keys().is_empty() {
                 assert!(screen.keys().ends_with(last), "{last} in {size:?}");
             }
         }
@@ -474,16 +527,21 @@ fn every_mode_shows_the_numbers_that_matter() {
         (GameMode::Zen, "214", &[("Lines", "1")]),
     ] {
         let game = quiet_game(mode);
-        for size in [(80, 24), (100, 34), (251, 63)] {
+        for size in [(80, 24), (100, 34), (120, 30), (125, 63), (251, 63)] {
             let sketch = Sketch::of(&playing(&game), size);
             for (name, value) in others {
-                assert_eq!(sketch.value_of(name), Some(*value), "{mode:?} in {size:?}");
+                assert_eq!(sketch.number_of(name), Some(*value), "{mode:?} in {size:?}");
             }
+            let is_board = |(thing, _): &&(Thing, Area)| matches!(thing, Thing::Board { .. });
+            let (_, board) = sketch.things.iter().find(is_board).unwrap();
             // The digits of a clock have a place each.
-            let texts = sketch.texts();
-            let top = texts[0].1.y.end;
-            let above = texts.iter().take_while(|(_, area)| area.y.end == top);
-            let above: String = above.map(|(text, _)| *text).collect();
+            let mut above = sketch.texts();
+            above.retain(|(_, area)| {
+                let middle = (area.x.start + area.x.end) / 2;
+                board.x.contains(&middle) && area.y.start < board.y.start
+            });
+            above.sort_by_key(|(_, area)| area.x.start);
+            let above: String = above.iter().map(|(text, _)| *text).collect();
             let small = number.replace('.', "");
             assert!(
                 [number, &small].contains(&above.as_str()),
@@ -581,7 +639,7 @@ fn boards_stay_where_they_are() {
     let result = Panel::toned("YOU LOSE", Tone::Alert)
         .blank()
         .item(1, "Again")
-        .beside(2, "Menu");
+        .item(2, "Menu");
     let mut game = quiet_game(GameMode::Versus);
     game.receive_attack(GarbageAttack {
         lines: 3,
@@ -707,14 +765,15 @@ fn records_have_room_for_every_result() {
     };
     let records = vec![record; 10];
     let menu = Panel::new("RECORDS").keys("Esc Back");
-    let page = |mode| Screen::Records(mode, &records, menu.at(()));
+    let page = |mode| Screen::Records(resting(mode), &records, menu.at(()));
     assert_tidy(&page(GameMode::Endless));
     assert_tidy(&page(GameMode::Sprint));
     // The commas are the first thing to go.
     for (size, expected) in [
         ((34, 23), "123456789"),
         ((80, 24), "123,456,789"),
-        ((170, 50), "123456789"),
+        ((125, 31), "123,456,789"),
+        ((170, 50), "123,456,789"),
         ((251, 63), "123,456,789"),
     ] {
         let scores = Sketch::of(&page(GameMode::Endless), size);
@@ -728,40 +787,56 @@ fn records_have_room_for_every_result() {
     }
 }
 
-/// The other modes are there as far as there is room for them, and everything else in any case.
+/// There is only one mode at a time, but everything else in any window.
 #[test]
 fn the_main_menu_leaves_nothing_out() {
     let menu = Panel::new("")
         .item(0, "Ultra")
         .item(1, "Records")
-        .beside(2, "Settings")
-        .beside(3, "Help")
-        .beside(4, "Quit")
+        .item(2, "Settings")
+        .item(3, "Help")
+        .item(4, "Quit")
         .keys("Enter Play");
-    let about = || MainMenu {
-        mode: GameMode::Ultra,
+    let about = |alert| MainMenu {
+        mode: resting(GameMode::Ultra),
         level: 1,
         objective: "Most points in 2:00",
         best: "Unranked settings",
-        alert: "Settings not saved",
+        alert,
     };
-    for (size, count) in [
-        ((34, 23), 1),
-        ((60, 23), 6),
-        ((80, 24), 6),
-        ((100, 34), 6),
-        ((251, 63), 6),
+    for size in [
+        (34, 23),
+        (60, 23),
+        (80, 24),
+        (84, 63),
+        (100, 34),
+        (125, 31),
+        (251, 63),
     ] {
+        // What has gone wrong matters more than everything else that there is to say.
+        let alert = "Settings not saved";
+        let sketch = Sketch::of(&Screen::Main(about(alert), menu.at(0)), size);
+        for text in [alert, "Records", "Settings", "Help", "Quit"] {
+            assert!(sketch.shows(text), "{text} in {size:?}");
+        }
         for (cursor, item) in ["Ultra", "Records", "Settings", "Help", "Quit"]
             .into_iter()
             .enumerate()
         {
-            let sketch = Sketch::of(&Screen::Main(about(), menu.at(cursor)), size);
-            assert_eq!(sketch.selected(), [item], "in {size:?}");
+            let sketch = Sketch::of(&Screen::Main(about(""), menu.at(cursor)), size);
+            if cursor == 0 {
+                let marked = sketch.highlighted();
+                assert!(
+                    marked.len() == 3 && marked[0] == "Ultra",
+                    "{marked:?} in {size:?}"
+                );
+            } else {
+                assert_eq!(sketch.selected(), [item], "in {size:?}");
+                assert_eq!(sketch.highlighted(), [item], "in {size:?}");
+            }
             for text in [
                 "Most points in 2:00",
                 "Unranked settings",
-                "Settings not saved",
                 "Records",
                 "Settings",
                 "Help",
@@ -771,7 +846,7 @@ fn the_main_menu_leaves_nothing_out() {
             }
             let modes = GameMode::ALL.map(text::mode);
             let shown = modes.iter().filter(|mode| sketch.shows(mode));
-            assert_eq!(shown.count(), count, "in {size:?}");
+            assert_eq!(shown.count(), 1, "in {size:?}");
         }
     }
 }
@@ -814,15 +889,15 @@ fn everybody_can_see_who_has_won() {
     }
 }
 
-/// Larger letters are no reason to leave it out.
+/// Only a narrow window has no room for both the board and what there is to say about it.
 #[test]
 fn the_last_board_stays_in_view() {
     let game = quiet_game(GameMode::Marathon);
     for line in [text::UNRANKED, "NEW RECORD! #10", "Could not save it"] {
         let page = Panel::new("GAME OVER").text(line).blank();
-        let page = page.item(0, "Retry").beside(1, "Menu");
-        for width in 80..=260 {
-            for rows in [24, 46, 63] {
+        let page = page.item(0, "Retry").item(1, "Menu");
+        for (rows, widths) in [(24, 80..=260), (46, 116..=260), (63, 125..=260)] {
+            for width in widths {
                 let state = SoloState::Over {
                     ending: Ending::Lost,
                     menu: page.at(0),

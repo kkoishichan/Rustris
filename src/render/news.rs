@@ -117,10 +117,10 @@ fn parts(action: &ClearAction, is_match: bool, left_out: usize) -> Vec<String> {
         // Together with the lines, this would be too long for the middle of a match.
         (action.spin == Spin::Mini).then(|| "Mini T-Spin".to_string()),
         (!is_told).then(|| clear.to_string()),
-        (action.back_to_back && left_out < 2).then(|| "B2B".to_string()),
+        (action.back_to_back && left_out < 3).then(|| "B2B".to_string()),
         // That is not what a match is about.
         (!is_match).then(|| format!("+{}", text::grouped(action.points))),
-        (action.combo > 0 && left_out < 3).then(|| format!("Combo x{}", action.combo)),
+        (action.combo > 0 && left_out < 2).then(|| format!("Combo x{}", action.combo)),
         (action.sent > 0).then(|| format!("Sent {}", action.sent)),
     ];
     parts.into_iter().flatten().collect()
@@ -129,8 +129,8 @@ fn parts(action: &ClearAction, is_match: bool, left_out: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::Settings;
     use crate::game::tests::clear_first_line;
+    use crate::game::{GameMode, Settings};
 
     #[test]
     fn news_go_after_a_while() {
@@ -230,7 +230,7 @@ mod tests {
             ),
             (true, 0, "Mini T-Spin, Double, B2B, Combo x3, Sent 10"),
             (true, 1, "Mini T-Spin, B2B, Combo x3, Sent 10"),
-            (true, 2, "Mini T-Spin, Combo x3, Sent 10"),
+            (true, 2, "Mini T-Spin, B2B, Sent 10"),
             (true, 3, "Mini T-Spin, Sent 10"),
         ] {
             assert_eq!(parts(&action, is_match, left_out).join(", "), expected);

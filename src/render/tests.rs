@@ -29,6 +29,14 @@ pub fn playing(game: &Game) -> Screen<'_> {
     Screen::Solo(game, SoloState::Playing { is_waiting, keys })
 }
 
+/// A mode that has been there for some time.
+pub const fn resting(mode: GameMode) -> ModeSlide {
+    ModeSlide {
+        mode,
+        arrival: None,
+    }
+}
+
 pub const IN_A_MATCH: DuelState = DuelState::Playing { keys: "" };
 
 pub const fn counting(count: Option<u8>) -> DuelState<'static> {
@@ -86,12 +94,12 @@ fn settings_page(mode: GameMode, is_advanced: bool) -> Panel<usize> {
         _ => {
             let groups = Setting::for_mode(mode).into_iter();
             let groups = groups.filter(|group| !group.is_empty());
-            let state = Value::OneOf(&["", "Changed"], 1);
+            let state = Value::OneOf(&["", "Edited"], 1);
             let page = groups.fold(add_look(page), add);
             page.choice(1, "Advanced", state, true)
         }
     };
-    page.item(1, "Restore defaults")
+    page.item(1, "Reset")
         .item(2, "Back")
         .blank()
         .hint(["Hold ← → this long", "to slide a piece"])
@@ -116,7 +124,7 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
         .item(1, "Settings")
         .item(2, "Help")
         .item(3, "Retry")
-        .item_or_question(4, ["End game", "Really end?"], Some(4))
+        .item_or_question(4, "End game", Some(4))
         .menu_keys("R Retry   Esc Resume");
     let results = [("GAME OVER", Tone::Alert), ("NEW RECORD!", Tone::Highlight)];
     let results = results.map(|(title, tone)| {
@@ -126,14 +134,14 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
             .alert("Could not save it")
             .blank()
             .item(0, "Retry")
-            .beside(1, "Menu")
+            .item(1, "Menu")
             .menu_keys("R Retry   Esc Menu")
     });
     let options = Panel::new("OPTIONS")
-        .muted("Match goes on")
+        .muted("Game goes on")
         .blank()
         .item(0, "Resume")
-        .item_or_question(1, ["Forfeit", "Really forfeit?"], Some(1))
+        .item_or_question(1, "Forfeit", Some(1))
         .blank()
         .choice(2, "Music", Value::switch(true), false)
         .choice(3, "Effects", Value::switch(false), false)
@@ -141,10 +149,10 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
     let verdicts = [("YOU LOSE", Tone::Alert), ("YOU WIN!", Tone::Highlight)];
     let verdicts = verdicts.map(|(title, tone)| {
         Panel::toned(title, tone)
-            .highlight("Opponent ready!")
+            .status("Opponent ready!", Tone::Highlight)
             .blank()
             .item(0, "Rematch")
-            .beside(1, "Menu")
+            .item(1, "Menu")
             .menu_keys("Esc Menu")
     });
     for mode in GameMode::ALL {
@@ -155,15 +163,15 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
         let start = Panel::new("MAIN MENU")
             .item(0, text::mode(mode))
             .item(1, "Records")
-            .beside(2, "Settings")
-            .beside(3, "Help")
-            .beside(4, "Quit")
-            .keys("← → Select   ↑ Modes   Enter Confirm");
+            .item(2, "Settings")
+            .item(3, "Help")
+            .item(4, "Quit")
+            .keys("← → Mode   ↑ ↓ Select   Enter OK");
         let page = settings_page(mode, false);
         for &level in levels {
             for cursor in 0..=4 {
                 let about = MainMenu {
-                    mode,
+                    mode: resting(mode),
                     level,
                     objective: "No rush, no game over",
                     best: "Best 1,312,480",
@@ -235,7 +243,11 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
     let page = Panel::new("RECORDS").keys("← → Mode   Esc Back");
     for mode in RANKED_MODES {
         for count in [0, 1, records.len()] {
-            show(&Screen::Records(mode, &records[..count], page.at(())));
+            show(&Screen::Records(
+                resting(mode),
+                &records[..count],
+                page.at(()),
+            ));
         }
     }
     let versus = Panel::new("VERSUS")
@@ -243,11 +255,11 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
         .item(1, "Join")
         .item(2, "Back")
         .blank()
-        .muted("Enter the address of a host")
+        .muted("Enter an address")
         .menu_keys("Esc Back");
     let join = Panel::new("JOIN GAME")
-        .input(0, "Host IP", "192.168.100.200", 15)
-        .input(1, "Port", "21711", 5)
+        .input(0, "IP", "192.168.100.200", "255.255.255.255")
+        .input(1, "Port", "21711", "65535")
         .blank()
         .item(2, "Confirm")
         .item(3, "Back")
@@ -263,7 +275,7 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
         .pair("Port", "21711")
         .blank()
         .item(0, "Retry")
-        .beside(1, "Back")
+        .item(1, "Back")
         .menu_keys("Esc Back");
     for (page, last) in [(versus, 2), (join, 3), (failed, 1)] {
         for cursor in 0..=last {
@@ -318,7 +330,10 @@ fn every_screen_can_be_drawn_in_every_window() {
             assert_eq!(frame.min_size, classic::MIN_SIZE);
             // Terminals do not agree about how wide emoji and many other characters are.
             for cell in frame.rows().flatten() {
-                let is_known = matches!(cell.symbol, ' '..='~' | '←'..='↓' | '─'..='▟');
+                let is_known = matches!(
+                    cell.symbol,
+                    ' '..='~' | '←'..='↓' | '─'..='▟' | '◄' | '►'
+                );
                 assert!(is_known, "{:?}", cell.symbol);
             }
         }

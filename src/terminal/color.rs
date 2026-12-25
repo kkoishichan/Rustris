@@ -47,6 +47,10 @@ impl Palette {
         }
     }
 
+    pub fn has_true_color(&self) -> bool {
+        self.has_true_color
+    }
+
     /// The same colour if the terminal knows it, or else the most similar one.
     pub fn translate(&mut self, color: Color) -> Color {
         match color {

@@ -47,7 +47,7 @@ pub struct Choices {
 fn menu(cursor: Item) -> Panel<Item> {
     let about = match cursor {
         Item::Host => "Wait for a player",
-        Item::Join => "Enter the address of a host",
+        Item::Join => "Enter an address",
         Item::Back => "",
     };
     Panel::new("VERSUS")

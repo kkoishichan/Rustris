@@ -301,6 +301,11 @@ impl Terminal {
         self.size
     }
 
+    /// Whether every colour looks the way it is meant to, and the player has nothing against colours.
+    pub fn has_all_colors(&self) -> bool {
+        self.allows_colors && self.palette.has_true_color()
+    }
+
     /// Whether the player can type here. Terminals that cannot tell are assumed to have the keyboard.
     pub fn has_focus(&self) -> bool {
         self.focused

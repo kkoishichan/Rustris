@@ -32,7 +32,7 @@ pub use duel::Duel;
 #[cfg(test)]
 pub use pages::tests::{Sketch, assert_tidy};
 pub use panel::{Menu, Panel, Tone, Value};
-pub use screen::{DuelState, Ending, Lobby, MainMenu, Screen, SoloState};
+pub use screen::{DuelState, Ending, Lobby, MainMenu, ModeSlide, Screen, SoloState};
 
 /// Whether a window with these columns and rows is large enough for the fancy style. Otherwise, the
 /// other one takes its place.

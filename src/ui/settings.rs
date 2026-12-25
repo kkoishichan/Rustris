@@ -26,7 +26,7 @@ enum Item {
     Back,
 }
 
-/// What "Restore defaults" applies to.
+/// What "Reset" applies to.
 #[derive(Clone, Copy, PartialEq)]
 enum Scope {
     /// The settings of all modes. Look and sound are a matter of time and place.
@@ -156,7 +156,7 @@ impl Page {
                 }
                 let mut details = Setting::RULES.iter().chain(handling(facts));
                 let is_changed = details.any(|setting| !setting.is_default(settings));
-                let state = Value::OneOf(&["", "Changed"], usize::from(is_changed));
+                let state = Value::OneOf(&["", "Edited"], usize::from(is_changed));
                 page.blank()
                     .choice(Item::Advanced, "Advanced", state, is_changed)
             }
@@ -175,7 +175,7 @@ impl Page {
         let label = if restore == Item::Undo {
             "Undo"
         } else {
-            "Restore defaults"
+            "Reset"
         };
         page.item(restore, label).item(Item::Back, "Back")
     }
@@ -339,7 +339,7 @@ fn about(item: Item, facts: &Facts) -> [&'static str; 2] {
             ["0: down at once,", "else: system speed"]
         }
         Item::Setting(setting) => text::about_setting(setting),
-        Item::Style if !facts.is_roomy => ["Fancy needs 80x24", "or a larger window"],
+        Item::Style if !facts.is_roomy => ["Fancy needs 80x24", "or more"],
         Item::Style => ["How everything", "looks and sounds"],
         Item::Sound(_) if !facts.has_device => ["No sound device", ""],
         Item::Sound(Channel::Bgm) => ["Every mode has", "its own tune"],
@@ -525,14 +525,7 @@ mod tests {
                     let screen = Screen::Settings(GameMode::Marathon, 1, items.at(Item::Back));
                     Sketch::of(&screen, size)
                 });
-                let others = [
-                    "Style",
-                    "Music",
-                    "Effects",
-                    "Advanced",
-                    "Restore defaults",
-                    "Back",
-                ];
+                let others = ["Style", "Music", "Effects", "Advanced", "Reset", "Back"];
                 let is_item = |text: &str| {
                     let mut settings = Setting::all();
                     let defaults = Settings::default();
@@ -571,7 +564,7 @@ mod tests {
         let is_told = |settings: &Settings, follows_keys| {
             with_facts(settings, follows_keys, |facts| {
                 let page = Page::Main(GameMode::Marathon).items(facts, Item::Undo);
-                shown(&page, Item::Back).shows("Changed")
+                shown(&page, Item::Back).shows("Edited")
             })
         };
         assert!(!is_told(&Settings::default(), true));

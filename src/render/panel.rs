@@ -1,5 +1,7 @@
 use std::fmt;
 
+use super::letters::Font;
+
 /// How much a line of text matters.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tone {
@@ -17,8 +19,14 @@ pub enum Tone {
 pub enum Value {
     /// The index of one of a few names.
     OneOf(&'static [&'static str], usize),
-    /// Where the value is between the lowest (0) and the highest (1) that there is.
-    Amount(String, f32),
+    Amount {
+        /// A number and maybe its unit, which is in small letters.
+        text: String,
+        /// The widest text that there can be, so that nothing moves when the value changes.
+        widest: &'static str,
+        /// Where the value is between the lowest (0) and the highest (1) that there is.
+        part: f32,
+    },
 }
 
 impl Value {
@@ -27,27 +35,57 @@ impl Value {
     pub fn switch(is_on: bool) -> Self {
         Self::OneOf(&[Self::OFF, "On"], usize::from(is_on))
     }
-}
 
-impl fmt::Display for Value {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn text(&self) -> &str {
         match self {
-            Self::OneOf(names, current) => f.pad(names[*current]),
-            Self::Amount(text, _) => f.pad(text),
+            Self::OneOf(names, current) => names[*current],
+            Self::Amount { text, .. } => text,
+        }
+    }
+
+    /// The value without its unit.
+    pub(super) fn number(&self) -> &str {
+        match self {
+            Self::OneOf(..) => self.text(),
+            Self::Amount { text, .. } => number_of(text),
+        }
+    }
+
+    /// The most columns that it can take, with its unit and without that.
+    pub(super) fn widths(&self, font: Font) -> [i32; 2] {
+        match self {
+            Self::OneOf(names, _) => {
+                let widths = names.iter().map(|name| font.width(name));
+                [widths.max().unwrap_or(0); 2]
+            }
+            Self::Amount { widest, .. } => [widest, number_of(widest)].map(|text| font.width(text)),
         }
     }
 }
 
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.text())
+    }
+}
+
+fn number_of(amount: &str) -> &str {
+    amount.trim_end_matches(char::is_lowercase)
+}
+
 pub(super) enum Line {
     Text(String, Tone),
+    /// Something that comes and goes. It always has the same room.
+    Status(String, Tone),
     /// An explanation in two halves, one below the other where there is no room for all of it.
     Hint([String; 2]),
     /// Goes above an input.
     Label(String),
     /// A name on the left and its value on the right.
     Pair(String, String),
-    /// Items next to each other.
-    Items(Vec<String>),
+    Item(String),
+    /// An item that is not there at the moment. Its place stays free.
+    Gone(String),
     /// An item that asks whether the player is sure.
     Question(String),
     /// Something that has a value, which Left and Right change.
@@ -57,10 +95,11 @@ pub(super) enum Line {
         /// Whether it is not what it has been from the start.
         is_changed: bool,
     },
-    /// Text of up to `max_len` characters that is being edited.
+    /// Text that is being edited.
     Input {
         text: String,
-        max_len: usize,
+        /// The widest text that there can be.
+        widest: &'static str,
     },
 }
 
@@ -73,9 +112,14 @@ impl Line {
         matches!(self, Self::Choice { .. })
     }
 
+    /// Whether it says something, instead of being one of several things of the same kind.
+    pub fn is_text(&self) -> bool {
+        matches!(self, Self::Text(..) | Self::Status(..) | Self::Hint(_))
+    }
+
     /// Whether the cursor can be on it.
     pub fn is_selectable(&self) -> bool {
-        let is_item = matches!(self, Self::Items(_) | Self::Question(_));
+        let is_item = matches!(self, Self::Item(_) | Self::Question(_));
         is_item || self.is_choice() || matches!(self, Self::Input { .. })
     }
 }
@@ -93,16 +137,8 @@ pub(super) struct Content {
 #[derive(Clone, Copy)]
 pub struct Menu<'a> {
     pub(super) content: &'a Content,
-    /// The line that the cursor is on, and which of the items there.
-    cursor: Option<(usize, usize)>,
-}
-
-impl Menu<'_> {
-    /// Which item of a line the cursor is on, if it is on that line at all.
-    pub(super) fn selected(&self, line: usize) -> Option<usize> {
-        let (_, item) = self.cursor.filter(|cursor| cursor.0 == line)?;
-        Some(item)
-    }
+    /// The line that the cursor is on.
+    pub(super) cursor: Option<usize>,
 }
 
 /// A menu or a message, whatever it looks like.
@@ -110,8 +146,8 @@ impl Menu<'_> {
 /// What the cursor can be on carries an id of type `T`.
 pub struct Panel<T> {
     content: Content,
-    /// The lines that the cursor can be on, and the ids of the items there.
-    rows: Vec<(usize, Vec<T>)>,
+    /// The lines that the cursor can be on, and their ids.
+    items: Vec<(usize, T)>,
 }
 
 impl<T: Copy + PartialEq> Panel<T> {
@@ -128,7 +164,7 @@ impl<T: Copy + PartialEq> Panel<T> {
                 lines: Vec::new(),
                 keys: String::new(),
             },
-            rows: Vec::new(),
+            items: Vec::new(),
         }
     }
 
@@ -140,13 +176,7 @@ impl<T: Copy + PartialEq> Panel<T> {
 
     /// The usual explanation for a menu, followed by what is special about it. This comes last.
     pub fn menu_keys(self, keys: &str) -> Self {
-        let is_wide = self.rows.iter().any(|(_, ids)| ids.len() > 1);
-        let arrows = match (self.rows.len(), is_wide) {
-            (_, false) => "↑ ↓",
-            (1, true) => "← →",
-            (_, true) => "← → ↑ ↓",
-        };
-        self.keys(&format!("{arrows} Select   Enter Confirm   {keys}"))
+        self.keys(&format!("↑ ↓ Select   Enter Confirm   {keys}"))
     }
 
     fn line(mut self, line: Line) -> Self {
@@ -155,8 +185,8 @@ impl<T: Copy + PartialEq> Panel<T> {
     }
 
     /// Adds a line that the cursor can be on.
-    fn row(mut self, id: T, line: Line) -> Self {
-        self.rows.push((self.content.lines.len(), vec![id]));
+    fn selectable(mut self, id: T, line: Line) -> Self {
+        self.items.push((self.content.lines.len(), id));
         self.line(line)
     }
 
@@ -173,10 +203,6 @@ impl<T: Copy + PartialEq> Panel<T> {
         self.toned_text(text, Tone::Normal)
     }
 
-    pub fn highlight(self, text: &str) -> Self {
-        self.toned_text(text, Tone::Highlight)
-    }
-
     pub fn alert(self, text: &str) -> Self {
         self.toned_text(text, Tone::Alert)
     }
@@ -189,6 +215,10 @@ impl<T: Copy + PartialEq> Panel<T> {
         self.line(Line::Text(text.to_string(), tone))
     }
 
+    pub fn status(self, text: &str, tone: Tone) -> Self {
+        self.line(Line::Status(text.to_string(), tone))
+    }
+
     pub fn hint(self, halves: [&str; 2]) -> Self {
         self.line(Line::Hint(halves.map(str::to_string)))
     }
@@ -198,28 +228,21 @@ impl<T: Copy + PartialEq> Panel<T> {
     }
 
     pub fn item(self, id: T, label: &str) -> Self {
-        self.row(id, Line::Items(vec![label.to_string()]))
+        self.selectable(id, Line::Item(label.to_string()))
     }
 
-    /// Adds an item that does not do anything before the player has been asked about it. Then a
-    /// question takes the place of its label.
-    pub fn item_or_question(self, id: T, [label, question]: [&str; 2], asked: Option<T>) -> Self {
+    /// Leaves the place of an item free, so that nothing else has to move.
+    pub fn gone(self, label: &str) -> Self {
+        self.line(Line::Gone(label.to_string()))
+    }
+
+    /// Adds an item that does not do anything before the player has been asked about it. Then its label
+    /// is the question.
+    pub fn item_or_question(self, id: T, label: &str, asked: Option<T>) -> Self {
         if asked == Some(id) {
-            self.row(id, Line::Question(question.to_string()))
+            self.selectable(id, Line::Question(format!("{label}?")))
         } else {
             self.item(id, label)
-        }
-    }
-
-    /// Adds an item to the right of the last one.
-    pub fn beside(mut self, id: T, label: &str) -> Self {
-        match (self.content.lines.last_mut(), self.rows.last_mut()) {
-            (Some(Line::Items(labels)), Some((_, ids))) => {
-                labels.push(label.to_string());
-                ids.push(id);
-                self
-            }
-            _ => self.item(id, label),
         }
     }
 
@@ -230,31 +253,29 @@ impl<T: Copy + PartialEq> Panel<T> {
             value,
             is_changed,
         };
-        self.row(id, line)
+        self.selectable(id, line)
     }
 
     /// A line of text that can be edited, below its label.
-    pub fn input(self, id: T, label: &str, text: &str, max_len: usize) -> Self {
+    pub fn input(self, id: T, label: &str, text: &str, widest: &'static str) -> Self {
         let text = text.to_string();
         let label = Line::Label(label.to_string());
-        self.line(label).row(id, Line::Input { text, max_len })
+        self.line(label)
+            .selectable(id, Line::Input { text, widest })
     }
 
     /// The menu with the cursor on this item.
     pub fn at(&self, cursor: T) -> Menu<'_> {
-        let find = |(line, ids): &(usize, Vec<T>)| {
-            let item = ids.iter().position(|id| *id == cursor)?;
-            Some((*line, item))
-        };
+        let item = self.items.iter().find(|(_, id)| *id == cursor);
         Menu {
             content: &self.content,
-            cursor: self.rows.iter().find_map(find),
+            cursor: item.map(|(line, _)| *line),
         }
     }
 
     /// Whether the cursor is on something with a few names as its values, such as On and Off.
     pub fn is_switch(&self, cursor: T) -> bool {
-        let line = self.at(cursor).cursor.map(|(line, _)| line);
+        let line = self.at(cursor).cursor;
         line.is_some_and(|line| match &self.content.lines[line] {
             Line::Choice { value, .. } => matches!(value, Value::OneOf(..)),
             _ => false,
@@ -263,50 +284,24 @@ impl<T: Copy + PartialEq> Panel<T> {
 
     /// Whether the cursor is on a line that can be edited.
     pub fn is_input(&self, cursor: T) -> bool {
-        let line = self.at(cursor).cursor.map(|(line, _)| line);
+        let line = self.at(cursor).cursor;
         line.is_some_and(|line| matches!(self.content.lines[line], Line::Input { .. }))
     }
 
     /// Where the cursor gets from `cursor` by moving down. Wraps around at the end.
     pub fn below(&self, cursor: T) -> T {
-        self.following(self.rows.iter(), cursor)
+        self.away_from(cursor, 1)
     }
 
     /// Like `below`, in the other direction.
     pub fn above(&self, cursor: T) -> T {
-        self.following(self.rows.iter().rev(), cursor)
+        self.away_from(cursor, self.items.len().saturating_sub(1))
     }
 
-    /// The first item of the row that comes after that of the cursor, if there is another one.
-    fn following<'a>(&self, rows: impl Iterator<Item = &'a (usize, Vec<T>)> + Clone, cursor: T) -> T
-    where
-        T: 'a,
-    {
-        let mut ids = rows.map(|(_, ids)| ids);
-        let first = ids.clone().next();
-        let row = ids.by_ref().find(|ids| ids.contains(&cursor));
-        let next = row.and_then(|_| ids.next()).or(first);
-        next.filter(|ids| !ids.contains(&cursor))
-            .map_or(cursor, |ids| ids[0])
-    }
-
-    /// The next item in reading order, or the one before. Wraps around as well.
-    pub fn next(&self, cursor: T, is_forward: bool) -> T {
-        let items: Vec<T> = self.rows.iter().flat_map(|(_, ids)| ids).copied().collect();
-        let Some(at) = items.iter().position(|id| *id == cursor) else {
-            return cursor;
-        };
-        let step = if is_forward { 1 } else { items.len() - 1 };
-        items[(at + step) % items.len()]
-    }
-
-    /// The next item to the left or right. Wraps around as well. `None` if there is no other.
-    pub fn next_to(&self, cursor: T, is_right: bool) -> Option<T> {
-        let mut rows = self.rows.iter().map(|(_, ids)| ids);
-        let ids = rows.find(|ids| ids.len() > 1 && ids.contains(&cursor))?;
-        let at = ids.iter().position(|id| *id == cursor)?;
-        let step = if is_right { 1 } else { ids.len() - 1 };
-        Some(ids[(at + step) % ids.len()])
+    /// The item that comes so many places after another one.
+    fn away_from(&self, cursor: T, steps: usize) -> T {
+        let at = self.items.iter().position(|(_, id)| *id == cursor);
+        at.map_or(cursor, |at| self.items[(at + steps) % self.items.len()].1)
     }
 }
 
@@ -320,7 +315,7 @@ mod tests {
             .text("not an item")
             .item(1, "one")
             .blank()
-            .input(2, "label", "two", 5)
+            .input(2, "label", "two", "00000")
             .choice(3, "three", Value::switch(true), false);
         assert_eq!([1, 2, 3].map(|cursor| panel.below(cursor)), [2, 3, 1]);
         assert_eq!([1, 2, 3].map(|cursor| panel.above(cursor)), [3, 1, 2]);
@@ -329,31 +324,9 @@ mod tests {
             [1, 2, 3].map(|cursor| panel.is_input(cursor)),
             [false, true, false]
         );
-        // Left and Right are free for other uses.
-        assert_eq!(panel.next_to(1, true), None);
-    }
-
-    #[test]
-    fn items_next_to_each_other_are_one_row() {
-        let panel = Panel::new("")
-            .item(1, "one")
-            .item(2, "two")
-            .beside(3, "three")
-            .beside(4, "four")
-            .item(5, "five");
-        assert_eq!([1, 2, 3, 4].map(|cursor| panel.below(cursor)), [2, 5, 5, 5]);
-        let step = |is_forward| [1, 2, 3, 5].map(|cursor| panel.next(cursor, is_forward));
-        assert_eq!([step(true), step(false)], [[2, 3, 4, 1], [5, 1, 2, 4]]);
-        assert_eq!([5, 4, 3, 1].map(|cursor| panel.above(cursor)), [2, 1, 1, 5]);
-        let right = |cursor| panel.next_to(cursor, true);
-        let left = |cursor| panel.next_to(cursor, false);
-        assert_eq!([2, 3, 4].map(right), [Some(3), Some(4), Some(2)]);
-        assert_eq!([2, 3, 4].map(left), [Some(4), Some(2), Some(3)]);
-        assert_eq!(panel.at(3).selected(1), Some(1));
-        assert_eq!([0, 2].map(|line| panel.at(3).selected(line)), [None, None]);
-        // Without another row, there is nowhere to go.
-        let panel = Panel::new("").item(1, "one").beside(2, "two");
-        assert_eq!([1, 2].map(|cursor| panel.below(cursor)), [1, 2]);
-        assert_eq!([1, 2].map(|cursor| panel.above(cursor)), [1, 2]);
+        assert_eq!(panel.at(3).cursor, Some(5));
+        // Without another item, there is nowhere to go.
+        let panel = Panel::new("").item(1, "one");
+        assert_eq!([panel.below(1), panel.above(1)], [1, 1]);
     }
 }

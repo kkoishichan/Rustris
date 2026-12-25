@@ -20,15 +20,16 @@ type Invalid = (Field, &'static str);
 impl Field {
     fn label(self) -> &'static str {
         match self {
-            Self::Ip => "Host IP",
+            Self::Ip => "IP",
             Self::Port => "Port",
         }
     }
 
-    fn max_len(self) -> usize {
+    /// The longest value, which is also the widest one.
+    fn widest(self) -> &'static str {
         match self {
-            Self::Ip => "255.255.255.255".len(),
-            Self::Port => "65535".len(),
+            Self::Ip => "255.255.255.255",
+            Self::Port => "65535",
         }
     }
 
@@ -86,7 +87,7 @@ impl Address {
             self.ip.drain(..last_number);
         }
         let text = self.text(field);
-        if text.len() < field.max_len() {
+        if text.len() < field.widest().len() {
             text.push(c);
         }
     }
@@ -117,7 +118,7 @@ fn form(title: &str, address: &mut Address, fields: &[Field], error: &str) -> Pa
     let mut page = Panel::new(title);
     for &field in fields {
         let id = Item::Edit(field);
-        page = page.input(id, field.label(), address.text(field), field.max_len());
+        page = page.input(id, field.label(), address.text(field), field.widest());
     }
     page.blank()
         .item(Item::Confirm, "Confirm")

@@ -9,14 +9,13 @@ use serde_json::{Map, Value};
 use crate::game::Settings;
 
 /// How everything looks.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Style {
     /// Landscapes that fill the window.
     Fancy,
     /// Lines and blocks on the background of the terminal. This also stands for whatever style a later
     /// version may have saved.
-    #[default]
     #[serde(other)]
     Classic,
 }
@@ -24,7 +23,8 @@ pub enum Style {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
-    pub style: Style,
+    /// Nothing if the player has never chosen one.
+    pub style: Option<Style>,
     pub bgm: bool,
     pub sfx: bool,
     #[serde(flatten)]
@@ -34,7 +34,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            style: Style::default(),
+            style: None,
             bgm: true,
             sfx: true,
             settings: Settings::default(),
@@ -153,7 +153,7 @@ mod tests {
         for setting in Setting::all() {
             for up in [true, false] {
                 let mut preferences = Preferences {
-                    style: if up { Style::Fancy } else { Style::Classic },
+                    style: Some(if up { Style::Fancy } else { Style::Classic }),
                     bgm: up,
                     sfx: !up,
                     ..Preferences::default()
@@ -276,7 +276,7 @@ mod tests {
         }"#;
         fs::write(dir.file(), file).unwrap();
         let expected = Preferences {
-            style: Style::Fancy,
+            style: Some(Style::Fancy),
             bgm: false,
             sfx: false,
             settings: Settings {
@@ -313,6 +313,6 @@ mod tests {
             settings, style, ..
         } = *open(&dir).content();
         assert_eq!((settings.level, settings.next_count), (1, 6));
-        assert_eq!(style, Style::Classic);
+        assert_eq!(style, Some(Style::Classic));
     }
 }

@@ -142,11 +142,11 @@ impl Fancy {
 /// What is behind a screen, and what has been there before.
 fn landscape(screen: &Screen, size: (i32, i32), before: Option<&Backdrop>) -> Landscape {
     let (mode, look) = match screen {
-        Screen::Main(about, _) => return main_menu::landscape(about.mode, about.level, size),
+        Screen::Main(about, _) => return main_menu::landscape(about.mode.mode, about.level, size),
         Screen::Solo(game, state) => return solo::landscape(game, state, size),
         Screen::Duel(duel, state) => return duel::landscape(duel, state, size),
         Screen::Settings(mode, level, _) => (*mode, Look::of(*mode, *level)),
-        Screen::Records(mode, ..) => (*mode, Look::of(*mode, 1)),
+        Screen::Records(slide, ..) => (slide.mode, Look::of(slide.mode, 1)),
         // Only the way to a match has such pages.
         Screen::Panel(_) | Screen::Lobby(..) => (GameMode::Versus, Look::of(GameMode::Versus, 1)),
         // It goes with every place.
@@ -157,7 +157,7 @@ fn landscape(screen: &Screen, size: (i32, i32), before: Option<&Backdrop>) -> La
         }
     };
     // Words are where the sun would be.
-    let page = Landscape::new(mode, look, solo::sun(size, solo::SUNSET), size.0);
+    let page = Landscape::new(mode, look, solo::sun(size, solo::SUNSET), size);
     // During a game, everything stays where it is.
     let before = before.filter(|backdrop| backdrop.size == size);
     let before = before.map(|backdrop| &backdrop.landscape.current);

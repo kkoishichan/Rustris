@@ -1,4 +1,5 @@
 use std::io;
+use std::time::Instant;
 
 use crossterm::event::KeyCode;
 
@@ -6,8 +7,52 @@ use super::console::Console;
 use super::{help, settings, solo, versus};
 use crate::audio::{Audio, Sfx};
 use crate::game::{GameMode, Settings};
-use crate::render::{MainMenu, Panel, Screen, text};
+use crate::render::{MainMenu, ModeSlide, Panel, Screen, text};
 use crate::storage::{RANKED_MODES, Records, is_ranked};
+
+/// Lets the player turn to the previous or next of several modes.
+struct Modes {
+    all: &'static [GameMode],
+    current: usize,
+    /// Whether the last turn was to the next one, and when that was.
+    turned: Option<(bool, Instant)>,
+}
+
+impl Modes {
+    /// The first one takes the place of a mode that is not one of them.
+    fn new(all: &'static [GameMode], mode: GameMode) -> Self {
+        let current = all.iter().position(|other| *other == mode);
+        Self {
+            all,
+            current: current.unwrap_or(0),
+            turned: None,
+        }
+    }
+
+    fn mode(&self) -> GameMode {
+        self.all[self.current]
+    }
+
+    fn slide(&self) -> ModeSlide {
+        ModeSlide {
+            mode: self.mode(),
+            arrival: self.turned.map(|(is_next, time)| (is_next, time.elapsed())),
+        }
+    }
+
+    /// Only Left and Right do anything.
+    fn turn(&mut self, key: KeyCode, audio: &mut Audio) {
+        let is_next = match key {
+            KeyCode::Left => false,
+            KeyCode::Right => true,
+            _ => return,
+        };
+        let step = if is_next { 1 } else { self.all.len() - 1 };
+        self.current = (self.current + step) % self.all.len();
+        self.turned = Some((is_next, Instant::now()));
+        audio.play(Sfx::MenuMove);
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Item {
@@ -20,21 +65,22 @@ enum Item {
 
 pub fn run(console: &mut Console) -> io::Result<()> {
     let mut records = Records::load();
-    let mut mode = GameMode::Marathon;
+    let mut modes = Modes::new(&GameMode::ALL, GameMode::Marathon);
     let mut cursor = Item::Play;
     let mut choices = None;
     loop {
+        let mode = modes.mode();
         console.audio.play_from_afar(mode);
         let keys = match cursor {
             Item::Play => "← → Mode   ↓ More   Enter Play",
-            _ => "← → Select   ↑ Modes   Enter Confirm",
+            _ => "← → Mode   ↑ ↓ Select   Enter OK",
         };
         let menu = Panel::new("MAIN MENU")
             .item(Item::Play, text::mode(mode))
             .item(Item::Records, "Records")
-            .beside(Item::Settings, "Settings")
-            .beside(Item::Help, "Help")
-            .beside(Item::Quit, "Quit")
+            .item(Item::Settings, "Settings")
+            .item(Item::Help, "Help")
+            .item(Item::Quit, "Quit")
             .keys(keys);
         let settings = console.settings;
         let objective = text::objective(mode, &settings);
@@ -46,7 +92,7 @@ pub fn run(console: &mut Console) -> io::Result<()> {
         };
         let screen = |menu| {
             let about = MainMenu {
-                mode,
+                mode: modes.slide(),
                 level: settings.level,
                 objective: &objective,
                 best: &best,
@@ -67,7 +113,7 @@ pub fn run(console: &mut Console) -> io::Result<()> {
                 continue;
             }
             Some((key, _)) => {
-                switch_mode(&mut mode, &GameMode::ALL, key, &mut console.audio);
+                modes.turn(key, &mut console.audio);
                 continue;
             }
         };
@@ -88,18 +134,6 @@ pub fn run(console: &mut Console) -> io::Result<()> {
     }
 }
 
-/// Selects the previous or next of `modes` if `key` is Left or Right.
-fn switch_mode(mode: &mut GameMode, modes: &[GameMode], key: KeyCode, audio: &mut Audio) {
-    let current = modes.iter().position(|m| m == mode).unwrap_or(0);
-    let step = match key {
-        KeyCode::Left => modes.len() - 1,
-        KeyCode::Right => 1,
-        _ => return,
-    };
-    *mode = modes[(current + step) % modes.len()];
-    audio.play(Sfx::MenuMove);
-}
-
 fn best_result(records: &Records, mode: GameMode, settings: &Settings) -> String {
     match records.list(mode).first() {
         _ if !RANKED_MODES.contains(&mode) => String::new(),
@@ -109,22 +143,21 @@ fn best_result(records: &Records, mode: GameMode, settings: &Settings) -> String
     }
 }
 
-fn show_records(console: &mut Console, records: &Records, mut mode: GameMode) -> io::Result<()> {
-    if !RANKED_MODES.contains(&mode) {
-        mode = RANKED_MODES[0];
-    }
+fn show_records(console: &mut Console, records: &Records, mode: GameMode) -> io::Result<()> {
+    let mut modes = Modes::new(&RANKED_MODES, mode);
     let page = Panel::new("RECORDS").keys("← → Mode   Esc Back");
     // The press that has opened the page does not close it.
     console.settle_key(KeyCode::Enter);
     loop {
+        let mode = modes.mode();
         console.audio.play_from_afar(mode);
-        let screen = |menu| Screen::Records(mode, records.list(mode), menu);
+        let screen = |menu| Screen::Records(modes.slide(), records.list(mode), menu);
         match console.ask_on(screen, &page, &mut ())? {
             (KeyCode::Esc | KeyCode::Enter, ()) => {
                 console.audio.play(Sfx::MenuBack);
                 return Ok(());
             }
-            (key, ()) => switch_mode(&mut mode, &RANKED_MODES, key, &mut console.audio),
+            (key, ()) => modes.turn(key, &mut console.audio),
         }
     }
 }

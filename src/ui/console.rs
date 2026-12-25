@@ -21,6 +21,8 @@ pub struct Console {
     pub audio: Audio,
     pub settings: Settings,
     painter: Painter,
+    /// Nothing if the player has left that to the game.
+    chosen_style: Option<Style>,
     /// Whatever moves on the screen follows the time since then.
     started: Instant,
     preferences: PreferencesFile,
@@ -93,10 +95,8 @@ impl MenuKeys {
             return None;
         }
         let next = match code {
-            KeyCode::Up => Some(menu.above(*cursor)),
-            KeyCode::Down => Some(menu.below(*cursor)),
-            KeyCode::Tab | KeyCode::BackTab => Some(menu.next(*cursor, code == KeyCode::Tab)),
-            KeyCode::Left | KeyCode::Right => menu.next_to(*cursor, code == KeyCode::Right),
+            KeyCode::Up | KeyCode::BackTab => Some(menu.above(*cursor)),
+            KeyCode::Down | KeyCode::Tab => Some(menu.below(*cursor)),
             _ => None,
         };
         if let Some(item) = next {
@@ -119,7 +119,16 @@ fn band(style: Style) -> Band {
     }
 }
 
-fn preferences(style: Style, audio: &Audio, settings: Settings) -> Preferences {
+/// For players who have never chosen a style. With few colours, there is not much left of a landscape.
+fn usual_style(terminal: &Terminal) -> Style {
+    if terminal.has_all_colors() {
+        Style::Fancy
+    } else {
+        Style::Classic
+    }
+}
+
+fn preferences(style: Option<Style>, audio: &Audio, settings: Settings) -> Preferences {
     Preferences {
         style,
         // Not whether they are on. Without a sound device they never are.
@@ -144,11 +153,12 @@ impl Console {
     pub fn new(terminal: Terminal) -> Self {
         let preferences = PreferencesFile::open();
         let Preferences {
-            style,
+            style: chosen_style,
             bgm,
             sfx,
             settings,
         } = *preferences.content();
+        let style = chosen_style.unwrap_or_else(|| usual_style(&terminal));
         let mut audio = Audio::new(band(style));
         audio.switch(Channel::Bgm, bgm);
         audio.switch(Channel::Sfx, sfx);
@@ -157,6 +167,7 @@ impl Console {
             audio,
             settings,
             painter: Painter::new(style),
+            chosen_style,
             started: Instant::now(),
             preferences,
             menu_keys: MenuKeys::default(),
@@ -165,7 +176,7 @@ impl Console {
 
     /// Keeps what the player has set for the next time.
     pub fn save_settings(&mut self) {
-        let current = preferences(self.painter.style, &self.audio, self.settings);
+        let current = preferences(self.chosen_style, &self.audio, self.settings);
         self.preferences.update(current);
     }
 
@@ -179,6 +190,7 @@ impl Console {
     }
 
     pub fn set_style(&mut self, style: Style) {
+        self.chosen_style = Some(style);
         self.painter.style = style;
         self.audio.set_band(band(style));
     }
@@ -335,17 +347,17 @@ mod tests {
     }
 
     #[test]
-    fn left_and_right_move_the_cursor_where_there_is_something() {
-        let menu = Panel::new("").item(1, "One").item(2, "Two").beside(3, "3");
+    fn some_keys_move_the_cursor() {
+        let menu = Panel::new("").item(1, "One").item(2, "Two").item(3, "3");
         let mut keys = MenuKeys::default();
         let mut cursor = 1;
         for (code, answer, expected) in [
             (KeyCode::Right, Some((KeyCode::Right, 1)), 1),
             (KeyCode::Down, None, 2),
-            (KeyCode::Right, None, 3),
-            (KeyCode::Right, None, 2),
-            (KeyCode::Left, None, 3),
-            (KeyCode::Up, None, 1),
+            (KeyCode::Tab, None, 3),
+            (KeyCode::Down, None, 1),
+            (KeyCode::BackTab, None, 3),
+            (KeyCode::Up, None, 2),
         ] {
             let repeated = false;
             let key = Key { code, repeated };

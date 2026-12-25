@@ -140,8 +140,8 @@ fn end_of(game: &Game) -> End {
 /// The pause menu. The player may have been asked about one of its items.
 fn pause_menu(game: &Game, asked: Option<Item>) -> Panel<Item> {
     let leave = match end_of(game) {
-        End::Finished => ["End game", "Really end?"],
-        _ => ["Menu", "Really leave?"],
+        End::Finished => "End game",
+        _ => "Menu",
     };
     let keys = if game.mode.is_race() {
         "R Retry   Esc Resume"
@@ -152,7 +152,7 @@ fn pause_menu(game: &Game, asked: Option<Item>) -> Panel<Item> {
         .item(Item::Resume, "Resume")
         .item(Item::Settings, "Settings")
         .item(Item::Help, "Help")
-        .item_or_question(Item::Retry, ["Retry", "Really retry?"], asked)
+        .item_or_question(Item::Retry, "Retry", asked)
         .item_or_question(Item::Leave, leave, asked)
         .menu_keys(keys)
 }
@@ -272,7 +272,7 @@ impl Outcome<'_> {
         }
         page.blank()
             .item(true, "Retry")
-            .beside(false, "Menu")
+            .item(false, "Menu")
             .menu_keys("R Retry   Esc Menu")
     }
 }

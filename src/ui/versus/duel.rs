@@ -303,12 +303,11 @@ struct Options {
 
 impl Options {
     fn menu(&self, audio: &Audio) -> Panel<OptionsItem> {
-        let labels = ["Forfeit", "Really forfeit?"];
         let menu = Panel::new("OPTIONS")
-            .muted("Match goes on")
+            .muted("Game goes on")
             .blank()
             .item(OptionsItem::Resume, "Resume")
-            .item_or_question(OptionsItem::Forfeit, labels, self.asked)
+            .item_or_question(OptionsItem::Forfeit, "Forfeit", self.asked)
             .blank();
         add_sound_switches(menu, audio, OptionsItem::Sound).menu_keys("Esc Resume")
     }
@@ -370,22 +369,21 @@ impl Rematch {
             Panel::toned("YOU LOSE", Tone::Alert)
         };
         let page = match self.lost_peer {
-            Some(e) => page.alert(&text::net_error(e)),
-            None if self.we_asked => page.text("Awaiting reply"),
-            None if self.they_asked => page.highlight("Opponent ready!"),
-            None => page.blank(),
+            Some(e) => page.status(&text::net_error(e), Tone::Alert),
+            None if self.we_asked => page.status("Awaiting reply", Tone::Normal),
+            None if self.they_asked => page.status("Opponent ready!", Tone::Highlight),
+            None => page.status("", Tone::Normal),
         }
         .blank();
-        // All versions of the page are equally high, so that nothing moves.
         if self.lost_peer.is_some() {
-            page.item(false, "Menu").keys("Esc Menu")
+            page.gone("Rematch").item(false, "Menu").keys("Esc Menu")
         } else if self.we_asked {
             // A request cannot be taken back, one can only leave. That is not an item, because then
             // pressing Enter once too often would be enough to lose the opponent.
-            page.blank().keys("Esc Menu")
+            page.gone("Rematch").gone("Menu").keys("Esc Menu")
         } else {
             page.item(true, "Rematch")
-                .beside(false, "Menu")
+                .item(false, "Menu")
                 .menu_keys("Esc Menu")
         }
     }
@@ -510,15 +508,11 @@ mod tests {
         for (cursor, asked, forfeit) in [
             (OptionsItem::Resume, None, "Forfeit"),
             (OptionsItem::Sound(Channel::Sfx), None, "Forfeit"),
-            (
-                OptionsItem::Forfeit,
-                Some(OptionsItem::Forfeit),
-                "Really forfeit?",
-            ),
+            (OptionsItem::Forfeit, Some(OptionsItem::Forfeit), "Forfeit?"),
         ] {
             let menu = Options { cursor, asked }.menu(&audio);
             let state = DuelState::Menu(menu.at(cursor));
-            let texts = ["Match goes on", "Resume", forfeit, "Music", "Effects"];
+            let texts = ["Game goes on", "Resume", forfeit, "Music", "Effects"];
             assert_shows(state, &texts);
         }
     }

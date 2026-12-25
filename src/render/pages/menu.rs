@@ -2,105 +2,142 @@
 
 use std::ops::Range;
 
-use super::{Sheet, first_or_last};
+use super::{Place, Sheet, first_or_last};
 use crate::render::letters::Font;
-use crate::render::panel::{Content, Line, Menu, Value};
+use crate::render::panel::{Line, Menu, Value};
 use crate::render::surface::{Ink, Surface};
 
 /// From how many lines on a page has two columns, if there is room for them.
 const LONG: usize = 8;
-/// In windows that are narrower than this, a note takes more than one line.
-pub const WIDE: i32 = 60;
+/// The longest text that comes and goes.
+const LONGEST: &str = "Opponent ready!";
 
-/// What a page has to say apart from its lines.
+/// Texts next to each other.
+pub type Row = Vec<(String, Ink)>;
+
+/// What a page has to say apart from its lines. It takes as few lines as there is room for.
 #[derive(Default)]
 pub struct Note {
-    /// What is next to each other in a wide window.
-    wide: Vec<(String, Ink)>,
-    /// What is one below the other in a narrow one.
-    narrow: Vec<(String, Ink)>,
+    /// Every text in parts, so that they can be one below the other in a narrow window.
+    texts: Vec<(Vec<String>, Ink)>,
+    /// How many of them are there in any case, even if there is little room.
+    least: usize,
+    /// Whether it says something else for every item. Nothing should move when it does.
+    is_changing: bool,
 }
 
 impl Note {
-    pub fn line(text: &str) -> Self {
-        let parts = vec![(text.to_string(), Ink::Muted)];
+    /// Something that is good to know, if there is enough room for it.
+    pub fn of(texts: &[&[&str]]) -> Self {
+        let texts = texts.iter().map(|parts| {
+            let parts = parts.iter().map(|part| part.to_string());
+            (parts.collect(), Ink::Muted)
+        });
         Self {
-            wide: parts.clone(),
-            narrow: parts,
-        }
-    }
-
-    /// One sentence, in parts for a narrow window.
-    pub fn sentence(parts: &[String]) -> Self {
-        let muted = |text: &String| (text.clone(), Ink::Muted);
-        Self {
-            wide: vec![(parts.join(" "), Ink::Muted)],
-            narrow: parts.iter().map(muted).collect(),
+            texts: texts.collect(),
+            ..Self::default()
         }
     }
 
     /// The number that counts, and others.
-    pub fn of_numbers(number: String, others: Vec<String>) -> Self {
-        let number = (number, Ink::Normal);
-        let all_others = (others.join("   "), Ink::Muted);
-        let others = others.into_iter().map(|text| (text, Ink::Muted));
+    pub fn of_numbers(number: String, others: &[String]) -> Self {
         Self {
-            wide: std::iter::once(number.clone()).chain(others).collect(),
-            narrow: vec![number, all_others],
+            texts: vec![
+                (vec![number], Ink::Normal),
+                (vec![others.join("   ")], Ink::Muted),
+            ],
+            least: 2,
+            is_changing: false,
         }
     }
 
     /// What a menu has to say below its last item, apart from a blank line.
     fn of_lines(lines: &[Line]) -> Self {
-        let (mut wide, mut narrow) = (Vec::new(), Vec::new());
-        for line in lines.iter().skip(1) {
-            match line {
-                Line::Hint(halves) => {
-                    wide.push((halves.join(" ").trim_end().to_string(), Ink::Muted));
-                    narrow.extend(halves.iter().map(|half| (half.clone(), Ink::Muted)));
-                }
-                Line::Text(text, tone) => {
-                    wide.push((text.clone(), Ink::from(*tone)));
-                    narrow.push((text.clone(), Ink::from(*tone)));
-                }
-                _ => {}
-            }
+        let texts = lines.iter().skip(1).filter_map(|line| match line {
+            Line::Hint(halves) => Some((halves.to_vec(), Ink::Muted)),
+            Line::Text(text, tone) => Some((vec![text.clone()], Ink::from(*tone))),
+            _ => None,
+        });
+        Self {
+            texts: texts.collect(),
+            // The default of a setting matters less than what it does.
+            least: 1,
+            is_changing: lines.iter().any(|line| matches!(line, Line::Hint(_))),
         }
-        Self { wide, narrow }
     }
 
-    /// How many lines it takes. That does not depend on what it says right now, or everything else
-    /// would move.
-    pub fn lines(&self, width: i32) -> i32 {
-        if width >= WIDE {
-            i32::from(!self.narrow.is_empty())
+    /// Only what has to be there.
+    pub fn shortened(&self) -> Self {
+        Self {
+            texts: self.texts.iter().take(self.least).cloned().collect(),
+            ..*self
+        }
+    }
+
+    /// Every text in one piece.
+    fn whole(&self) -> Row {
+        let whole = self.texts.iter().map(|(parts, ink)| {
+            let text = parts.join(" ");
+            (text.trim_end().to_string(), *ink)
+        });
+        whole.collect()
+    }
+
+    /// How many columns it takes if everything is in one line, if every text has a line for itself, and
+    /// if every part has one.
+    fn widths(&self, font: Font) -> [i32; 3] {
+        if self.is_changing {
+            // The longest explanation that there is.
+            let [all, each, part] = match font {
+                Font::Plain => [56, 36, 20],
+                _ => [168, 108, 60],
+            };
+            return [if self.texts.len() > 1 { all } else { each }, each, part];
+        }
+        let whole = self.whole();
+        let widest = |texts: &mut dyn Iterator<Item = &String>| {
+            let widths = texts.map(|text| font.width(text));
+            widths.max().unwrap_or(0)
+        };
+        [
+            width_of(&whole, font, gap(font)),
+            widest(&mut whole.iter().map(|(text, _)| text)),
+            widest(&mut self.texts.iter().flat_map(|(parts, _)| parts)),
+        ]
+    }
+
+    /// Whether there is enough room for it in a window with so many columns.
+    pub fn fits(&self, font: Font, width: i32) -> bool {
+        self.widths(font)[2] <= width - 4
+    }
+
+    pub fn rows(&self, font: Font, width: i32) -> Vec<Row> {
+        let [all, each, _] = self.widths(font);
+        if self.texts.is_empty() {
+            Vec::new()
+        } else if all <= width - 4 {
+            vec![self.whole()]
+        } else if each <= width - 4 {
+            self.whole().into_iter().map(|text| vec![text]).collect()
         } else {
-            self.narrow.len() as i32
+            let texts = self.texts.iter();
+            let parts =
+                texts.flat_map(|(parts, ink)| parts.iter().map(|part| (part.clone(), *ink)));
+            parts.map(|part| vec![part]).collect()
         }
-    }
-
-    pub fn draw(&self, u: &mut dyn Surface, y: i32, font: Font) {
-        let (width, _) = u.size();
-        if width < WIDE {
-            for (y, (text, ink)) in (y..).step_by(2).zip(&self.narrow) {
-                u.write_centered((0, y), width, text, font, *ink);
-            }
-            return;
-        }
-        write_note(u, y, &self.wide, font);
     }
 }
 
-/// Writes texts next to each other, in the font of the terminal if there is no room for them in this
-/// one. Returns whether there is enough at all.
-pub fn write_note(
-    u: &mut dyn Surface,
-    y: i32,
-    parts: &[(impl AsRef<str>, Ink)],
-    font: Font,
-) -> bool {
-    let gap = if font == Font::Plain { 5 } else { 12 };
-    write_row(u, y, parts, font, [gap, 2]) || write_row(u, y, parts, Font::Plain, [5, 2])
+/// How far texts next to each other are apart.
+pub fn gap(font: Font) -> i32 {
+    if font == Font::Plain { 5 } else { 12 }
+}
+
+/// How many columns texts take next to each other. Those with nothing to say do not count.
+pub fn width_of(row: &[(String, Ink)], font: Font, gap: i32) -> i32 {
+    let texts = row.iter().filter(|(text, _)| !text.is_empty());
+    let widths = texts.map(|(text, _)| font.width(text) + gap);
+    (widths.sum::<i32>() - gap).max(0)
 }
 
 /// Writes texts into the middle of a row, so far from each other, if that leaves enough columns free.
@@ -108,22 +145,62 @@ pub fn write_note(
 pub fn write_row(
     u: &mut dyn Surface,
     y: i32,
-    parts: &[(impl AsRef<str>, Ink)],
+    row: &[(String, Ink)],
     font: Font,
     [gap, least]: [i32; 2],
 ) -> bool {
-    let parts = parts.iter().map(|(text, ink)| (text.as_ref(), *ink));
-    let parts = parts.filter(|(text, _)| !text.is_empty());
-    let widths = parts.clone().map(|(text, _)| font.width(text) + gap);
-    let free = u.size().0 - (widths.sum::<i32>() - gap);
+    let free = u.size().0 - width_of(row, font, gap);
+    if free < least {
+        return false;
+    }
     let mut x = free / 2;
-    if free >= least {
-        for (text, ink) in parts {
-            u.write((x, y), text, font, ink);
-            x += font.width(text) + gap;
+    for (text, ink) in row.iter().filter(|(text, _)| !text.is_empty()) {
+        u.write((x, y), text, font, *ink);
+        x += font.width(text) + gap;
+    }
+    true
+}
+
+/// Writes rows of texts, one below the other.
+pub fn write_rows(u: &mut dyn Surface, y: i32, rows: &[Row], font: Font) {
+    for (y, row) in (y..).step_by(font.pitch() as usize).zip(rows) {
+        write_row(u, y, row, font, [gap(font), i32::MIN]);
+    }
+}
+
+/// Puts texts next to each other as far as there is room for that. Those that are too long for a line
+/// are broken between two words.
+pub fn wrap(texts: &[impl AsRef<str>], font: Font, width: i32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut add = |text: &str, space: &str| {
+        let longer = lines.last().map(|line| format!("{line}{space}{text}"));
+        match (longer, lines.last_mut()) {
+            (Some(longer), Some(line)) if font.width(&longer) <= width => *line = longer,
+            _ => lines.push(text.to_string()),
+        }
+    };
+    for text in texts.iter().map(AsRef::as_ref) {
+        if font.width(text) <= width {
+            add(text, "  ");
+            continue;
+        }
+        for (i, word) in text.split(' ').enumerate() {
+            add(word, if i == 0 { "  " } else { " " });
         }
     }
-    free >= least
+    lines
+}
+
+/// The ways to write a few words in one or two lines, the most beautiful one first. Two lines are
+/// better than smaller letters.
+pub fn headlines<'a>(
+    text: &'a str,
+    fonts: &'a [Font],
+) -> impl Iterator<Item = (Font, Vec<&'a str>)> + Clone {
+    fonts.iter().flat_map(move |&font| {
+        let ways = [vec![text], text.split(' ').collect()];
+        ways.map(|lines| (font, lines))
+    })
 }
 
 /// How lines are set: what they are written in, and how far it is from one to the next, and from one
@@ -133,26 +210,79 @@ pub struct Grid {
     pub font: Font,
     pitch: i32,
     gap: i32,
+    /// How many columns are between an edge of a pane and the text on it.
+    pub padding: i32,
+    /// Whether there is enough room for the units of numbers.
+    has_units: bool,
 }
 
 impl Grid {
-    /// The ways to do that, the most beautiful one first.
+    /// Lines without any groups.
+    pub fn new(font: Font, pitch: i32) -> Self {
+        Self {
+            font,
+            pitch,
+            gap: 0,
+            padding: if font == Font::Plain { 1 } else { 4 },
+            has_units: true,
+        }
+    }
+
+    /// The ways to use the columns that there are, the most beautiful one first.
     pub fn all(font: Font) -> impl Iterator<Item = Self> {
-        let distances: &[(i32, i32)] = match font {
+        // An explanation tells the units as well.
+        let widths: &[(i32, bool)] = match font {
+            Font::Plain => &[(1, true)],
+            _ => &[(4, true), (4, false), (2, true), (2, false)],
+        };
+        widths.iter().map(move |&(padding, has_units)| Self {
+            padding,
+            has_units,
+            ..Self::new(font, font.pitch())
+        })
+    }
+
+    /// The same columns with other distances between the lines, the largest ones first.
+    pub fn distances(self) -> impl DoubleEndedIterator<Item = Self> {
+        let distances: &[(i32, i32)] = match self.font {
             Font::Plain => &[(4, 4), (4, 2), (4, 0), (2, 2), (2, 0)],
             _ => &[(12, 6), (12, 0), (10, 4), (10, 0), (8, 4), (8, 0)],
         };
-        let grid = move |&(pitch, gap): &(i32, i32)| Self { font, pitch, gap };
-        distances.iter().map(grid)
+        distances
+            .iter()
+            .map(move |&(pitch, gap)| Self { pitch, gap, ..self })
     }
 
-    /// How many pixels are between an edge of a pane and the text on it.
-    pub fn padding(self) -> i32 {
-        if self.font == Font::Plain { 1 } else { 5 }
+    /// What has to be free on both sides of a menu for a pane, if there can be one.
+    fn margin(self, menu: Menu) -> i32 {
+        let is_item = |line: &Line| line.is_selectable() || matches!(line, Line::Gone(_));
+        let has_items = menu.content.lines.iter().any(is_item);
+        if has_items { self.padding } else { 0 }
+    }
+
+    /// The least from a name to its value.
+    fn space(self) -> i32 {
+        if self.font == Font::Plain { 2 } else { 4 }
+    }
+
+    /// The most columns that a value can take.
+    fn width_of(self, value: &Value) -> i32 {
+        value.widths(self.font)[usize::from(!self.has_units)]
+    }
+
+    /// From one column of a menu to the next one, if there are so many columns for all of them.
+    fn distance(self, width: i32) -> i32 {
+        match (self.font, width) {
+            (Font::Plain, _) => 6,
+            (_, ..150) => 10,
+            (_, ..190) => 12,
+            _ => 17,
+        }
     }
 }
 
 /// Some lines of a menu, one below the other.
+#[derive(Clone)]
 pub struct Column<'a> {
     menu: Menu<'a>,
     lines: Range<usize>,
@@ -160,96 +290,197 @@ pub struct Column<'a> {
     pub width: i32,
     /// Whether everything begins at the left edge. Otherwise it is in the middle.
     is_form: bool,
-    /// Where names end and where their values begin, if there are any.
+    /// Where names end and where their values begin, if there are any that are next to each other.
     axis: [i32; 2],
+    /// Where the lines begin that show amounts, and how long they are, if there is room for them.
+    meter: Option<[i32; 2]>,
 }
 
-/// How wide the names and the values are in a font, and the distance between them. Together, they are
-/// in the middle of a page.
-fn axis_of(lines: &[Line], font: Font) -> [i32; 3] {
-    let widest = |of: fn(&Line) -> Option<String>| {
-        let widths = lines.iter().filter_map(of).map(|text| font.width(&text));
-        widths.max().unwrap_or(0)
-    };
-    let names = widest(|line| match line {
+/// How many columns the widest text of some lines needs.
+fn widest(lines: &[Line], font: Font, text_of: impl Fn(&Line) -> Option<String>) -> i32 {
+    let widths = lines.iter().filter_map(text_of);
+    let widths = widths.map(|text| font.width(&text));
+    widths.max().unwrap_or(0)
+}
+
+/// How wide names and values are that meet in the middle of a page.
+fn axis_of(lines: &[Line], font: Font) -> [i32; 2] {
+    let names = widest(lines, font, |line| match line {
         Line::Pair(text, _) | Line::Label(text) => Some(text.clone()),
         _ => None,
     });
-    let values = widest(|line| match line {
+    let values = widest(lines, font, |line| match line {
         Line::Pair(_, text) => Some(text.clone()),
         // It keeps its place while somebody is typing.
-        Line::Input { max_len, .. } => Some("0".repeat(max_len + 1)),
+        Line::Input { widest, .. } => Some(format!("{widest}_")),
         _ => None,
     });
-    [names, if font == Font::Plain { 2 } else { 7 }, values]
+    [names, values]
+}
+
+/// How wide the names and the values of all choices can get.
+fn choices_of(lines: &[Line], grid: Grid) -> [i32; 2] {
+    let names = widest(lines, grid.font, |line| match line {
+        Line::Choice { name, .. } => Some(name.clone()),
+        _ => None,
+    });
+    let values = lines.iter().map(|line| match line {
+        Line::Choice { value, .. } => grid.width_of(value),
+        _ => 0,
+    });
+    [names, values.max().unwrap_or(0)]
 }
 
 impl<'a> Column<'a> {
     pub fn new(menu: Menu<'a>, lines: Range<usize>, grid: Grid, width: i32) -> Self {
         let all = &menu.content.lines;
-        let [names, gap, values] = axis_of(all, grid.font);
-        let left = (width - names - gap - values) / 2;
+        let [names, values] = axis_of(&all[lines.clone()], grid.font);
+        let left = (width - names - grid.space() - values) / 2;
         Self {
             menu,
             lines,
             grid,
             width,
             is_form: all.iter().any(Line::is_choice),
-            axis: [left + names, left + names + gap],
+            axis: [left + names, left + names + grid.space()],
+            meter: None,
         }
     }
 
-    /// All lines of a menu.
-    pub fn whole(menu: Menu<'a>, grid: Grid, width: i32) -> Self {
-        Self::new(menu, 0..menu.content.lines.len(), grid, width)
-    }
-
-    /// The same, but all of them begin at the left edge.
+    /// All lines of a menu, which begin at the left edge.
     pub fn beside(menu: Menu<'a>, grid: Grid, width: i32) -> Self {
         Self {
             is_form: true,
-            ..Self::whole(menu, grid, width)
+            ..Self::new(menu, 0..menu.content.lines.len(), grid, width)
         }
     }
 
-    pub fn is_large(&self) -> bool {
-        self.grid.font != Font::Plain
+    /// The least width with which no line is cut off, and the one with which every text is in one line.
+    pub fn widths(&self) -> [i32; 2] {
+        let (lines, font) = (&self.menu.content.lines[self.lines.clone()], self.grid.font);
+        let space = self.grid.space();
+        let axis = axis_of(lines, font);
+        let axis = if axis == [0, 0] {
+            0
+        } else {
+            axis[0] + space + axis[1]
+        };
+        let choices = lines.iter().map(|line| match line {
+            Line::Choice { name, value, .. } => {
+                font.width(name) + space + self.grid.width_of(value)
+            }
+            _ => 0,
+        });
+        let labels = widest(lines, font, |line| match line {
+            // It can become a question.
+            Line::Item(text) | Line::Gone(text) => Some(format!("{text}?")),
+            Line::Question(text) => Some(text.clone()),
+            Line::Hint(halves) => {
+                let halves = halves.iter().max_by_key(|half| font.width(half));
+                halves.cloned()
+            }
+            _ => None,
+        });
+        let least = choices.max().unwrap_or(0).max(axis).max(labels);
+        // Nothing changes its size because of something that comes and goes.
+        let texts = lines.iter().filter_map(|line| match line {
+            Line::Text(text, _) => Some(text.as_str()),
+            Line::Status(..) => Some(LONGEST),
+            _ => None,
+        });
+        let words = texts.clone().flat_map(|text| text.split(' '));
+        let words = words.map(|word| font.width(word)).max();
+        let texts = texts.map(|text| font.width(text)).max();
+        [words, texts].map(|widest| least.max(widest.unwrap_or(0)))
+    }
+
+    /// The most columns that a text can take. It is not on a pane, so that is a bit more than for an
+    /// item.
+    fn text_width(&self) -> i32 {
+        let more = if self.is_form {
+            0
+        } else {
+            self.grid.margin(self.menu)
+        };
+        self.width + 2 * more
+    }
+
+    /// The texts of a line that says something, one below the other.
+    fn texts_of(&self, line: &Line) -> Vec<String> {
+        let font = self.grid.font;
+        let width = self.text_width();
+        match line {
+            Line::Text(text, _) | Line::Status(text, _) => wrap(&[text], font, width),
+            Line::Hint(halves) => {
+                let whole = halves.join(" ");
+                if font.width(&whole) <= width {
+                    vec![whole.trim_end().to_string()]
+                } else {
+                    halves.to_vec()
+                }
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// From one line of the menu to the next one.
     fn height_of(&self, line: usize) -> i32 {
-        let Grid { font, pitch, gap } = self.grid;
+        let Grid {
+            font, pitch, gap, ..
+        } = self.grid;
         match &self.menu.content.lines[line] {
-            // Something may appear in the first one, and then nothing else should move.
-            blank if blank.is_blank() => {
-                if line == 0 {
-                    pitch
-                } else {
-                    gap
-                }
-            }
+            blank if blank.is_blank() => gap,
             // It is on the left of its input.
             Line::Label(_) => 0,
-            // As much as two other lines, so nothing moves if they take its place.
-            Line::Hint(halves) if font.width(&halves.join(" ")) > self.width => 2 * pitch,
+            // What belongs together is closer to each other, but for as many settings there has to be
+            // the same room as for a hint in their place.
+            line @ Line::Text(..) => {
+                pitch + font.pitch() * (self.texts_of(line).len() as i32 - 1).max(0)
+            }
+            line @ Line::Hint(_) => pitch * self.texts_of(line).len() as i32,
+            // Whatever it says, nothing else moves.
+            Line::Status(..) => {
+                let is_wide = font.width(LONGEST) <= self.text_width();
+                pitch * if is_wide { 1 } else { 2 }
+            }
             _ => pitch,
         }
     }
 
     pub fn height(&self) -> i32 {
         let whole: i32 = self.lines.clone().map(|line| self.height_of(line)).sum();
-        whole - self.grid.pitch + self.grid.font.height()
+        (whole - self.grid.pitch + self.grid.font.height()).max(0)
     }
 
-    pub fn draw(&self, u: &mut dyn Surface, (x, mut y): (i32, i32)) {
+    pub fn draw(&self, u: &mut dyn Surface, (x, y): (i32, i32)) {
+        let lines = &self.menu.content.lines;
+        let mut end = y;
+        let places = self.lines.clone().map(|i| {
+            let y = end;
+            end += self.height_of(i);
+            (i, y)
+        });
+        let places: Vec<(usize, i32)> = places.collect();
+        // Nothing is to be covered by a pane.
+        for &(i, y) in places.iter().filter(|(i, _)| self.menu.cursor == Some(*i)) {
+            let ink = match &lines[i] {
+                Line::Question(_) => Ink::Alert,
+                _ => Ink::Accent,
+            };
+            let padding = self.grid.padding;
+            u.mark(
+                (x - padding, y),
+                self.width + 2 * padding,
+                self.grid.font,
+                ink,
+            );
+        }
         let mut label = "";
-        for i in self.lines.clone() {
-            let line = &self.menu.content.lines[i];
-            if let Line::Label(text) = line {
+        for (i, y) in places {
+            if let Line::Label(text) = &lines[i] {
                 label = text;
             }
-            self.draw_line(u, (x, y), line, self.menu.selected(i), label);
-            y += self.height_of(i);
+            self.draw_line(u, (x, y), &lines[i], self.menu.cursor == Some(i), label);
         }
     }
 
@@ -258,62 +489,45 @@ impl<'a> Column<'a> {
         u: &mut dyn Surface,
         (x, y): (i32, i32),
         line: &Line,
-        selected: Option<usize>,
+        is_selected: bool,
         label: &str,
     ) {
         let (font, width) = (self.grid.font, self.width);
-        let padding = self.grid.padding();
-        let name_ink = match (selected, line) {
-            (None, _) => Ink::Normal,
-            (_, Line::Question(_)) => Ink::Alert,
+        let name_ink = match line {
+            _ if !is_selected => Ink::Normal,
+            Line::Question(_) => Ink::Alert,
             _ => Ink::Accent,
         };
-        let is_bar = matches!(line, Line::Items(labels) if labels.len() > 1);
-        if selected.is_some() && !is_bar {
-            u.mark((x - padding, y), width + 2 * padding, font, name_ink);
-        }
         match line {
-            Line::Text(text, tone) => self.write(u, (x, y), text, Ink::from(*tone)),
-            Line::Hint(halves) => {
-                let whole = halves.join(" ");
-                if font.width(&whole) <= width {
-                    self.write(u, (x, y), whole.trim_end(), Ink::Muted);
-                } else {
-                    let rows = (y..).step_by(font.pitch() as usize);
-                    for (y, half) in rows.zip(halves) {
-                        self.write(u, (x, y), half, Ink::Muted);
-                    }
+            Line::Text(..) | Line::Status(..) | Line::Hint(_) => {
+                let ink = match line {
+                    Line::Text(_, tone) | Line::Status(_, tone) => Ink::from(*tone),
+                    _ => Ink::Muted,
+                };
+                let rows = (y..).step_by(font.pitch() as usize);
+                for (y, text) in rows.zip(self.texts_of(line)) {
+                    self.write(u, (x, y), &text, ink);
                 }
             }
-            Line::Label(_) => {}
+            Line::Label(_) | Line::Gone(_) => {}
             Line::Pair(name, value) => {
                 let [end, start] = self.axis;
                 u.write_right((x + end, y), name, font, Ink::Muted);
                 u.write((x + start, y), value, font, Ink::Normal);
             }
-            Line::Question(text) => self.write(u, (x, y), text, name_ink),
-            Line::Items(labels) => match labels.as_slice() {
-                [label] => self.write(u, (x, y), label, name_ink),
-                labels => {
-                    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-                    if let Some(bar) = Bar::new(&labels, font, width + 2 * padding) {
-                        let x = if self.is_form {
-                            x
-                        } else {
-                            x + (width - bar.width()) / 2
-                        };
-                        bar.draw(u, (x, y), selected, selected.is_some(), Ink::Normal);
-                    }
-                }
-            },
+            Line::Item(text) | Line::Question(text) => self.write(u, (x, y), text, name_ink),
             Line::Choice {
                 name,
                 value,
                 is_changed,
             } => {
                 u.write((x, y), name, font, name_ink);
-                let text = value.to_string();
-                let ink = if *is_changed || selected.is_some() {
+                let text = if self.grid.has_units {
+                    value.to_string()
+                } else {
+                    value.number().to_string()
+                };
+                let ink = if *is_changed || is_selected {
                     Ink::Accent
                 } else if text == Value::OFF {
                     Ink::Muted
@@ -321,16 +535,14 @@ impl<'a> Column<'a> {
                     Ink::Normal
                 };
                 u.write_right((x + width, y), &text, font, ink);
-                let [names, values, least] = fields(font);
-                let length = width - names - values;
-                if let (Value::Amount(_, part), true) = (value, length >= least) {
-                    u.meter((x + names, y), length, *part, font);
+                if let (Value::Amount { part, .. }, Some([start, length])) = (value, self.meter) {
+                    u.meter((x + start, y), length, *part, font);
                 }
             }
             Line::Input { text, .. } => {
                 let [end, start] = self.axis;
                 u.write_right((x + end, y), label, font, Ink::Muted);
-                let caret = if selected.is_some() { "_" } else { "" };
+                let caret = if is_selected { "_" } else { "" };
                 u.write((x + start, y), &format!("{text}{caret}"), font, name_ink);
             }
         }
@@ -346,169 +558,208 @@ impl<'a> Column<'a> {
     }
 }
 
-/// Words next to each other, of which one is the current one.
-pub struct Bar<'a> {
-    labels: &'a [&'a str],
-    font: Font,
-    distance: i32,
+/// Into how many columns the lines of a menu go.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Split {
+    One,
+    Two,
+    /// Every group of lines is a column.
+    Groups,
 }
 
-impl<'a> Bar<'a> {
-    /// They are as far apart as there is room for, up to a point.
-    pub fn new(labels: &'a [&'a str], font: Font, width: i32) -> Option<Self> {
-        let distances = if font == Font::Plain {
-            [6, 5, 4, 3, 2]
-        } else {
-            [16, 13, 10, 8, 6]
+impl Split {
+    /// The ways to do that, the most beautiful one first.
+    fn all(is_long: bool, font: Font) -> &'static [Self] {
+        match font {
+            _ if is_long => &[Self::Two, Self::Groups, Self::One],
+            Font::Plain => &[Self::One],
+            // That is better than another font.
+            _ => &[Self::One, Self::Two],
+        }
+    }
+
+    fn columns(self, lines: &[Line], body: Range<usize>) -> Vec<Range<usize>> {
+        let blanks: Vec<usize> = body.clone().filter(|&i| lines[i].is_blank()).collect();
+        let count =
+            |range: Range<usize>| lines[range].iter().filter(|line| !line.is_blank()).count();
+        let higher = |cut: &usize| count(body.start..*cut).max(count(*cut..body.end));
+        // The higher column is as low as possible, and it is the first one.
+        let middle = |cuts: &mut dyn Iterator<Item = usize>| {
+            let cuts: Vec<usize> = cuts.collect();
+            cuts.into_iter().rev().min_by_key(higher)
         };
-        let bars = distances.map(|distance| Self {
-            labels,
-            font,
-            distance,
-        });
-        // With a pane around the first or the last one.
-        let mut bars = bars.into_iter();
-        bars.find(|bar| bar.width() + bar.distance <= width)
-    }
-
-    pub fn width(&self) -> i32 {
-        let widths = self.labels.iter().map(|label| self.font.width(label));
-        widths.sum::<i32>() + self.distance * (self.labels.len() as i32 - 1)
-    }
-
-    /// `x` is where the first word begins.
-    pub fn draw(
-        &self,
-        u: &mut dyn Surface,
-        (mut x, y): (i32, i32),
-        current: Option<usize>,
-        is_selected: bool,
-        others: Ink,
-    ) {
-        let padding = self.distance / 2;
-        for (i, label) in self.labels.iter().enumerate() {
-            let width = self.font.width(label);
-            let is_current = current == Some(i);
-            let ink = if is_current { Ink::Accent } else { others };
-            if is_current && is_selected {
-                u.mark((x - padding, y), width + 2 * padding, self.font, ink);
+        match (self, middle(&mut blanks.iter().copied())) {
+            (Self::One, _) => vec![body],
+            (Self::Two, Some(blank)) => vec![body.start..blank, blank + 1..body.end],
+            (Self::Two, None) => match middle(&mut (body.start + 1..body.end)) {
+                Some(cut) => vec![body.start..cut, cut..body.end],
+                None => vec![body],
+            },
+            (Self::Groups, _) => {
+                let starts =
+                    std::iter::once(body.start).chain(blanks.iter().map(|blank| blank + 1));
+                let ends = blanks.iter().copied().chain([body.end]);
+                let groups = starts.zip(ends).map(|(start, end)| start..end);
+                groups.filter(|group| !group.is_empty()).collect()
             }
-            u.write((x, y), label, self.font, ink);
-            x += width + self.distance;
         }
     }
 }
 
 /// Everything that a menu consists of, and where it goes.
-struct Plan<'a> {
-    sheet: Sheet,
-    /// The part above both columns.
+#[derive(Clone)]
+pub struct Plan<'a> {
+    place: Place,
+    /// The part above all columns.
     head: Column<'a>,
     columns: Vec<Column<'a>>,
     /// From one column to the next.
     gap: i32,
-}
-
-/// How much room the longest name of a choice needs, how much the longest value, and how long a line
-/// between them has to be.
-fn fields(font: Font) -> [i32; 3] {
-    if font == Font::Plain {
-        [13, 8, 5]
-    } else {
-        [41, 25, 12]
-    }
-}
-
-/// How many pixels the lines of a menu take from left to right if there are so many for them.
-fn width_of(content: &Content, font: Font, room: i32) -> i32 {
-    if content.lines.iter().any(Line::is_choice) {
-        let [names, values, least] = fields(font);
-        let shortest = names + values;
-        return match room - shortest {
-            longer if longer >= least => shortest + longer.min(2 * least),
-            _ => shortest,
-        };
-    }
-    let least = if font == Font::Plain { 24 } else { 60 };
-    axis_of(&content.lines, font).iter().sum::<i32>().max(least)
-}
-
-/// Between which lines a menu can be split so that the higher part is as low as possible.
-fn split(lines: &[Line], body: Range<usize>) -> Option<usize> {
-    let count = |lines: &[Line]| lines.iter().filter(|line| !line.is_blank()).count();
-    let blanks = body.clone().filter(|&i| lines[i].is_blank());
-    blanks.min_by_key(|&i| count(&lines[body.start..i]).max(count(&lines[i..body.end])))
+    /// Whether the place has enough columns for all of that.
+    is_narrow: bool,
 }
 
 impl<'a> Plan<'a> {
-    fn new(
+    /// The best way to put some lines of a menu into one of several places, each of which is for a
+    /// certain font. All places for the same font are equally wide. Also returns which one it is. In
+    /// low places, two columns are better than one.
+    pub fn find(
         menu: Menu<'a>,
-        body: Range<usize>,
-        sheet: Sheet,
-        grid: Grid,
-        middle: Option<usize>,
-        width: i32,
-    ) -> Self {
-        let lines = &menu.content.lines;
-        let gap = match (grid.font, width) {
-            (Font::Plain, _) => 6,
-            (_, ..190) => 12,
-            _ => 17,
-        };
-        let count = if middle.is_some() { 2 } else { 1 };
-        let room = (width - 2 * Self::margin(grid) - (count - 1) * gap) / count;
-        let width = width_of(menu.content, grid.font, room);
-        let column = |lines| Column::new(menu, lines, grid, width);
-        let (head, columns) = match middle {
-            Some(middle) => {
-                // What comes before the first thing to select is about both columns.
-                let is_text = |i: &usize| matches!(lines[*i], Line::Text(..) | Line::Hint(_));
-                let start = body.start + body.clone().take_while(is_text).count();
-                let columns = vec![column(start..middle), column(middle + 1..body.end)];
-                (body.start..start, columns)
+        body: &Range<usize>,
+        places: &[(Font, Place)],
+        is_low: bool,
+    ) -> Option<(usize, Self)> {
+        let lines = menu.content.lines[body.clone()].iter();
+        let is_long = lines.filter(|line| !line.is_blank()).count() >= LONG;
+        let ways = [Font::Small, Font::Plain].into_iter().flat_map(|font| {
+            let places = (0..).zip(places);
+            let places = places.filter(move |(_, (other, _))| *other == font);
+            let splits = Split::all(is_long || is_low, font).iter();
+            splits.flat_map(move |split| {
+                let first = places.clone().take(1);
+                let plans = first.flat_map(move |(_, (_, place))| {
+                    Grid::all(font).map(move |grid| Self::new(menu, body, place, grid, *split))
+                });
+                let plans: Vec<Self> = plans.collect();
+                // Whatever is too wide for one place is too wide for all of them, but there has to be a
+                // last resort.
+                let last = plans.len().saturating_sub(1);
+                let plans = (0..).zip(plans);
+                let plans = plans.filter(|(i, plan)| plan.is_narrow || *i == last);
+                let plans: Vec<Self> = plans.map(|(_, plan)| plan).collect();
+                places.clone().flat_map(move |(i, (_, place))| {
+                    let ways = plans.clone().into_iter();
+                    let ways = ways.flat_map(|plan| plan.all_at(place));
+                    ways.map(move |plan| (i, plan))
+                })
+            })
+        });
+        first_or_last(ways, |(_, plan)| plan.is_narrow && plan.is_low())
+    }
+
+    /// The same in another place that is as wide, with all distances that there can be between its
+    /// lines.
+    fn all_at(self, place: &Place) -> impl Iterator<Item = Self> + use<'a> {
+        let place = place.clone();
+        let grids = self.head.grid.distances();
+        grids.map(move |grid| {
+            let with_grid = |column: &Column<'a>| Column {
+                grid,
+                ..column.clone()
+            };
+            Self {
+                place: place.clone(),
+                head: with_grid(&self.head),
+                columns: self.columns.iter().map(with_grid).collect(),
+                ..self
             }
-            None => (body.start..body.start, vec![column(body)]),
+        })
+    }
+
+    fn new(menu: Menu<'a>, body: &Range<usize>, place: &Place, grid: Grid, split: Split) -> Self {
+        let lines = &menu.content.lines;
+        let width = place.x.end - place.x.start;
+        let gap = grid.distance(width);
+        // What comes before the first thing to select is about all columns.
+        let is_text = |i: &usize| lines[*i].is_text();
+        let start = body.start + body.clone().take_while(is_text).count();
+        let ranges = split.columns(lines, start..body.end);
+        let count = ranges.len() as i32;
+        let room = width - 2 * grid.margin(menu) - (count - 1) * gap;
+
+        // If there is room for lines that show amounts, all columns are equally wide.
+        let [names, values] = choices_of(&lines[body.clone()], grid);
+        let least = if grid.font == Font::Plain { 5 } else { 12 };
+        let fixed = names + values + 2 * grid.space();
+        let is_form = lines.iter().any(Line::is_choice);
+        let meter = room / count - fixed;
+        let meter = (is_form && meter >= least).then(|| meter.min(2 * least));
+        // Otherwise, a pane should not be too short for what it is.
+        let usual = match (is_form, grid.font, count) {
+            (true, ..) => 0,
+            (_, Font::Plain, _) => 24,
+            (_, _, 1) => 60,
+            _ => 40,
         };
-        let mut head = Column::new(menu, head, grid, 2 * width + gap);
+        let column = |range: &Range<usize>, width| Column {
+            meter: meter.map(|length| [names + grid.space(), length]),
+            ..Column::new(menu, range.clone(), grid, width)
+        };
+        let widths = ranges.iter().map(|range| column(range, room).widths());
+        let widths: Vec<[i32; 2]> = widths.collect();
+        // What is left if all columns are as narrow as possible.
+        let mut spare = room - widths.iter().map(|[least, _]| least).sum::<i32>();
+        let columns = ranges.iter().zip(&widths).map(|(range, &[least, whole])| {
+            if let Some(length) = meter {
+                return column(range, fixed + length);
+            }
+            let width = whole.max(usual).min(least + spare.max(0));
+            spare -= width - least;
+            column(range, width)
+        });
+        let columns: Vec<Column> = columns.collect();
+        let steps = columns.iter().map(|column| column.width + gap);
+        let whole = steps.sum::<i32>() - gap;
+        let mut head = Column::new(menu, body.start..start, grid, whole);
         head.is_form = false;
+        let mut least = columns.iter().zip(widths);
+        let is_narrow = least.all(|(column, [least, _])| column.width >= least);
         Self {
-            sheet,
+            place: place.clone(),
             head,
             columns,
             gap,
+            is_narrow: is_narrow && whole + 2 * grid.margin(menu) <= width,
         }
-    }
-
-    /// What has to be free on both sides: some air at the edge of the window, and a part of the pane.
-    fn margin(grid: Grid) -> i32 {
-        grid.padding() + if grid.font == Font::Plain { 1 } else { 3 }
-    }
-
-    fn width(&self) -> i32 {
-        let widths = self.columns.iter().map(|column| column.width + self.gap);
-        widths.sum::<i32>() - self.gap
     }
 
     /// The height of the part above the columns, and of the columns.
     fn heights(&self) -> [i32; 2] {
-        let head = if self.head.lines.is_empty() {
-            0
-        } else {
-            self.head.height() + self.head.grid.pitch
-        };
         let columns = self.columns.iter().map(Column::height);
-        [head, columns.max().unwrap_or(0)]
+        let columns = columns.max().unwrap_or(0);
+        let Grid { font, pitch, .. } = self.head.grid;
+        let head = match self.head.height() {
+            height if height > 0 && columns > 0 => height - font.height() + pitch,
+            height => height,
+        };
+        [head, columns]
     }
 
-    fn fits(&self, width: i32) -> bool {
-        let margins = 2 * Self::margin(self.head.grid);
-        self.width() + margins <= width && self.sheet.has_room_for(self.heights().iter().sum())
+    /// Whether the place has enough rows for it.
+    fn is_low(&self) -> bool {
+        self.place.has_room_for(self.heights().iter().sum())
     }
 
-    fn draw(&self, u: &mut dyn Surface) {
-        let [head, columns] = self.heights();
-        let mut x = (u.size().0 - self.width()) / 2;
-        let y = self.sheet.middle(head + columns);
+    /// Where it begins and ends.
+    pub fn rows(&self) -> Range<i32> {
+        let height = self.heights().iter().sum();
+        let start = self.place.middle(height);
+        start..start + height
+    }
+
+    pub fn draw(&self, u: &mut dyn Surface) {
+        let ([head, _], y) = (self.heights(), self.rows().start);
+        let mut x = (self.place.x.start + self.place.x.end - self.head.width) / 2;
         self.head.draw(u, (x, y));
         for column in &self.columns {
             column.draw(u, (x, y + head));
@@ -521,54 +772,15 @@ impl<'a> Plan<'a> {
 /// keys. Without that one, there is what comes after the last item.
 pub fn draw(u: &mut dyn Surface, menu: Menu, [about, note]: [Option<Note>; 2]) {
     let lines = &menu.content.lines;
-    let size = u.size();
     let last = lines.iter().rposition(Line::is_selectable);
     let end = last.map_or(lines.len(), |last| last + 1);
+    let about = about.unwrap_or_default();
     let note = note.unwrap_or_else(|| Note::of_lines(&lines[end..]));
-    let notes = [about.unwrap_or_default(), note];
-    let is_long = lines[..end].iter().filter(|line| !line.is_blank()).count() >= LONG;
-    let middle = split(lines, 0..end).filter(|_| is_long);
-
-    let sheets = Sheet::all(size, [0, 1].map(|i| notes[i].lines(size.0)));
-    let plans = sheets.flat_map(|sheet| {
-        // In two columns, if there is anything to split at all.
-        let splits = middle.map(Some).into_iter().chain([None]);
-        let ways = Grid::all(sheet.font).flat_map(move |grid| {
-            let splits = splits.clone();
-            splits.map(move |middle| (grid, middle))
-        });
-        ways.map(move |(grid, middle)| Plan::new(menu, 0..end, sheet.clone(), grid, middle, size.0))
-    });
-    let Some(plan) = first_or_last(plans, |plan| plan.fits(size.0)) else {
-        return;
-    };
-    plan.sheet.draw(u, menu);
-    plan.draw(u);
-    for (note, y) in notes.iter().zip(plan.sheet.notes) {
-        note.draw(u, y, plan.sheet.font);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::game::{Setting, Settings};
-    use crate::render::text;
-
-    #[test]
-    fn every_value_has_room_beside_its_name() {
-        for font in [Font::Plain, Font::Small] {
-            let [names, values, _] = fields(font);
-            for setting in Setting::all() {
-                let mut settings = Settings::default();
-                // More often than there are values between the lowest and the highest one.
-                for turn in 0..400 {
-                    let (name, value) = text::setting(setting, &settings);
-                    let widths = [name, &value.to_string()].map(|text| font.width(text));
-                    assert!(widths[0] < names && widths[1] < values, "{name} {value}");
-                    setting.adjust(&mut settings, turn >= 200);
-                }
-            }
-        }
+    let sheets = Sheet::all(u.size(), [&about, &note]);
+    let places = sheets.iter().map(|sheet| (sheet.font, sheet.place.clone()));
+    let places: Vec<_> = places.collect();
+    if let Some((i, plan)) = Plan::find(menu, &(0..end), &places, false) {
+        sheets[i].draw(u, menu);
+        plan.draw(u);
     }
 }

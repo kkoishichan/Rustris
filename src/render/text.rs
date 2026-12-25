@@ -103,29 +103,35 @@ pub fn setting(setting: Setting, settings: &Settings) -> (&'static str, Value) {
     let limit = |value: Option<u32>| value.map_or_else(unlimited, |n| n.to_string());
     let delay = |ms: u32| format!("{ms}ms");
     let handling = &settings.handling;
-    let (name, value) = match setting {
-        Setting::Level => ("Level", settings.level.to_string()),
-        Setting::MarathonGoal => ("Goal", settings.marathon_goal.to_string()),
-        Setting::SprintGoal => ("Goal", settings.sprint_goal.to_string()),
-        Setting::UltraTime => ("Time", minutes(settings.ultra_time)),
-        Setting::LevelCap => ("Level cap", limit(settings.level_cap)),
-        Setting::NextCount => ("Next", settings.next_count.to_string()),
+    let (name, text, widest) = match setting {
+        Setting::Level => ("Level", settings.level.to_string(), "20"),
+        Setting::MarathonGoal => ("Goal", settings.marathon_goal.to_string(), "300"),
+        Setting::SprintGoal => ("Goal", settings.sprint_goal.to_string(), "100"),
+        Setting::UltraTime => ("Time", minutes(settings.ultra_time), "5:00"),
+        Setting::LevelCap => ("Level cap", limit(settings.level_cap), "INF"),
+        Setting::NextCount => ("Next", settings.next_count.to_string(), "6"),
         Setting::Ghost => return ("Ghost", Value::switch(settings.ghost)),
         Setting::Hold => return ("Hold", Value::switch(settings.hold_enabled)),
         Setting::LockDelay => (
             "Lock delay",
             settings.lock_delay_ms.map_or_else(unlimited, delay),
+            "3000ms",
         ),
-        Setting::MoveReset => ("Lock resets", limit(settings.move_reset)),
-        Setting::ClearDelay => ("Flash", delay(settings.clear_delay_ms)),
-        Setting::EntryDelay => ("Entry delay", delay(settings.entry_delay_ms)),
+        Setting::MoveReset => ("Lock resets", limit(settings.move_reset), "INF"),
+        Setting::ClearDelay => ("Flash", delay(settings.clear_delay_ms), "1000ms"),
+        Setting::EntryDelay => ("Entry delay", delay(settings.entry_delay_ms), "500ms"),
         Setting::Bag => return ("Bag", Value::switch(settings.bag_randomizer)),
         Setting::Srs => return ("SRS", Value::switch(settings.srs_enabled)),
-        Setting::SlideDelay => ("DAS", delay(handling.slide_delay_ms)),
-        Setting::SlideStep => ("ARR", delay(handling.slide_step_ms)),
-        Setting::DropStep => ("Soft drop", delay(handling.drop_step_ms)),
+        Setting::SlideDelay => ("DAS", delay(handling.slide_delay_ms), "333ms"),
+        Setting::SlideStep => ("ARR", delay(handling.slide_step_ms), "167ms"),
+        Setting::DropStep => ("Soft drop", delay(handling.drop_step_ms), "167ms"),
     };
-    (name, Value::Amount(value, setting.position(settings)))
+    let value = Value::Amount {
+        text,
+        widest,
+        part: setting.position(settings),
+    };
+    (name, value)
 }
 
 /// What a setting does, in two lines. The menu itself only has room for a short name.

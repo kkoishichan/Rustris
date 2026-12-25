@@ -7,13 +7,12 @@ use super::motion::{Clock, Phase};
 use super::scenery::{Landscape, Ring, Sun, horizon};
 use crate::game::{BOARD_WIDTH, EMPTY, Game, GameMode, Progress, VISIBLE_HEIGHT};
 use crate::render::noise::noise;
-use crate::render::pages::block_for;
 use crate::render::pages::solo::Room;
 use crate::render::surface::Surface;
 use crate::render::{Ending, SoloState};
 
-/// How much light the landscape loses.
-const DIMMED: f32 = 0.4;
+/// How much light the landscape loses, and how much if there is a lot to read in front of the sun.
+const DIMMED: [f32; 2] = [0.4, 0.47];
 /// How red the sun gets on its way down. Something may be called out in front of it.
 const HAZE: f32 = 0.7;
 /// How high the sun is when only its light can still be seen.
@@ -31,14 +30,15 @@ const FLIGHT_STEPS: i32 = 40;
 /// On the left of whatever is in the middle, in a window with these columns and rows.
 pub fn sun((width, rows): (i32, i32), height: f32) -> Sun {
     let radius = (0.24 * rows as f32).round() as i32;
-    let x = (width - 21 * block_for((width, 2 * rows))) / 4;
-    Sun::new(x, rows, radius, height)
+    let block = Room::new((width, 2 * rows)).block;
+    let x = (width - 21 * block) / 4;
+    Sun::new(x, horizon(2 * rows), radius, height)
 }
 
 pub fn landscape(game: &Game, state: &SoloState, size: (i32, i32)) -> Landscape {
     let look = Look::of(game.mode, game.level);
     let sun = sun(size, sun_height(game, state));
-    let mut landscape = Landscape::new(game.mode, look, sun, size.0);
+    let mut landscape = Landscape::new(game.mode, look, sun, size);
     // There are more of them with every line.
     match game.mode {
         GameMode::Endless => landscape.stars = 10 + game.lines as usize,
@@ -48,8 +48,9 @@ pub fn landscape(game: &Game, state: &SoloState, size: (i32, i32)) -> Landscape 
     // They would stand still in the air.
     landscape.petals = 0;
     let is_paused = matches!(state, SoloState::Paused(_));
+    let has_high_numbers = Room::new((size.0, 2 * size.1)).has_high_numbers();
     Landscape {
-        dimmed: DIMMED,
+        dimmed: DIMMED[usize::from(has_high_numbers)],
         haze: HAZE,
         is_eclipsed: is_paused,
         ..landscape
@@ -91,12 +92,9 @@ pub fn rings(game: &Game, clock: &mut Clock) -> Vec<Ring> {
 /// Paints what is behind the board, and finds out how that stands there.
 pub fn draw_behind(brush: &mut Brush, game: &Game, state: &SoloState, act: &Phase<Act>) {
     let room = Room::new(brush.size());
-    let has_water = matches!(
-        game.mode,
-        GameMode::Marathon | GameMode::Ultra | GameMode::Zen
-    );
-    // In a high window, the board is above the shore. A few pixels do not matter.
-    brush.has_water = has_water && room.floor() + 4 >= horizon(brush.size().1);
+    if !matches!(game.mode, GameMode::Sprint | GameMode::Endless) {
+        brush.add_water(room.floor());
+    }
     if !matches!(state, SoloState::Playing { .. }) {
         return;
     }
@@ -227,10 +225,11 @@ mod tests {
         let size = (100, 34);
         let mut game = Game::new(GameMode::Zen, &Settings::default());
         let look = Look::of(GameMode::Zen, 1);
-        let blossom = BLOSSOM.mix(look.ink, DIMMED);
         let blossoms = [0, 30, 60, 100].map(|lines| {
             game.lines = lines;
-            let picture = landscape(&game, &PLAYING, size).paint(size, 0, &[]).picture;
+            let landscape = landscape(&game, &PLAYING, size);
+            let blossom = BLOSSOM.mix(look.ink, landscape.dimmed);
+            let picture = landscape.paint(size, 0, &[]).picture;
             let pixels = (0..2 * size.1).flat_map(|y| (0..size.0).map(move |x| (x, y)));
             let colors = pixels.filter_map(|(x, y)| picture.color_at(x, y));
             colors.filter(|color| *color == blossom).count()

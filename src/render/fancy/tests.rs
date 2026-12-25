@@ -6,12 +6,15 @@ use super::color::Rgb;
 use super::look::{GHOST_DENSITY, piece_color};
 use super::*;
 use crate::game::tests::after;
-use crate::game::{ClearAction, KIND_COUNT, Spin};
+use crate::game::{
+    Action, BOARD_WIDTH, BoardSnapshot, ClearAction, Game, KIND_COUNT, Settings, Spin,
+    VISIBLE_HEIGHT,
+};
 use crate::render::board::{Cell, Field};
 use crate::render::letters::{Font, quarters};
 use crate::render::pages::tests::{Area, Sketch, Thing};
 use crate::render::surface::Ink;
-use crate::render::tests::{IN_A_MATCH, duel, playing, quiet_game, show_all};
+use crate::render::tests::{IN_A_MATCH, duel, playing, quiet_game, resting, show_all};
 use crate::render::{MainMenu, Panel};
 
 /// A window for every size of blocks and letters.
@@ -98,6 +101,7 @@ fn contrasts_of(frame: &mut Frame, text: &str, font: Font, area: &Area) -> Vec<f
 #[test]
 fn everything_can_be_read_at_every_hour() {
     let check = |size: (usize, usize), levels: &[u32]| {
+        let mut flaws = Vec::new();
         show_all(levels, |screen| {
             let mut frame = draw_at_rest(screen, size);
             for (thing, area) in Sketch::of(screen, size).things {
@@ -110,27 +114,34 @@ fn everything_can_be_read_at_every_hour() {
                     Ink::Normal | Ink::Accent => 3.0,
                     Ink::Muted | Ink::Quiet | Ink::Alert => 2.4,
                 };
-                let is_clear = contrasts.iter().all(|contrast| *contrast > 2.2);
-                assert!(
-                    mean > least && is_clear,
-                    "{text}: {contrasts:?} in {size:?}"
-                );
+                let lowest = contrasts.iter().copied().fold(f32::MAX, f32::min);
+                if mean <= least || lowest <= 2.2 {
+                    flaws.push(format!(
+                        "{text}: {mean:.2}, at worst {lowest:.2} in {size:?}"
+                    ));
+                }
             }
         });
+        flaws
     };
     let hours: Vec<u32> = (1..=15).collect();
-    std::thread::scope(|scope| {
-        for size in SIZES {
-            // The colours do not depend on the window, so the first and the last hour will do for
-            // others.
+    // What is in front of the sun depends on the window.
+    let sizes = SIZES.into_iter().chain([(84, 63), (125, 31), (125, 63)]);
+    let flaws = std::thread::scope(|scope| {
+        let checks = sizes.map(|size| {
+            // The colours do not, so the first and the last hour will do for others.
             let levels = if size == SIZES[0] {
                 &hours[..]
             } else {
                 &[1, 15]
             };
-            scope.spawn(move || check(size, levels));
-        }
+            scope.spawn(move || check(size, levels))
+        });
+        let checks: Vec<_> = checks.collect();
+        let flaws = checks.into_iter().flat_map(|check| check.join().unwrap());
+        flaws.collect::<Vec<String>>()
     });
+    assert!(flaws.is_empty(), "{}", flaws.join("\n"));
 }
 
 /// Not even the sun gets in the way of what is called out.
@@ -232,6 +243,51 @@ fn pieces_stand_out_from_the_glass() {
 }
 
 /// It would only distract, and slow terminals have enough to do.
+/// Where there is water, the boards and what is on them can be seen once more.
+#[test]
+fn boards_are_mirrored_by_the_water() {
+    const SIZE: (usize, usize) = (120, 40);
+    const PIXELS: (i32, i32) = (120, 80);
+    // What is below a board that begins there.
+    let below = |screen: &Screen, (left, floor): (i32, i32), width: i32| {
+        let mut frame = draw_at_rest(screen, SIZE);
+        let places =
+            (floor + 1..PIXELS.1).flat_map(|y| (2 * left..2 * (left + width)).map(move |x| (x, y)));
+        let colors = places.map(|place| color_at(&mut frame, place));
+        colors.collect::<Vec<_>>()
+    };
+    let room = pages::solo::Room::new(PIXELS);
+    for mode in [
+        GameMode::Marathon,
+        GameMode::Sprint,
+        GameMode::Ultra,
+        GameMode::Endless,
+        GameMode::Zen,
+    ] {
+        let mut game = Game::new(mode, &Settings::default());
+        let below = |game: &Game| below(&playing(game), (room.x, room.floor()), 10 * room.block);
+        let empty = below(&game);
+        for _ in 0..4 {
+            game.press(Action::HardDrop, Duration::ZERO);
+        }
+        let has_water = !matches!(mode, GameMode::Sprint | GameMode::Endless);
+        assert_eq!(below(&game) != empty, has_water, "{mode:?}");
+    }
+    let game = Game::new(GameMode::Versus, &Settings::default());
+    let mut opponent = game.snapshot();
+    let room = pages::duel::Room::new(PIXELS);
+    let below = |opponent: &BoardSnapshot| {
+        let floor = room.y + room.block * VISIBLE_HEIGHT as i32;
+        let duel = duel(&game, opponent);
+        let screen = Screen::Duel(&duel, IN_A_MATCH);
+        below(&screen, (room.boards[1], floor), 10 * room.block)
+    };
+    let empty = below(&opponent);
+    let last = opponent.board.len() - BOARD_WIDTH;
+    opponent.board[last..].fill(1);
+    assert_ne!(below(&opponent), empty);
+}
+
 #[test]
 fn nothing_moves_around_a_player_who_does_nothing() {
     for mode in GameMode::ALL {
@@ -259,10 +315,10 @@ fn nothing_moves_around_a_player_who_does_nothing() {
     }
 }
 
-/// The colours of the main menu in the first row and in the last one, from the middle to the right.
+/// The colours of the main menu in the first row and in the last one, from the sun to the right.
 fn edges(style: &mut Fancy, mode: GameMode, now: Duration) -> [Vec<Color>; 2] {
     let about = MainMenu {
-        mode,
+        mode: resting(mode),
         level: 1,
         objective: "",
         best: "",
@@ -272,7 +328,7 @@ fn edges(style: &mut Fancy, mode: GameMode, now: Duration) -> [Vec<Color>; 2] {
     let mut frame = Frame::new((100, 34));
     style.draw(&mut frame, &Screen::Main(about, menu.at(())), now);
     let rows: Vec<_> = frame.rows().collect();
-    [rows[0], rows[33]].map(|row| row[50..].iter().map(|cell| cell.background).collect())
+    [rows[0], rows[33]].map(|row| row[20..].iter().map(|cell| cell.background).collect())
 }
 
 #[test]

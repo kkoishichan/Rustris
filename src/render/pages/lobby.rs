@@ -8,48 +8,58 @@ use crate::render::{Lobby, Menu, text};
 
 pub fn draw(u: &mut dyn Surface, lobby: &Lobby, menu: Menu) {
     let size = u.size();
-    let hint = text::FIREWALL_HINT.map(str::to_string);
-    let note = Note::sentence(&hint);
-    let address = |font: Font| {
-        let larger = if font == Font::Plain { 1 } else { 0 };
-        Font::fitting(&Font::ALL[larger..], lobby.ip, size.0 - 4)
-    };
-    // Waiting, the address, the port, and what has gone wrong.
-    let heights = |font: Font, distance: i32| {
-        let line = font.height() + distance;
-        let address = address(font).height() + distance;
-        [line + distance, address, line + distance / 2, font.height()]
-    };
-    let ways = Sheet::all(size, [0, note.lines(size.0)]).flat_map(|sheet| {
-        let distances: &[i32] = if sheet.font == Font::Plain {
-            &[2]
-        } else {
-            &[8, 6, 4]
-        };
-        let ways = distances.iter();
-        ways.map(move |&distance| (sheet.clone(), heights(sheet.font, distance)))
+    let [question, action, place] = text::FIREWALL_HINT;
+    let note = Note::of(&[&[question], &[action, place]]);
+    let sheets = Sheet::all(size, [&Note::default(), &note]);
+    let addresses = Font::ALL.into_iter();
+    let addresses = addresses.filter(|font| font.width(lobby.ip) <= size.0 - 4);
+    let ways = addresses.flat_map(|address| {
+        // It is larger than everything else, if that is possible.
+        let sheets = sheets.iter().filter(move |sheet| match sheet.font {
+            Font::Plain => address != Font::Large,
+            font => address != Font::Plain && font.width(text::WAITING) <= size.0 - 4,
+        });
+        sheets.flat_map(move |sheet| {
+            let distances: &[i32] = match sheet.font {
+                Font::Plain => &[2],
+                _ => &[8, 6, 4, 2],
+            };
+            let ways = distances.iter();
+            ways.map(move |distance| (sheet, (address, *distance)))
+        })
     });
-    let way = first_or_last(ways, |(sheet, heights)| {
-        sheet.has_room_for(heights.iter().sum())
+    // Waiting, the address and the port.
+    let heights = |font: Font, (address, distance): (Font, i32)| {
+        let waiting = font.height() + distance / 4 * 4 + distance;
+        [waiting, address.height() + distance, font.height()]
+    };
+    let way = first_or_last(ways, |(sheet, way)| {
+        let whole = heights(sheet.font, *way).iter().sum();
+        sheet.place.has_room_for(whole)
     });
-    let Some((sheet, heights)) = way else {
+    let Some((sheet, way)) = way else {
         return;
     };
-    let font = sheet.font;
+    let mut sheet = sheet.clone();
+    let (_, rows) = &mut sheet.notes[1];
+    let mut waiting = (text::WAITING, Ink::Normal);
+    match (lobby.error, rows.is_empty()) {
+        ("", _) => {}
+        (error, true) => waiting = (error, Ink::Alert),
+        // Somebody has got through, so it is not the firewall.
+        (error, false) => *rows = vec![vec![(error.to_string(), Ink::Alert)]],
+    }
     sheet.draw(u, menu);
-    let mut y = sheet.middle(heights.iter().sum());
+    let heights = heights(sheet.font, way);
+    let mut y = sheet.place.middle(heights.iter().sum());
     let port = format!("Port {}", lobby.port);
-    for ((text, font, ink), height) in [
-        (text::WAITING, font, Ink::Normal),
-        (lobby.ip, address(font), Ink::Accent),
-        (&port, font, Ink::Normal),
-        (lobby.error, font, Ink::Alert),
-    ]
-    .into_iter()
-    .zip(heights)
-    {
+    let texts = [
+        (waiting.0, sheet.font, waiting.1),
+        (lobby.ip, way.0, Ink::Accent),
+        (&port, sheet.font, Ink::Normal),
+    ];
+    for ((text, font, ink), height) in texts.into_iter().zip(heights) {
         u.write_centered((0, y), size.0, text, font, ink);
         y += height;
     }
-    note.draw(u, sheet.notes[1], font);
 }

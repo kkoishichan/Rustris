@@ -9,7 +9,7 @@ use super::color::Rgb;
 use super::look::{ACCENT, ALERT, EMBERS, Look, PAPER, STONE, piece_color};
 use super::motion::Clock;
 use super::picture::{Glass, Picture};
-use super::scenery::Sun;
+use super::scenery::{Sun, horizon};
 use crate::render::board::blocks_of;
 use crate::render::letters::{Font, quarters};
 use crate::render::surface::{Board, Ink, Surface};
@@ -39,6 +39,12 @@ pub struct Brush<'a> {
 }
 
 impl Brush<'_> {
+    /// Puts water in front of the boards, unless their floor is above the shore. A few pixels do not
+    /// matter.
+    pub fn add_water(&mut self, floor: i32) {
+        self.has_water = floor + 4 >= horizon(self.size().1);
+    }
+
     /// A colour, and how much of what is behind it that covers.
     fn paint_for(&self, ink: Ink) -> (Rgb, f32) {
         match ink {
