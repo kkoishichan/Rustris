@@ -968,6 +968,35 @@ fn a_match_is_its_own_mirror_image() {
     }
 }
 
+/// Both can be red.
+#[test]
+fn garbage_does_not_touch_the_next_pieces() {
+    let mut game = quiet_game(GameMode::Versus);
+    game.receive_attack(GarbageAttack {
+        lines: 20,
+        hole_column: 0,
+    });
+    let opponent = game.snapshot();
+    let duel = duel(&game, &opponent);
+    for width in WIDTHS.into_iter().filter(|width| *width >= 84) {
+        let sketch = Sketch::of(&in_play(&duel, false), (width, 63));
+        let things = sketch.things.iter();
+        let (bars, others): (Vec<_>, Vec<_>) =
+            things.partition(|(thing, _)| *thing == Thing::Garbage);
+        assert_eq!(bars.len(), 2);
+        for (_, Area { x, y }) in bars {
+            // A column is free on both sides.
+            let place = Area {
+                x: x.start - 2..x.end + 2,
+                y: y.clone(),
+            };
+            let is_piece = |thing: &Thing| matches!(thing, Thing::Piece { .. });
+            let mut pieces = others.iter().filter(|(thing, _)| is_piece(thing));
+            assert!(pieces.all(|(_, area)| !area.overlaps(&place)), "in {width}");
+        }
+    }
+}
+
 #[test]
 fn what_is_switched_off_has_no_caption() {
     let settings = Settings {

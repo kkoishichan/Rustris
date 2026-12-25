@@ -108,7 +108,7 @@ impl Shape {
             is_named: false,
             margin: 0,
             gap: if width < 82 { 0 } else { 1 },
-            bar: [0, 1, if width < 86 { 0 } else { 1 }],
+            bar: [0, 1, if width < 84 { 0 } else { 1 }],
             below: 36,
             ..low
         };
