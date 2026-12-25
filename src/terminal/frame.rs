@@ -17,6 +17,11 @@ impl Cell {
         background: Color::Reset,
     };
 
+    /// Whether it can be written in the colours of another one. A space only needs the background.
+    pub fn has_colors_of(&self, other: &Self) -> bool {
+        self.background == other.background && (self.symbol == ' ' || self.color == other.color)
+    }
+
     /// Whether it has the background of the terminal.
     pub fn is_plain(&self) -> bool {
         self.background == Color::Reset
