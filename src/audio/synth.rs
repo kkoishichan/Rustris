@@ -669,7 +669,7 @@ mod tests {
 
     #[test]
     fn every_note_ends() {
-        for instrument in [&FIDDLE, &HARP, &KICK, &SURF, &CHIP_LEAD, &CONSOLE.wind] {
+        for instrument in [&FIDDLE, &HARP, &KICK, &MIST, &CHIP_LEAD, &CONSOLE.wind] {
             let samples = play(note(instrument, 60.0));
             assert!(samples.len() < 10 * RATE as usize, "{instrument:?}");
             assert!(samples.iter().all(|sample| sample.abs() <= 1.0));

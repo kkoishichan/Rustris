@@ -4,8 +4,9 @@
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::time::{Duration, Instant};
 
-use super::band::{Band, Score};
+use super::band::Band;
 use super::notation::Chord;
+use super::score::Score;
 use super::sfx::{self, Sfx};
 use super::synth::{BLOCK, Block, ECHO_TIME, Muffler, Note, Room, SILENCE, Stereo, Voice};
 
@@ -394,8 +395,8 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::super::band::Cue;
     use super::super::notation;
+    use super::super::score::Cue;
     use super::super::synth::Instrument;
     use super::*;
     use crate::game::GameMode;

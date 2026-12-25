@@ -314,7 +314,7 @@ fn fanfare(sheet: &mut Sheet) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::band::Score;
+    use super::super::score::Score;
     use super::*;
     use crate::game::GameMode;
 

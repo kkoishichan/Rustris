@@ -1,9 +1,10 @@
 use std::time::Instant;
 
 use super::Sfx;
-use super::band::{Band, Score};
+use super::band::Band;
 use super::engine::{Effects, Mood, Music, Remote};
 use super::output;
+use super::score::Score;
 use crate::game::{Game, GameMode, Progress};
 
 /// The level at which the music is as exciting as it gets.
@@ -53,7 +54,8 @@ impl Mood {
         };
         Self {
             tension: (tension.min(1.0) * TENSION_STEPS).round() / TENSION_STEPS,
-            is_urgent: game.is_in_danger(),
+            // The song of Ultra is the clock of the game. Both have to end together.
+            is_urgent: game.is_in_danger() && game.mode != GameMode::Ultra,
             is_far: false,
         }
     }
@@ -240,9 +242,11 @@ impl Audio {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::super::engine::Engine;
     use super::*;
-    use crate::game::Settings;
+    use crate::game::{Action, Settings};
 
     /// The sound does not have to be good.
     const RATE: u32 = 8000;
@@ -349,6 +353,21 @@ mod tests {
         audio.start_bgm(&game(GameMode::Ultra));
         audio.play(Sfx::GameOver);
         assert!(!hear(0.0));
+    }
+
+    #[test]
+    fn danger_hurries_everybody_but_the_clock() {
+        for (mode, hurries) in [(GameMode::Marathon, true), (GameMode::Ultra, false)] {
+            let mut game = game(mode);
+            let mut now = Duration::ZERO;
+            while !game.is_in_danger() {
+                assert!(!Mood::of(&game).is_urgent);
+                now += Duration::from_millis(50);
+                game.update(now);
+                game.press(Action::HardDrop, now);
+            }
+            assert_eq!(Mood::of(&game).is_urgent, hurries, "{mode:?}");
+        }
     }
 
     #[test]

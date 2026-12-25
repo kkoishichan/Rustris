@@ -6,6 +6,7 @@ mod instruments;
 mod notation;
 mod output;
 mod player;
+mod score;
 mod sfx;
 mod songs;
 mod synth;

@@ -394,17 +394,6 @@ pub static SHAKER: Instrument = Instrument {
     level: 0.12,
     ..HAT
 };
-pub static SURF: Instrument = Instrument {
-    wave: Wave::Noise,
-    filter: Filter::Around(420.0),
-    sweep: (-1.0, 2.0),
-    attack: 1.7,
-    decay: 2.6,
-    sustain: 0.0,
-    level: 0.17,
-    room: 0.5,
-    ..PLAIN
-};
 
 // For effects, out of the old console.
 
