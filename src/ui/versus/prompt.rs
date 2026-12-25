@@ -3,7 +3,6 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use crossterm::event::KeyCode;
 
-use super::Exit;
 use crate::audio::Sfx;
 use crate::net::{self, DEFAULT_PORT};
 use crate::render::Panel;
@@ -21,7 +20,7 @@ type Invalid = (Field, &'static str);
 impl Field {
     fn label(self) -> &'static str {
         match self {
-            Self::Ip => "IP of the host",
+            Self::Ip => "Host IP",
             Self::Port => "Port",
         }
     }
@@ -106,56 +105,58 @@ impl Address {
     }
 }
 
-/// Lets the player fill in `fields` until `parse` is satisfied or they leave.
+#[derive(Clone, Copy, PartialEq)]
+enum Item {
+    Edit(Field),
+    Confirm,
+    Back,
+}
+
+/// The page with `fields`, and with what is wrong with one of them.
+fn form(title: &str, address: &mut Address, fields: &[Field], error: &str) -> Panel<Item> {
+    let mut page = Panel::new(title);
+    for &field in fields {
+        let id = Item::Edit(field);
+        page = page.input(id, field.label(), address.text(field), field.max_len());
+    }
+    page.blank()
+        .item(Item::Confirm, "Confirm")
+        .item(Item::Back, "Back")
+        .blank()
+        .alert(error)
+        .menu_keys("Del Clear   Esc Back")
+}
+
+/// Lets the player fill in `fields` until `parse` is satisfied. Returns `None` if they leave.
 fn fill_in<T>(
     console: &mut Console,
     title: &str,
     address: &mut Address,
     fields: &[Field],
     parse: fn(&Address) -> Result<T, Invalid>,
-) -> io::Result<Result<T, Exit>> {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Item {
-        Edit(Field),
-        Confirm,
-        Leave(Exit),
-    }
-
+) -> io::Result<Option<T>> {
     let mut cursor = Item::Edit(fields[0]);
     let mut error = "";
     // Fields that no longer contain what was offered.
     let mut edited = Vec::new();
     loop {
-        let mut page = Panel::new(title);
-        for &field in fields {
-            let id = Item::Edit(field);
-            page = page
-                .input(id, field.label(), address.text(field), field.max_len())
-                .blank();
-        }
-        let page = page
-            .alert(error)
-            .blank()
-            .item(Item::Confirm, "Confirm")
-            .item(Item::Leave(Exit::VersusMenu), "Back")
-            .item(Item::Leave(Exit::MainMenu), "Menu")
-            .menu_keys("Del Clear   Esc Back");
-
+        let page = form(title, address, fields, error);
         let (key, item) = console.ask(&page, &mut cursor)?;
-        let exit = match (key, item) {
-            (KeyCode::Enter, Item::Edit(_) | Item::Confirm) => match parse(address) {
+        match (key, item) {
+            (KeyCode::Esc, _) | (KeyCode::Enter, Item::Back) => {
+                console.audio.play(Sfx::MenuBack);
+                return Ok(None);
+            }
+            (KeyCode::Enter, _) => match parse(address) {
                 Ok(value) => {
                     console.audio.play(Sfx::MenuSelect);
-                    return Ok(Ok(value));
+                    return Ok(Some(value));
                 }
                 Err((field, message)) => {
                     cursor = Item::Edit(field);
                     error = message;
-                    continue;
                 }
             },
-            (KeyCode::Enter, Item::Leave(exit)) => exit,
-            (KeyCode::Esc, _) => Exit::VersusMenu,
             (_, Item::Edit(field)) => {
                 match key {
                     KeyCode::Backspace => drop(address.text(field).pop()),
@@ -174,21 +175,14 @@ fn fill_in<T>(
                     edited.push(field);
                 }
                 error = "";
-                continue;
             }
-            _ => continue,
-        };
-        console.audio.play(Sfx::MenuBack);
-        return Ok(Err(exit));
+            _ => {}
+        }
     }
 }
 
 /// Asks for the port to listen on.
-pub fn port(
-    console: &mut Console,
-    title: &str,
-    address: &mut Address,
-) -> io::Result<Result<u16, Exit>> {
+pub fn port(console: &mut Console, title: &str, address: &mut Address) -> io::Result<Option<u16>> {
     fill_in(console, title, address, &[Field::Port], Address::port)
 }
 
@@ -197,7 +191,7 @@ pub fn socket(
     console: &mut Console,
     title: &str,
     address: &mut Address,
-) -> io::Result<Result<SocketAddr, Exit>> {
+) -> io::Result<Option<SocketAddr>> {
     let fields = [Field::Ip, Field::Port];
     fill_in(console, title, address, &fields, Address::socket)
 }
@@ -205,6 +199,7 @@ pub fn socket(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::{Screen, assert_tidy};
 
     fn address(ip: &str, port: &str) -> Address {
         let mut address = Address {
@@ -217,6 +212,21 @@ mod tests {
             }
         }
         address
+    }
+
+    #[test]
+    fn the_longest_address_fits_into_the_form() {
+        let mut long = address("255.255.255.255", "65535");
+        let mut wrong = address("255.255.255.", "0");
+        for fields in [&[Field::Port][..], &[Field::Ip, Field::Port]] {
+            for address in [&mut long, &mut wrong] {
+                let error = address.socket().map_or_else(|(_, error)| error, |_| "");
+                let page = form("JOIN GAME", address, fields, error);
+                for cursor in [Item::Edit(Field::Port), Item::Confirm, Item::Back] {
+                    assert_tidy(&Screen::Panel(page.at(cursor)));
+                }
+            }
+        }
     }
 
     #[test]

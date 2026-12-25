@@ -1,7 +1,7 @@
 //! Opens the sound device.
 
 use std::iter;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -13,6 +13,8 @@ use super::synth::Stereo;
 
 /// How long the game waits for a device at the start.
 const PATIENCE: Duration = Duration::from_secs(3);
+/// How long it waits before it looks for a device again.
+const BREAK: Duration = Duration::from_secs(1);
 /// This many frames per second are enough for everything that people can hear.
 const USUAL_RATE: u32 = 44_100;
 
@@ -21,44 +23,56 @@ pub fn open() -> Option<Remote> {
     let (sender, receiver) = mpsc::channel();
     // The sound system may take its time, or not answer at all.
     thread::spawn(move || {
+        let (engine, remote) = Engine::new(USUAL_RATE);
+        let engine = Arc::new(Mutex::new(engine));
         let host = cpal::default_host();
-        let device = host.default_output_device();
-        let playing = device.and_then(|it| open_device(&it)).or_else(|| {
+        let open_default = || open_device(&host.default_output_device()?, &engine);
+        let open_any = || {
             let mut devices = host.output_devices().ok()?;
-            devices.find_map(|it| open_device(&it))
-        });
-        // The stream plays until it is dropped. That would wait for its own thread, which does not
-        // answer any more if the device has gone away. So both end together with the program.
-        if let Some((_stream, remote)) = playing {
-            if sender.send(remote).is_ok() {
-                loop {
-                    thread::park();
-                }
+            devices.find_map(|it| open_device(&it, &engine))
+        };
+        let mut stream = open_default().or_else(open_any);
+        if stream.is_none() || sender.send(remote).is_err() {
+            return;
+        }
+        loop {
+            if stream.is_some() {
+                // It plays until something happens to the device.
+                thread::park();
             }
+            // After a while, there may be another one, or the same one works again. To try any device
+            // could take a card away from a sound server that is about to start again.
+            drop(stream.take());
+            thread::sleep(BREAK);
+            stream = open_default();
         }
     });
     receiver.recv_timeout(PATIENCE).ok()
 }
 
-fn open_device(device: &cpal::Device) -> Option<(Stream, Remote)> {
+fn open_device(device: &cpal::Device, engine: &Arc<Mutex<Engine>>) -> Option<Stream> {
     let default = device.default_output_config().ok()?;
-    start(device, &default).or_else(|| {
+    start(device, &default, engine).or_else(|| {
         let mut others: Vec<_> = device.supported_output_configs().ok()?.collect();
         // The best ones first.
         others.sort_by(|a, b| b.cmp_default_heuristics(a));
         others.into_iter().find_map(|range| {
             // Some devices claim to be able to do anything.
             let rate = SampleRate(48_000).clamp(range.min_sample_rate(), range.max_sample_rate());
-            start(device, &range.with_sample_rate(rate))
+            start(device, &range.with_sample_rate(rate), engine)
         })
     })
 }
 
-fn start(device: &cpal::Device, config: &SupportedStreamConfig) -> Option<(Stream, Remote)> {
+fn start(
+    device: &cpal::Device,
+    config: &SupportedStreamConfig,
+    engine: &Arc<Mutex<Engine>>,
+) -> Option<Stream> {
     let rate = config.sample_rate().0;
     let times = (rate / USUAL_RATE).max(1);
-    let (engine, remote) = Engine::new(rate / times);
-    let frames = repeat_frames(engine, times as usize);
+    engine.lock().ok()?.set_rate(rate / times);
+    let frames = repeat_frames(Arc::clone(engine), times as usize);
     let stream = match config.sample_format() {
         SampleFormat::I8 => build::<i8>(device, config, frames),
         SampleFormat::I16 => build::<i16>(device, config, frames),
@@ -73,12 +87,13 @@ fn start(device: &cpal::Device, config: &SupportedStreamConfig) -> Option<(Strea
         _ => None,
     }?;
     stream.play().ok()?;
-    Some((stream, remote))
+    Some(stream)
 }
 
 /// Fast devices get every frame several times. The instruments would sound different at their rate.
-fn repeat_frames(mut engine: Engine, times: usize) -> impl Iterator<Item = Stereo> + Send {
-    iter::from_fn(move || Some(engine.next())).flat_map(move |frame| iter::repeat_n(frame, times))
+fn repeat_frames(engine: Arc<Mutex<Engine>>, times: usize) -> impl Iterator<Item = Stereo> + Send {
+    let frames = iter::from_fn(move || Some(engine.lock().ok()?.next()));
+    frames.flat_map(move |frame| iter::repeat_n(frame, times))
 }
 
 fn build<T: SizedSample + FromSample<f32>>(
@@ -100,9 +115,13 @@ fn build<T: SizedSample + FromSample<f32>>(
             }
         }
     };
-    // Once the device has gone away, the thread of the stream tries again and again on Linux.
-    // Without a break that would keep a processor busy.
-    let on_error = |_| thread::sleep(Duration::from_millis(100));
+    let opener = thread::current();
+    let on_error = move |_| {
+        opener.unpark();
+        // On Linux, the thread of the stream tries again and again until it is told to end. Without a
+        // break that would keep a processor busy.
+        thread::sleep(Duration::from_millis(100));
+    };
     device
         .build_output_stream(&config.config(), fill, on_error, None)
         .ok()
@@ -122,7 +141,7 @@ mod tests {
             let (engine, remote) = Engine::new(USUAL_RATE);
             let effects = vec![Sfx::MenuSelect];
             remote.effects(Effects::Play(effects, Band::Chips, Instant::now()));
-            repeat_frames(engine, times)
+            repeat_frames(Arc::new(Mutex::new(engine)), times)
                 .take(times * 1000)
                 .collect::<Vec<_>>()
         });

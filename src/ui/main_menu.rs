@@ -22,12 +22,12 @@ pub fn run(console: &mut Console) -> io::Result<()> {
     let mut records = Records::load();
     let mut mode = GameMode::Marathon;
     let mut cursor = Item::Play;
-    let mut address = None;
+    let mut choices = None;
     loop {
         console.audio.play_from_afar(mode);
         let keys = match cursor {
-            Item::Play => "←→ Mode   ↓ More   Enter Play",
-            _ => "←→ Select   ↑ Play   Enter Confirm",
+            Item::Play => "← → Mode   ↓ More   Enter Play",
+            _ => "← → Select   ↑ Modes   Enter Confirm",
         };
         let menu = Panel::new("MAIN MENU")
             .item(Item::Play, text::mode(mode))
@@ -77,8 +77,7 @@ pub fn run(console: &mut Console) -> io::Result<()> {
         console.audio.play(Sfx::MenuSelect);
         match item {
             Item::Play if mode == GameMode::Versus => {
-                let address = address.get_or_insert_default();
-                versus::run(console, address)?;
+                versus::run(console, choices.get_or_insert_default())?;
             }
             Item::Play => solo::run(console, mode, &mut records)?,
             Item::Settings => settings::run(console, mode)?,
@@ -104,7 +103,7 @@ fn switch_mode(mode: &mut GameMode, modes: &[GameMode], key: KeyCode, audio: &mu
 fn best_result(records: &Records, mode: GameMode, settings: &Settings) -> String {
     match records.list(mode).first() {
         _ if !RANKED_MODES.contains(&mode) => String::new(),
-        _ if !is_ranked(mode, settings) => text::UNRANKED.to_string(),
+        _ if !is_ranked(mode, settings) => format!("{} settings", text::UNRANKED),
         Some(best) => format!("Best {}", text::result(best, mode)),
         None => text::NO_RECORD.to_string(),
     }
@@ -114,10 +113,12 @@ fn show_records(console: &mut Console, records: &Records, mut mode: GameMode) ->
     if !RANKED_MODES.contains(&mode) {
         mode = RANKED_MODES[0];
     }
-    let page = Panel::new("").item((), "Back");
+    let page = Panel::new("RECORDS").keys("← → Mode   Esc Back");
+    // The press that has opened the page does not close it.
+    console.settle_key(KeyCode::Enter);
     loop {
         console.audio.play_from_afar(mode);
-        let screen = |_| Screen::Records(mode, records.list(mode));
+        let screen = |menu| Screen::Records(mode, records.list(mode), menu);
         match console.ask_on(screen, &page, &mut ())? {
             (KeyCode::Esc | KeyCode::Enter, ()) => {
                 console.audio.play(Sfx::MenuBack);

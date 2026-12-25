@@ -11,6 +11,9 @@ use crate::terminal::{Key, MAX_REPEAT_INTERVAL, Terminal};
 
 /// How long menus ignore keys after a game.
 const SETTLE_TIME: Duration = Duration::from_millis(400);
+/// The same for a key that may still be held. Systems wait up to 660 ms before they repeat it for the
+/// first time.
+const HOLD_TIME: Duration = Duration::from_millis(700);
 
 /// The player's end of the program: screen, keyboard and speakers, and how the player likes it.
 pub struct Console {
@@ -29,34 +32,56 @@ pub struct Console {
 struct MenuKeys {
     /// The key pressed last while a menu was open.
     last_press: Option<KeyCode>,
-    /// Menus do not react to keys before this time, or only not to one of them.
+    /// Menus do not react to keys before this time, and to one of them not before another time.
     settled_at: Option<Instant>,
-    settling_key: Option<KeyCode>,
+    held: Option<(KeyCode, Instant)>,
 }
 
 impl MenuKeys {
-    /// See `Console::settle` and `Console::settle_key`.
-    fn settle(&mut self, key: Option<KeyCode>) {
+    /// See `Console::settle`.
+    fn settle(&mut self) {
         self.settled_at = Some(Instant::now() + SETTLE_TIME);
-        self.settling_key = key;
+        // Hardly any terminal tells when it is let go.
+        self.settle_key(KeyCode::Enter);
+    }
+
+    /// See `Console::settle_key`.
+    fn settle_key(&mut self, key: KeyCode) {
+        self.held = Some((key, Instant::now() + HOLD_TIME));
+        // Whatever is being held now only counts once it has been pressed again.
+        self.last_press = None;
+    }
+
+    /// Whether a key does not count yet.
+    fn is_settling(&mut self, Key { code, repeated }: Key) -> bool {
+        let now = Instant::now();
+        // Nothing repeats a key any more once another one has been pressed.
+        self.held = self.held.filter(|(key, _)| *key == code || repeated);
+        let time = match &mut self.held {
+            Some((key, time)) if *key == code => Some(time),
+            _ => self.settled_at.as_mut(),
+        };
+        let Some(time) = time.filter(|time| now < **time) else {
+            return false;
+        };
+        // Not every terminal tells that a key is only being held, so wait until it is let go.
+        if !repeated {
+            *time = (*time).max(now + MAX_REPEAT_INTERVAL);
+        }
+        true
     }
 
     /// Lets a key move the cursor. Returns any other key and the item it was pressed on.
     fn apply<T: Copy + PartialEq>(
         &mut self,
-        Key { code, repeated }: Key,
+        key: Key,
         menu: &Panel<T>,
         cursor: &mut T,
     ) -> Option<(KeyCode, T)> {
-        let now = Instant::now();
-        let is_settling = self.settling_key.is_none_or(|key| key == code);
-        if let Some(at) = self.settled_at.filter(|at| is_settling && now < *at) {
-            // Not every terminal tells that a key is only being held, so wait until it is let go.
-            if !repeated {
-                self.settled_at = Some(at.max(now + MAX_REPEAT_INTERVAL));
-            }
+        if self.is_settling(key) {
             return None;
         }
+        let Key { code, repeated } = key;
         if !repeated {
             self.last_press = Some(code);
         }
@@ -78,8 +103,10 @@ impl MenuKeys {
             *cursor = item;
             return None;
         }
-        // Holding a key can adjust a value on and on, but not confirm or leave more than once.
-        let counts = !repeated || is_text || matches!(code, KeyCode::Left | KeyCode::Right);
+        // Holding a key can adjust a value on and on, but not flip a switch, confirm or leave more than
+        // once.
+        let is_arrow = matches!(code, KeyCode::Left | KeyCode::Right);
+        let counts = !repeated || is_text || (is_arrow && !menu.is_switch(*cursor));
         counts.then_some((code, *cursor))
     }
 }
@@ -109,8 +136,8 @@ pub fn add_sound_switches<T: Copy + PartialEq>(
     id: fn(Channel) -> T,
 ) -> Panel<T> {
     let value = |channel| Value::switch(audio.is_on(channel));
-    menu.choice(id(Channel::Bgm), "BGM", value(Channel::Bgm))
-        .choice(id(Channel::Sfx), "SFX", value(Channel::Sfx))
+    menu.choice(id(Channel::Bgm), "Music", value(Channel::Bgm), false)
+        .choice(id(Channel::Sfx), "Effects", value(Channel::Sfx), false)
 }
 
 impl Console {
@@ -158,20 +185,39 @@ impl Console {
 
     pub fn show(&mut self, screen: &Screen) -> io::Result<()> {
         let now = self.started.elapsed();
+        self.painter.is_alone = !self.terminal.has_focus();
         self.audio.set_focus(self.terminal.has_focus());
         self.terminal
             .draw(|frame| self.painter.draw(frame, screen, now))
     }
 
+    /// For a screen that is there already: shows it again if it is going to look different by now. A
+    /// landscape is too much work to paint it each time.
+    pub fn refresh(&mut self, screen: &Screen) -> io::Result<()> {
+        self.audio.set_focus(self.terminal.has_focus());
+        if self.terminal.is_due() {
+            self.show(screen)?;
+        }
+        Ok(())
+    }
+
     /// Makes menus ignore keys for a moment. What is pressed when something comes to a sudden end was
     /// not meant for the menu that follows.
     pub fn settle(&mut self) {
-        self.menu_keys.settle(None);
+        self.menu_keys.settle();
     }
 
-    /// Makes them ignore only this key, until the player has let go of it.
+    /// Makes them ignore only this key, until the player has let go of it. Some terminals tell when
+    /// that is, but never for Enter.
     pub fn settle_key(&mut self, key: KeyCode) {
-        self.menu_keys.settle(Some(key));
+        if key == KeyCode::Enter || !self.terminal.follows_keys() {
+            self.menu_keys.settle_key(key);
+        }
+    }
+
+    /// Whether the player means a key that has been pressed on a screen without a menu.
+    pub fn is_meant(&mut self, key: Key) -> bool {
+        self.terminal.is_usable() && !key.repeated && !self.menu_keys.is_settling(key)
     }
 
     /// Shows a menu and lets the player move the cursor until any other key is pressed. Returns
@@ -328,12 +374,46 @@ mod tests {
             assert_eq!(keys.settled_at.unwrap() > at, waits_longer);
         }
         // Whoever holds one key can still press another one.
-        keys.settle(Some(KeyCode::Right));
+        keys.settled_at = None;
+        keys.settle_key(KeyCode::Right);
         let mut apply = |code| {
             let repeated = false;
             keys.apply(Key { code, repeated }, &menu, &mut cursor)
         };
         assert_eq!(apply(KeyCode::Right), None);
         assert_eq!(apply(KeyCode::Esc), Some((KeyCode::Esc, 1)));
+    }
+
+    #[test]
+    fn a_key_that_has_done_something_has_to_be_let_go() {
+        let menu = Panel::new("")
+            .item(1, "One")
+            .item(2, "Two")
+            .item(3, "Three");
+        let mut keys = MenuKeys::default();
+        let mut cursor = 1;
+        let mut apply = |keys: &mut MenuKeys, code, repeated| {
+            let answer = keys.apply(Key { code, repeated }, &menu, &mut cursor);
+            (answer.map(|(code, _)| code), cursor)
+        };
+        let right = KeyCode::Right;
+        assert_eq!(apply(&mut keys, right, false), (Some(right), 1));
+        keys.settle_key(right);
+        // No matter how long that takes.
+        for time in [HOLD_TIME, Duration::ZERO] {
+            keys.held = Some((right, Instant::now() + time));
+            assert_eq!(apply(&mut keys, right, true), (None, 1));
+        }
+        // From then on, it can be held again.
+        for repeated in [false, true] {
+            assert_eq!(apply(&mut keys, right, repeated), (Some(right), 1));
+        }
+        // All others work at once, as often as they are pressed.
+        keys.settle_key(right);
+        for expected in [2, 3] {
+            assert_eq!(apply(&mut keys, KeyCode::Down, false), (None, expected));
+        }
+        // After that, this one cannot be held any more.
+        assert_eq!(apply(&mut keys, right, false), (Some(right), 3));
     }
 }

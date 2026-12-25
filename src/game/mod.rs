@@ -41,6 +41,8 @@ pub use types::{Event, GameMode, Lock, Phase};
 
 /// Blocks in this many rows from the top are a danger.
 pub const DANGER_ROWS: usize = 5;
+/// When so little time is left, every second of it counts.
+pub const LAST_SECONDS: u64 = 10;
 
 const GARBAGE_ROW_TIME: Duration = Duration::from_millis(40);
 /// For how long drops that lock a piece are ignored after a lock delay has run out. They were meant

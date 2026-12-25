@@ -22,8 +22,10 @@ pub enum Value {
 }
 
 impl Value {
+    pub const OFF: &'static str = "Off";
+
     pub fn switch(is_on: bool) -> Self {
-        Self::OneOf(&["OFF", "ON"], usize::from(is_on))
+        Self::OneOf(&[Self::OFF, "On"], usize::from(is_on))
     }
 }
 
@@ -46,8 +48,15 @@ pub(super) enum Line {
     Pair(String, String),
     /// Items next to each other.
     Items(Vec<String>),
+    /// An item that asks whether the player is sure.
+    Question(String),
     /// Something that has a value, which Left and Right change.
-    Choice(String, Value),
+    Choice {
+        name: String,
+        value: Value,
+        /// Whether it is not what it has been from the start.
+        is_changed: bool,
+    },
     /// Text of up to `max_len` characters that is being edited.
     Input {
         text: String,
@@ -58,6 +67,16 @@ pub(super) enum Line {
 impl Line {
     pub fn is_blank(&self) -> bool {
         matches!(self, Self::Text(text, _) if text.is_empty())
+    }
+
+    pub fn is_choice(&self) -> bool {
+        matches!(self, Self::Choice { .. })
+    }
+
+    /// Whether the cursor can be on it.
+    pub fn is_selectable(&self) -> bool {
+        let is_item = matches!(self, Self::Items(_) | Self::Question(_));
+        is_item || self.is_choice() || matches!(self, Self::Input { .. })
     }
 }
 
@@ -123,9 +142,9 @@ impl<T: Copy + PartialEq> Panel<T> {
     pub fn menu_keys(self, keys: &str) -> Self {
         let is_wide = self.rows.iter().any(|(_, ids)| ids.len() > 1);
         let arrows = match (self.rows.len(), is_wide) {
-            (_, false) => "↑↓",
-            (1, true) => "←→",
-            (_, true) => "←→↑↓",
+            (_, false) => "↑ ↓",
+            (1, true) => "← →",
+            (_, true) => "← → ↑ ↓",
         };
         self.keys(&format!("{arrows} Select   Enter Confirm   {keys}"))
     }
@@ -139,6 +158,11 @@ impl<T: Copy + PartialEq> Panel<T> {
     fn row(mut self, id: T, line: Line) -> Self {
         self.rows.push((self.content.lines.len(), vec![id]));
         self.line(line)
+    }
+
+    /// Whether there is nothing below the title.
+    pub fn is_empty(&self) -> bool {
+        self.content.lines.is_empty()
     }
 
     pub fn blank(self) -> Self {
@@ -161,7 +185,7 @@ impl<T: Copy + PartialEq> Panel<T> {
         self.toned_text(text, Tone::Muted)
     }
 
-    pub fn toned_text(self, text: &str, tone: Tone) -> Self {
+    fn toned_text(self, text: &str, tone: Tone) -> Self {
         self.line(Line::Text(text.to_string(), tone))
     }
 
@@ -177,6 +201,16 @@ impl<T: Copy + PartialEq> Panel<T> {
         self.row(id, Line::Items(vec![label.to_string()]))
     }
 
+    /// Adds an item that does not do anything before the player has been asked about it. Then a
+    /// question takes the place of its label.
+    pub fn item_or_question(self, id: T, [label, question]: [&str; 2], asked: Option<T>) -> Self {
+        if asked == Some(id) {
+            self.row(id, Line::Question(question.to_string()))
+        } else {
+            self.item(id, label)
+        }
+    }
+
     /// Adds an item to the right of the last one.
     pub fn beside(mut self, id: T, label: &str) -> Self {
         match (self.content.lines.last_mut(), self.rows.last_mut()) {
@@ -189,8 +223,14 @@ impl<T: Copy + PartialEq> Panel<T> {
         }
     }
 
-    pub fn choice(self, id: T, name: &str, value: Value) -> Self {
-        self.row(id, Line::Choice(name.to_string(), value))
+    pub fn choice(self, id: T, name: &str, value: Value, is_changed: bool) -> Self {
+        let name = name.to_string();
+        let line = Line::Choice {
+            name,
+            value,
+            is_changed,
+        };
+        self.row(id, line)
     }
 
     /// A line of text that can be edited, below its label.
@@ -210,6 +250,15 @@ impl<T: Copy + PartialEq> Panel<T> {
             content: &self.content,
             cursor: self.rows.iter().find_map(find),
         }
+    }
+
+    /// Whether the cursor is on something with a few names as its values, such as On and Off.
+    pub fn is_switch(&self, cursor: T) -> bool {
+        let line = self.at(cursor).cursor.map(|(line, _)| line);
+        line.is_some_and(|line| match &self.content.lines[line] {
+            Line::Choice { value, .. } => matches!(value, Value::OneOf(..)),
+            _ => false,
+        })
     }
 
     /// Whether the cursor is on a line that can be edited.
@@ -272,7 +321,7 @@ mod tests {
             .item(1, "one")
             .blank()
             .input(2, "label", "two", 5)
-            .choice(3, "three", Value::switch(true));
+            .choice(3, "three", Value::switch(true), false);
         assert_eq!([1, 2, 3].map(|cursor| panel.below(cursor)), [2, 3, 1]);
         assert_eq!([1, 2, 3].map(|cursor| panel.above(cursor)), [3, 1, 2]);
         assert_eq!(Panel::<()>::new("").below(()), ());

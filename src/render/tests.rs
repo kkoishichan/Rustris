@@ -11,12 +11,13 @@ use crate::game::{
 use crate::storage::{RANKED_MODES, ScoreRecord};
 
 /// Columns and rows of windows that make a difference to one of the styles, or that are just strange.
-const SIZES: [(usize, usize); 8] = [
+const SIZES: [(usize, usize); 9] = [
     (1, 1),
     (40, 23),
     (79, 24),
     (80, 24),
     (100, 34),
+    (120, 40),
     (150, 46),
     (170, 50),
     (400, 9),
@@ -29,6 +30,11 @@ pub fn playing(game: &Game) -> Screen<'_> {
 }
 
 pub const IN_A_MATCH: DuelState = DuelState::Playing { keys: "" };
+
+pub const fn counting(count: Option<u8>) -> DuelState<'static> {
+    let is_leaving = false;
+    DuelState::Countdown { count, is_leaving }
+}
 
 /// A match that has just begun.
 pub fn duel<'a>(game: &'a Game, opponent: &'a BoardSnapshot) -> Duel<'a> {
@@ -51,9 +57,51 @@ pub fn quiet_game(mode: GameMode) -> Game {
     game
 }
 
-/// Shows every kind of screen for all modes, with everything that can happen to be there. In Marathon,
-/// the level goes up to `max_level`.
-pub fn show_all(max_level: u32, mut show: impl FnMut(&Screen)) {
+/// Like the settings of a mode or the finer points of the rules, with everything that there can be to
+/// say about an item.
+fn settings_page(mode: GameMode, is_advanced: bool) -> Panel<usize> {
+    let add = |mut page: Panel<usize>, settings: &[Setting]| {
+        for &setting in settings {
+            let (name, value) = text::setting(setting, &Settings::default());
+            page = page.choice(1, name, value, true);
+        }
+        page.blank()
+    };
+    let add_look = |page: Panel<usize>| {
+        page.choice(0, "Style", Value::OneOf(&["Classic", "Fancy"], 0), false)
+            .choice(1, "Music", Value::switch(false), false)
+            .choice(1, "Effects", Value::switch(true), false)
+            .blank()
+    };
+    let page = Panel::new(if is_advanced { "ADVANCED" } else { "SETTINGS" });
+    let page = match mode {
+        _ if is_advanced => {
+            let [first, second] = [&Setting::RULES[..3], &Setting::RULES[3..]];
+            add(add(add(page, first), second), Setting::HANDLING)
+        }
+        GameMode::Versus => {
+            let page = page.hint(["All matches use", "the default rules"]);
+            add(add_look(page.blank()), Setting::HANDLING)
+        }
+        _ => {
+            let groups = Setting::for_mode(mode).into_iter();
+            let groups = groups.filter(|group| !group.is_empty());
+            let state = Value::OneOf(&["", "Changed"], 1);
+            let page = groups.fold(add_look(page), add);
+            page.choice(1, "Advanced", state, true)
+        }
+    };
+    page.item(1, "Restore defaults")
+        .item(2, "Back")
+        .blank()
+        .hint(["Hold ← → this long", "to slide a piece"])
+        .muted("Default 1000ms")
+        .keys("↑ ↓ Select   Enter Confirm   Esc Back")
+}
+
+/// Shows every kind of screen for all modes, with the longest texts that there are. Marathon looks
+/// different at every one of these levels.
+pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
     let records: Vec<ScoreRecord> = (1..=10)
         .map(|place| ScoreRecord {
             score: 1_200_000 / place,
@@ -63,41 +111,69 @@ pub fn show_all(max_level: u32, mut show: impl FnMut(&Screen)) {
             date: String::new(),
         })
         .collect();
-    let menu = Panel::toned("GAME OVER", Tone::Alert)
-        .highlight("NEW RECORD! #3")
-        .muted("Unranked settings")
-        .alert("Could not save it")
-        .item(0, "Retry")
-        .beside(1, "Menu")
-        .choice(2, "BGM", Value::switch(true))
-        .menu_keys("R Retry   Esc Menu");
-    let settings = Settings::default();
+    let pause = Panel::new("PAUSED")
+        .item(0, "Resume")
+        .item(1, "Settings")
+        .item(2, "Help")
+        .item(3, "Retry")
+        .item_or_question(4, ["End game", "Really end?"], Some(4))
+        .menu_keys("R Retry   Esc Resume");
+    let results = [("GAME OVER", Tone::Alert), ("NEW RECORD!", Tone::Highlight)];
+    let results = results.map(|(title, tone)| {
+        Panel::toned(title, tone)
+            .text("10th place")
+            .muted("Was 1,312,480")
+            .alert("Could not save it")
+            .blank()
+            .item(0, "Retry")
+            .beside(1, "Menu")
+            .menu_keys("R Retry   Esc Menu")
+    });
+    let options = Panel::new("OPTIONS")
+        .muted("Match goes on")
+        .blank()
+        .item(0, "Resume")
+        .item_or_question(1, ["Forfeit", "Really forfeit?"], Some(1))
+        .blank()
+        .choice(2, "Music", Value::switch(true), false)
+        .choice(3, "Effects", Value::switch(false), false)
+        .menu_keys("Esc Resume");
+    let verdicts = [("YOU LOSE", Tone::Alert), ("YOU WIN!", Tone::Highlight)];
+    let verdicts = verdicts.map(|(title, tone)| {
+        Panel::toned(title, tone)
+            .highlight("Opponent ready!")
+            .blank()
+            .item(0, "Rematch")
+            .beside(1, "Menu")
+            .menu_keys("Esc Menu")
+    });
     for mode in GameMode::ALL {
         let levels = match mode {
-            GameMode::Marathon => 1..=max_level,
-            _ => 1..=1,
+            GameMode::Marathon => levels,
+            _ => &[1],
         };
         let start = Panel::new("MAIN MENU")
             .item(0, text::mode(mode))
             .item(1, "Records")
-            .beside(2, "Settings");
-        let mut page = Panel::new("SETTINGS").hint(["Rules are fixed", "during a game"]);
-        for (id, &setting) in Setting::for_mode(mode).iter().enumerate() {
-            let (name, value) = text::setting(setting, &settings);
-            page = page.choice(id, name, value);
-        }
-        for level in levels.clone() {
-            for cursor in 0..=2 {
+            .beside(2, "Settings")
+            .beside(3, "Help")
+            .beside(4, "Quit")
+            .keys("← → Select   ↑ Modes   Enter Confirm");
+        let page = settings_page(mode, false);
+        for &level in levels {
+            for cursor in 0..=4 {
                 let about = MainMenu {
                     mode,
                     level,
-                    objective: "Clear 150 lines",
-                    best: "Best 312,480",
-                    alert: "Could not save",
+                    objective: "No rush, no game over",
+                    best: "Best 1,312,480",
+                    alert: "Settings not saved",
                 };
                 show(&Screen::Main(about, start.at(cursor)));
             }
-            show(&Screen::Settings(mode, level, page.at(1)));
+            for cursor in [0, 2] {
+                show(&Screen::Settings(mode, level, page.at(cursor)));
+            }
         }
         let mut game = quiet_game(mode);
         if mode == GameMode::Versus {
@@ -106,68 +182,112 @@ pub fn show_all(max_level: u32, mut show: impl FnMut(&Screen)) {
                 hole_column: 4,
             });
             let opponent = game.snapshot();
-            let new = Duel {
-                game: &game,
-                opponent: None,
-                wins: [0, 12],
-            };
-            for count in [None, Some(3), Some(10)] {
-                show(&Screen::Duel(&new, DuelState::Countdown(count)));
+            let start = Game::new(mode, &Settings::default());
+            // Nothing is known of the opponent at first.
+            for known in [None, Some(&start.snapshot())] {
+                let new = Duel {
+                    game: &start,
+                    opponent: known,
+                    wins: [0, 12],
+                };
+                for (count, is_leaving) in [(None, false), (Some(3), true), (Some(10), false)] {
+                    let state = DuelState::Countdown { count, is_leaving };
+                    show(&Screen::Duel(&new, state));
+                }
             }
-            let duel = duel(&game, &opponent);
+            let duel = Duel {
+                wins: [10, 12],
+                ..duel(&game, &opponent)
+            };
             show(&Screen::Duel(&duel, IN_A_MATCH));
-            show(&Screen::Duel(&duel, DuelState::Menu(menu.at(2))));
-            for won in [true, false] {
-                let menu = menu.at(1);
-                show(&Screen::Duel(&duel, DuelState::Over { won, menu }));
+            for cursor in [0, 1, 3] {
+                let menu = options.at(cursor);
+                show(&Screen::Duel(&duel, DuelState::Menu(menu)));
+            }
+            for (won, verdict) in [false, true].into_iter().zip(&verdicts) {
+                for menu in [0, 1].map(|cursor| verdict.at(cursor)) {
+                    show(&Screen::Duel(&duel, DuelState::Over { won, menu }));
+                }
             }
         } else {
-            for level in levels {
+            for &level in levels {
                 (game.level, game.lines) = (level, 10 * level - 9);
                 show(&playing(&game));
                 let state = SoloState::Playing {
                     is_waiting: true,
-                    keys: "Esc Pause",
+                    keys: "← → ↓ Move  ↑ Turn  Space Drop  C Hold  Esc Pause",
                 };
                 show(&Screen::Solo(&game, state));
-                show(&Screen::Solo(&game, SoloState::Paused(menu.at(0))));
-                for rank in [None, Some(0), Some(9)] {
-                    let menu = menu.at(0);
-                    show(&Screen::Solo(&game, SoloState::Over { rank, menu }));
+                for menu in [0, 4].map(|cursor| pause.at(cursor)) {
+                    show(&Screen::Solo(&game, SoloState::Paused(menu)));
+                }
+                for (ending, result) in [Ending::Lost, Ending::Record].into_iter().zip(&results) {
+                    for menu in [0, 1].map(|cursor| result.at(cursor)) {
+                        let state = SoloState::Over { ending, menu };
+                        show(&Screen::Solo(&game, state));
+                    }
                 }
             }
         }
     }
+    let advanced = settings_page(GameMode::Marathon, true);
+    show(&Screen::Settings(GameMode::Marathon, 1, advanced.at(1)));
+    let page = Panel::new("RECORDS").keys("← → Mode   Esc Back");
     for mode in RANKED_MODES {
         for count in [0, 1, records.len()] {
-            show(&Screen::Records(mode, &records[..count]));
+            show(&Screen::Records(mode, &records[..count], page.at(())));
         }
     }
     let versus = Panel::new("VERSUS")
         .item(0, "Host")
-        .beside(1, "Join")
-        .text("Go to a host")
-        .item(2, "Back");
-    for cursor in 0..=2 {
-        show(&Screen::Versus(versus.at(cursor)));
-    }
+        .item(1, "Join")
+        .item(2, "Back")
+        .blank()
+        .muted("Enter the address of a host")
+        .menu_keys("Esc Back");
     let join = Panel::new("JOIN GAME")
-        .input(0, "IP of the host", "192.168.100.200", 15)
+        .input(0, "Host IP", "192.168.100.200", 15)
         .input(1, "Port", "21711", 5)
+        .blank()
+        .item(2, "Confirm")
+        .item(3, "Back")
+        .blank()
         .alert("Invalid IP")
+        .menu_keys("Del Clear   Esc Back");
+    let failed = Panel::new("JOIN GAME")
+        .text("Cannot join")
+        .blank()
+        .alert("Opponent must update")
+        .blank()
+        .pair("IP", "192.168.100.200")
         .pair("Port", "21711")
-        .item(2, "Confirm");
-    for cursor in 0..=2 {
-        show(&Screen::Panel(join.at(cursor)));
+        .blank()
+        .item(0, "Retry")
+        .beside(1, "Back")
+        .menu_keys("Esc Back");
+    for (page, last) in [(versus, 2), (join, 3), (failed, 1)] {
+        for cursor in 0..=last {
+            show(&Screen::Panel(page.at(cursor)));
+        }
     }
-    for error in ["", "Connection lost"] {
+    for error in ["", "Update your Rustris"] {
         let (ip, port) = ("192.168.100.200", 21711);
-        show(&Screen::Lobby(Lobby { ip, port, error }));
+        let page = Panel::new("HOST GAME").keys("Esc Back");
+        show(&Screen::Lobby(Lobby { ip, port, error }, page.at(())));
     }
-    show(&Screen::Controls(
-        &[("← →", "Move"), ("Space", "Drop")],
-        "Rustris",
-    ));
+    let help = Panel::new("HELP")
+        .pair("Move", "← →")
+        .pair("Turn right", "↑ / X")
+        .pair("Turn left", "Z")
+        .pair("Soft drop", "↓")
+        .pair("Hard drop", "Space")
+        .blank()
+        .pair("Hold", "C")
+        .pair("Pause", "Esc / P")
+        .pair("Retry", "R")
+        .pair("Quit", "Ctrl+C")
+        .keys("Esc Back");
+    show(&Screen::Controls(help.at(()), "Rustris 0.9.0"));
 }
 
 /// Draws a screen in every style and in windows of all sizes. Returns the frames.
@@ -186,7 +306,7 @@ fn draw_all(screen: &Screen) -> Vec<Frame> {
 
 #[test]
 fn every_screen_can_be_drawn_in_every_window() {
-    show_all(1, |screen| {
+    show_all(&[1], |screen| {
         // The wheel of the mouse must not move a piece, but it is fine in menus.
         let is_playing = matches!(
             screen,
@@ -195,7 +315,7 @@ fn every_screen_can_be_drawn_in_every_window() {
         for frame in draw_all(screen) {
             assert_eq!(frame.captures_mouse, is_playing);
             // The window can get too small as long as the frame is shown.
-            assert!(frame.min_size.0 >= 30 && frame.min_size.1 == classic::MIN_SIZE.1);
+            assert_eq!(frame.min_size, classic::MIN_SIZE);
             // Terminals do not agree about how wide emoji and many other characters are.
             for cell in frame.rows().flatten() {
                 let is_known = matches!(cell.symbol, ' '..='~' | '←'..='↓' | '─'..='▟');
@@ -299,12 +419,46 @@ fn a_strange_opponent_cannot_break_the_screen() {
             ..duel(&game, opponent)
         };
         draw_all(&Screen::Duel(&duel, IN_A_MATCH));
-        draw_all(&Screen::Duel(&duel, DuelState::Countdown(Some(255))));
+        draw_all(&Screen::Duel(&duel, counting(Some(255))));
     };
     draw(&opponent);
     // These have room to fall.
     for row in [i32::MIN, 0, i32::MAX] {
         opponent.current_cells = vec![(row, 4)];
         draw(&opponent);
+    }
+}
+
+/// Whatever moves needs a next frame.
+#[test]
+fn news_and_landscapes_ask_for_the_next_frame() {
+    let lasts = |style, screen: &Screen| {
+        let mut frame = Frame::new((120, 40));
+        let mut painter = Painter::new(style);
+        painter.draw(&mut frame, screen, Duration::ZERO);
+        frame.lasts
+    };
+    let mut game = Game::new(GameMode::Marathon, &Settings::default());
+    clear_first_line(&mut game);
+    for style in [Style::Classic, Style::Fancy] {
+        assert!(lasts(style, &playing(&game)).is_some());
+    }
+    let menu = Panel::new("MAIN MENU").item((), "Marathon");
+    assert!(lasts(Style::Fancy, &Screen::Panel(menu.at(()))).is_some());
+}
+
+/// In every style.
+#[test]
+fn a_match_counts_down() {
+    let game = quiet_game(GameMode::Versus);
+    let opponent = game.snapshot();
+    let duel = duel(&game, &opponent);
+    let frames = |count| draw_all(&Screen::Duel(&duel, counting(count)));
+    let (min_width, min_height) = classic::MIN_SIZE;
+    for (one, other) in frames(Some(3)).iter().zip(frames(Some(2))) {
+        let (width, height) = one.size();
+        if width >= min_width && height >= min_height {
+            assert!(!one.rows().eq(other.rows()), "{width}x{height}");
+        }
     }
 }

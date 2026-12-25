@@ -51,7 +51,8 @@ fn records_path() -> PathBuf {
 /// Whether results can enter the leaderboard. Only games by the default rules are comparable. What
 /// held keys do is up to the player.
 pub fn is_ranked(mode: GameMode, settings: &Settings) -> bool {
-    let mut rules = Setting::for_mode(mode).iter().chain(Setting::RULES);
+    let basic = Setting::for_mode(mode).into_iter().flatten();
+    let mut rules = basic.chain(Setting::RULES);
     RANKED_MODES.contains(&mode) && rules.all(|rule| rule.is_default(settings))
 }
 

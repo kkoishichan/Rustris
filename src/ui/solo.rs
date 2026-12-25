@@ -7,16 +7,16 @@ use super::console::Console;
 use super::session::{Session, is_menu_key, key_hints};
 use super::{help, settings};
 use crate::audio::Sfx;
-use crate::game::{Game, GameMode, Phase};
-use crate::render::{Panel, Screen, SoloState, Tone, text};
-use crate::storage::{Placement, Records, is_ranked};
+use crate::game::{Game, GameMode, LAST_SECONDS, Phase};
+use crate::render::{Ending, Panel, Screen, SoloState, Tone, text};
+use crate::storage::{Placement, Records, ScoreRecord, is_ranked};
 
 /// Starts over, from the pause menu or after a game.
 const RETRY_KEY: KeyCode = KeyCode::Char('r');
 /// How often to redraw a running clock.
 const CLOCK_REFRESH: Duration = Duration::from_millis(32);
-/// When so little time is left, the player hears every second.
-const LAST_SECONDS: u64 = 10;
+/// A game without a clock has lasted for a while if it has come so far.
+const MANY_LINES: u32 = 10;
 
 #[derive(Clone, Copy)]
 enum End {
@@ -29,20 +29,26 @@ enum End {
 /// Plays single-player games until the player goes back to the main menu.
 pub fn run(console: &mut Console, mode: GameMode, records: &mut Records) -> io::Result<()> {
     loop {
-        let (game, end) = play(console, mode)?;
         console.audio.stop_bgm();
-        let again = match end {
+        let mut session = Session::prepare(Game::new(mode, &console.settings));
+        let end = play(console, &mut session);
+        console.audio.stop_bgm();
+        let game = &session.game;
+        // That is also what quitting the program amounts to.
+        let is_finished = matches!(end, Ok(End::Finished)) || game.cleared();
+        let counts = is_finished || can_end_any_time(mode);
+        let placement = if counts { records.submit(game) } else { None };
+        let again = match end? {
             End::Finished => {
-                let placement = records.submit(&game);
-                show_result(console, &game, placement)?
+                let is_first = placement.as_ref().is_some_and(|new| new.rank == 0);
+                let outcome = Outcome {
+                    game,
+                    placement,
+                    best_other: records.list(mode).get(usize::from(is_first)),
+                };
+                show_result(console, &outcome)?
             }
-            End::Retry => {
-                // Whenever the player has had enough is the regular end of this mode.
-                if mode == GameMode::Endless {
-                    records.submit(&game);
-                }
-                true
-            }
+            End::Retry => true,
             End::Menu => false,
         };
         if !again {
@@ -51,9 +57,14 @@ pub fn run(console: &mut Console, mode: GameMode, records: &mut Records) -> io::
     }
 }
 
-fn play(console: &mut Console, mode: GameMode) -> io::Result<(Game, End)> {
-    console.audio.stop_bgm();
-    let mut session = Session::prepare(Game::new(mode, &console.settings));
+/// Whether a result counts whenever the player has had enough. In all other modes, there is none before
+/// a game has come to its end.
+fn can_end_any_time(mode: GameMode) -> bool {
+    matches!(mode, GameMode::Marathon | GameMode::Endless)
+}
+
+fn play(console: &mut Console, session: &mut Session) -> io::Result<End> {
+    let mode = session.game.mode;
     let keys = key_hints(&console.settings, "Pause");
     let mut has_begun = false;
     let mut last_seconds = seconds_left(&session.game);
@@ -71,7 +82,7 @@ fn play(console: &mut Console, mode: GameMode) -> io::Result<(Game, End)> {
             console.audio.play(Sfx::Tick);
         }
         let Some(mut timeout) = session.idle_time() else {
-            return Ok((session.game, End::Finished));
+            return Ok(End::Finished);
         };
         if mode.is_race() {
             timeout = timeout.min(CLOCK_REFRESH);
@@ -83,12 +94,13 @@ fn play(console: &mut Console, mode: GameMode) -> io::Result<(Game, End)> {
         console.show(&Screen::Solo(&session.game, state))?;
         let key = console.terminal.poll_key(timeout)?;
         let wants_menu = key.is_some_and(|key| is_menu_key(key.code) && !key.repeated);
-        // Nobody can steer a piece from another window or without seeing it.
-        if wants_menu || !console.terminal.is_usable() {
+        // Nobody can steer a piece from another window or without seeing it. Once the goal has been
+        // reached, there is only the flash of the last lines left.
+        if (wants_menu || !console.terminal.is_usable()) && !session.game.cleared() {
             session.pause();
             console.audio.pause_bgm();
             if let Some(end) = pause(console, &session.game)? {
-                return Ok((session.game, end));
+                return Ok(end);
             }
             // All that can be changed during a game.
             session.game.settings.handling = console.settings.handling;
@@ -106,45 +118,74 @@ fn seconds_left(game: &Game) -> u64 {
     left.map_or(LAST_SECONDS, |left| left.min(LAST_SECONDS))
 }
 
-/// The pause menu. Returns `None` if the game goes on.
-fn pause(console: &mut Console, game: &Game) -> io::Result<Option<End>> {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Item {
-        Resume,
-        Settings,
-        Help,
-        Retry,
-        Leave,
-    }
+/// What there is to choose during a pause.
+#[derive(Clone, Copy, PartialEq)]
+enum Item {
+    Resume,
+    Settings,
+    Help,
+    Retry,
+    Leave,
+}
 
-    // Endless has no goal, so one would have to lose on purpose for the result to count.
-    let (leave, leave_label) = match game.mode {
-        GameMode::Endless => (End::Finished, "End Game"),
-        _ => (End::Menu, "Menu"),
-    };
-    // Races are often started over. Other games are too long to lose them to a single letter.
-    let (retry_key, keys) = if game.mode.is_race() {
-        (Some(RETRY_KEY), "R Retry   Esc Resume")
+/// What it means to leave a game: its result counts, or there is none.
+fn end_of(game: &Game) -> End {
+    if can_end_any_time(game.mode) && game.score > 0 {
+        End::Finished
     } else {
-        (None, "Esc Resume")
+        End::Menu
+    }
+}
+
+/// The pause menu. The player may have been asked about one of its items.
+fn pause_menu(game: &Game, asked: Option<Item>) -> Panel<Item> {
+    let leave = match end_of(game) {
+        End::Finished => ["End game", "Really end?"],
+        _ => ["Menu", "Really leave?"],
     };
-    console.audio.play(Sfx::Pause);
-    let menu = Panel::new("PAUSED")
+    let keys = if game.mode.is_race() {
+        "R Retry   Esc Resume"
+    } else {
+        "Esc Resume"
+    };
+    Panel::new("PAUSED")
         .item(Item::Resume, "Resume")
         .item(Item::Settings, "Settings")
         .item(Item::Help, "Help")
-        .item(Item::Retry, "Retry")
-        .item(Item::Leave, leave_label)
-        .menu_keys(keys);
+        .item_or_question(Item::Retry, ["Retry", "Really retry?"], asked)
+        .item_or_question(Item::Leave, leave, asked)
+        .menu_keys(keys)
+}
+
+/// Lets the player choose something from the pause menu. Returns `None` if the game goes on.
+fn pause(console: &mut Console, game: &Game) -> io::Result<Option<End>> {
+    let leave = end_of(game);
+    // Races are often started over. Other games are too long to lose them to a single letter, and after
+    // a while also to a single Enter.
+    let retry_key = game.mode.is_race().then_some(RETRY_KEY);
+    let is_long = !game.mode.is_race() && game.lines >= MANY_LINES;
+    console.audio.play(Sfx::Pause);
     let mut cursor = Item::Resume;
+    let mut asked = None;
     loop {
+        let menu = pause_menu(game, asked);
         let screen = |menu| Screen::Solo(game, SoloState::Paused(menu));
-        let item = match console.ask_on(screen, &menu, &mut cursor)? {
-            (KeyCode::Enter, item) => item,
-            (key, _) if Some(key) == retry_key => Item::Retry,
-            (key, _) if is_menu_key(key) => Item::Resume,
+        let answer = console.poll(screen, &menu, &mut cursor, None)?;
+        // Going to another item is an answer as well.
+        asked = asked.filter(|item| *item == cursor);
+        let item = match answer {
+            Some((KeyCode::Enter, item)) => item,
+            Some((key, _)) if Some(key) == retry_key => Item::Retry,
+            Some((key, _)) if is_menu_key(key) => Item::Resume,
             _ => continue,
         };
+        if is_long && matches!(item, Item::Retry | Item::Leave) && asked.is_none() {
+            console.audio.play(Sfx::MenuSelect);
+            asked = Some(item);
+            // The press that has led to the question is not the answer.
+            console.settle_key(KeyCode::Enter);
+            continue;
+        }
         console.audio.play_all(match item {
             Item::Resume => &[Sfx::Resume],
             Item::Settings | Item::Help | Item::Retry => &[Sfx::MenuSelect],
@@ -162,50 +203,91 @@ fn pause(console: &mut Console, game: &Game) -> io::Result<Option<End>> {
     }
 }
 
-/// The screen after a game. Returns whether to play again.
-fn show_result(
-    console: &mut Console,
-    game: &Game,
+/// What a game has led to.
+struct Outcome<'a> {
+    game: &'a Game,
+    /// Where it is among the best results, if it is one of them.
     placement: Option<Placement>,
-) -> io::Result<bool> {
-    let timed_out = game.time_remaining().is_some_and(|left| left.is_zero());
-    let success = if game.cleared() {
-        Some("CLEAR!")
-    } else if timed_out {
-        Some("TIME'S UP!")
-    } else {
-        // The player may also have chosen to stop.
-        (game.phase != Phase::Over).then_some("GAME ENDED")
-    };
-    console.audio.play(match (&placement, success) {
-        (Some(_), _) => Sfx::NewRecord,
-        (None, Some(_)) => Sfx::Clear,
-        (None, None) => Sfx::GameOver,
-    });
+    /// The best one of all others.
+    best_other: Option<&'a ScoreRecord>,
+}
 
-    let mut page = match success {
-        Some(verdict) => Panel::toned(verdict, Tone::Highlight),
-        None => Panel::toned("GAME OVER", Tone::Alert),
-    };
-    page = match &placement {
-        Some(Placement { rank, .. }) => page.highlight(&format!("NEW RECORD! #{}", rank + 1)),
-        None if !is_ranked(game.mode, &game.settings) => page.muted(text::UNRANKED),
-        None => page.blank(),
-    };
-    if placement.as_ref().is_some_and(|placement| !placement.saved) {
-        page = page.alert("Could not save it");
+impl Outcome<'_> {
+    fn ending(&self) -> Ending {
+        let is_first = self.placement.as_ref().is_some_and(|new| new.rank == 0);
+        let time_left = self.game.time_remaining();
+        let is_time_up = time_left.is_some_and(|left| left.is_zero());
+        // Whoever plays a mode for the first time has nothing to beat.
+        if is_first && self.best_other.is_some() {
+            Ending::Record
+        } else if self.game.phase == Phase::Over && !self.game.cleared() && !is_time_up {
+            Ending::Lost
+        } else {
+            Ending::Done
+        }
     }
-    let page = page
-        .blank()
-        .item(true, "Retry")
-        .beside(false, "Menu")
-        .menu_keys("R Retry   Esc Menu");
-    let rank = placement.map(|placement| placement.rank);
 
+    fn title(&self) -> &'static str {
+        match self.ending() {
+            Ending::Lost => "GAME OVER",
+            Ending::Record => "NEW RECORD!",
+            Ending::Done if self.game.cleared() => "CLEAR!",
+            Ending::Done if self.game.phase == Phase::Over => "TIME'S UP!",
+            // The player has chosen to stop.
+            Ending::Done => "GAME ENDED",
+        }
+    }
+
+    fn sound(&self) -> Sfx {
+        match self.ending() {
+            Ending::Lost => Sfx::GameOver,
+            Ending::Done => Sfx::Clear,
+            Ending::Record => Sfx::NewRecord,
+        }
+    }
+
+    /// Its items stand for whether to play again.
+    fn page(&self) -> Panel<bool> {
+        let mode = self.game.mode;
+        let tone = match self.ending() {
+            Ending::Lost => Tone::Alert,
+            Ending::Done | Ending::Record => Tone::Highlight,
+        };
+        let mut page = Panel::toned(self.title(), tone);
+        let best = self.best_other.map(|best| text::result(best, mode));
+        if !is_ranked(mode, &self.game.settings) {
+            page = page.muted(text::UNRANKED);
+        } else if let Some(best) = best {
+            page = match &self.placement {
+                Some(new) if new.rank == 0 => page.muted(&format!("Was {best}")),
+                Some(new) => {
+                    let page = page.text(&text::place(new.rank));
+                    page.muted(&format!("Best {best}"))
+                }
+                None => page.muted(&format!("Best {best}")),
+            };
+        }
+        if self.placement.as_ref().is_some_and(|new| !new.saved) {
+            page = page.alert("Could not save it");
+        }
+        page.blank()
+            .item(true, "Retry")
+            .beside(false, "Menu")
+            .menu_keys("R Retry   Esc Menu")
+    }
+}
+
+/// The screen after a game. Returns whether to play again.
+fn show_result(console: &mut Console, outcome: &Outcome) -> io::Result<bool> {
+    console.audio.play(outcome.sound());
+    let page = outcome.page();
     let mut cursor = true;
     console.settle();
     loop {
-        let screen = |menu| Screen::Solo(game, SoloState::Over { rank, menu });
+        let screen = |menu| {
+            let ending = outcome.ending();
+            Screen::Solo(outcome.game, SoloState::Over { ending, menu })
+        };
         let again = match console.ask_on(screen, &page, &mut cursor)? {
             (KeyCode::Enter, again) => again,
             (RETRY_KEY, _) => true,
@@ -226,7 +308,25 @@ fn show_result(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::Settings;
+    use crate::game::tests::with_changed;
+    use crate::game::{Setting, Settings};
+    use crate::render::{Sketch, assert_tidy};
+
+    #[test]
+    fn the_pause_menu_has_room_for_every_question() {
+        for (mode, score) in GameMode::ALL
+            .into_iter()
+            .flat_map(|mode| [(mode, 0), (mode, 1)])
+        {
+            let mut game = Game::new(mode, &Settings::default());
+            game.score = score;
+            for asked in [None, Some(Item::Retry), Some(Item::Leave)] {
+                let menu = pause_menu(&game, asked);
+                let cursor = asked.unwrap_or(Item::Settings);
+                assert_tidy(&Screen::Solo(&game, SoloState::Paused(menu.at(cursor))));
+            }
+        }
+    }
 
     #[test]
     fn the_last_seconds_can_be_heard() {
@@ -243,5 +343,89 @@ mod tests {
         // Other modes do not run out of time.
         let game = Game::new(GameMode::Sprint, &Settings::default());
         assert_eq!(seconds_left(&game), LAST_SECONDS);
+    }
+
+    #[test]
+    fn a_result_is_compared_to_all_others() {
+        let mut lost = Game::new(GameMode::Marathon, &Settings::default());
+        lost.phase = Phase::Over;
+        let mut unranked = Game::new(GameMode::Marathon, &with_changed(Setting::Level));
+        unranked.phase = Phase::Over;
+        let ended = Game::new(GameMode::Endless, &Settings::default());
+        let best = ScoreRecord {
+            score: 298_110,
+            lines: 112,
+            level: 12,
+            time: None,
+            date: String::new(),
+        };
+        let place = |rank, saved| Some(Placement { rank, saved });
+        let everything = [
+            "GAME OVER",
+            "GAME ENDED",
+            "NEW RECORD!",
+            "1st place",
+            "2nd place",
+            "Was 298,110",
+            "Best 298,110",
+            "Unranked",
+            "Could not save it",
+        ];
+        for (game, placement, has_others, sound, expected) in [
+            // There is nothing to compare the first result to.
+            (
+                &lost,
+                place(0, true),
+                false,
+                Sfx::GameOver,
+                &["GAME OVER"][..],
+            ),
+            (&ended, place(0, true), false, Sfx::Clear, &["GAME ENDED"]),
+            (
+                &lost,
+                place(0, true),
+                true,
+                Sfx::NewRecord,
+                &["NEW RECORD!", "Was 298,110"],
+            ),
+            (
+                &lost,
+                place(1, true),
+                true,
+                Sfx::GameOver,
+                &["GAME OVER", "2nd place", "Best 298,110"],
+            ),
+            (
+                &lost,
+                None,
+                true,
+                Sfx::GameOver,
+                &["GAME OVER", "Best 298,110"],
+            ),
+            (
+                &unranked,
+                None,
+                true,
+                Sfx::GameOver,
+                &["GAME OVER", "Unranked"],
+            ),
+            (
+                &ended,
+                place(0, false),
+                true,
+                Sfx::NewRecord,
+                &["NEW RECORD!", "Was 298,110", "Could not save it"],
+            ),
+        ] {
+            let outcome = Outcome {
+                game,
+                placement,
+                best_other: has_others.then_some(&best),
+            };
+            assert_eq!(outcome.sound(), sound, "{expected:?}");
+            let sketch = Sketch::of(&Screen::Panel(outcome.page().at(true)), (100, 40));
+            let texts = everything.into_iter().filter(|text| sketch.shows(text));
+            assert_eq!(texts.collect::<Vec<_>>(), expected);
+        }
     }
 }

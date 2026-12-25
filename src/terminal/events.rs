@@ -14,7 +14,11 @@ use crossterm::event::{self, Event};
 /// How many events may wait to be handled. More than that wait in the terminal.
 const CAPACITY: usize = 64;
 
-pub struct Events(Receiver<io::Result<Event>>);
+pub struct Events {
+    receiver: Receiver<io::Result<Event>>,
+    /// The next one, if somebody has looked whether there is one.
+    waiting: Option<io::Result<Event>>,
+}
 
 impl Events {
     /// The first event is made up. Once it is there, no change of the window size goes unnoticed any
@@ -31,12 +35,26 @@ impl Events {
                 event = event::read();
             }
         });
-        Self(receiver)
+        Self {
+            receiver,
+            waiting: None,
+        }
+    }
+
+    /// Whether the next one is there already.
+    pub fn has_more(&mut self) -> bool {
+        if self.waiting.is_none() {
+            self.waiting = self.receiver.try_recv().ok();
+        }
+        self.waiting.is_some()
     }
 
     /// Waits for the next event, but not longer than `timeout`.
-    pub fn next(&self, timeout: Duration) -> io::Result<Option<Event>> {
-        match self.0.recv_timeout(timeout) {
+    pub fn next(&mut self, timeout: Duration) -> io::Result<Option<Event>> {
+        if let Some(event) = self.waiting.take() {
+            return event.map(Some);
+        }
+        match self.receiver.recv_timeout(timeout) {
             Ok(event) => event.map(Some),
             Err(RecvTimeoutError::Timeout) => Ok(None),
             Err(RecvTimeoutError::Disconnected) => Err(io::ErrorKind::BrokenPipe.into()),

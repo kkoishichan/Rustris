@@ -59,17 +59,12 @@ impl Game {
         }
     }
 
-    /// Puts a new piece at the top. If there is no room for it, the game is over, or the stack has to
-    /// go.
-    pub(super) fn spawn(&mut self, kind: usize, events: &mut Vec<Event>) {
+    /// Puts a new piece at the top. If there is no room for it, the game is over.
+    pub(super) fn spawn(&mut self, kind: usize) {
         self.current = Piece::new(kind);
         if !self.board.fits(&self.current) {
             // The stack has reached the top of the visible field, but there is space above it.
             self.current.row -= 1;
-        }
-        if !self.board.fits(&self.current) && !self.mode.can_be_lost() {
-            self.empty_board(events);
-            self.current = Piece::new(kind);
         }
         self.phase = if self.board.fits(&self.current) {
             Phase::Falling
@@ -83,10 +78,18 @@ impl Game {
         self.notice_landing();
     }
 
-    pub(super) fn spawn_next(&mut self, events: &mut Vec<Event>) {
+    pub(super) fn spawn_next(&mut self) {
         let kind = self.take_next();
         self.hold_used = false;
-        self.spawn(kind, events);
+        self.spawn(kind);
+    }
+
+    /// Goes on with an empty board if there was no room for the piece, unless the game can be lost.
+    pub(super) fn make_room(&mut self, events: &mut Vec<Event>) {
+        if self.phase == Phase::Over && !self.mode.can_be_lost() {
+            self.empty_board(events);
+            self.spawn(self.current.kind);
+        }
     }
 
     /// Takes everything off the board.
@@ -105,7 +108,8 @@ impl Game {
             None => self.take_next(),
         };
         self.hold_used = true;
-        self.spawn(kind, events);
+        self.spawn(kind);
+        self.make_room(events);
         true
     }
 

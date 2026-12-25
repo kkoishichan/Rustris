@@ -5,8 +5,12 @@ use crate::game::{GameMode, KIND_COUNT};
 
 /// All text that matters.
 pub const PAPER: Rgb = Rgb::hex(0xfff1d6);
+/// What the player should look at, and good news.
+pub const ACCENT: Rgb = Rgb::hex(0xffe45c);
 /// Garbage on its way, danger and defeat.
 pub const ALERT: Rgb = Rgb::hex(0xff5a45);
+/// Behind such text if the player is asked something.
+pub const EMBERS: Rgb = Rgb::hex(0x3d0f14);
 /// What grows on a tree, and what is left of a stack that had to go.
 pub const BLOSSOM: Rgb = Rgb::hex(0xffb3c8);
 /// Garbage, and pieces that cannot be used.
@@ -22,7 +26,7 @@ const PIECES: [Rgb; KIND_COUNT] = [
     Rgb::hex(0xff8a26),
     Rgb::hex(0x3d7dff),
 ];
-/// The same as a rainbow: for the title, and for new records. Nowhere else.
+/// The same as a rainbow: for the title, and nowhere else.
 pub const RAINBOW: [Rgb; KIND_COUNT] = [
     PIECES[4], PIECES[5], PIECES[1], PIECES[3], PIECES[0], PIECES[6], PIECES[2],
 ];
@@ -31,10 +35,11 @@ pub fn piece_color(kind: usize) -> Rgb {
     PIECES.get(kind).copied().unwrap_or(STONE)
 }
 
-/// How well a ghost has to stand out from the board.
-const GHOST_CONTRAST: f32 = 2.4;
+/// How solid the place looks where a piece is going to land: 0 would be nothing but the well, and 1 a
+/// real block.
+pub const GHOST_DENSITY: f32 = 0.55;
 
-/// What a place looks like: five colours. Everything else is mixed from them.
+/// What a place looks like: a few colours. Everything else is mixed from them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     /// The sun, and everything that stands in its light.
@@ -105,77 +110,15 @@ impl Look {
         HOURS[level.saturating_sub(1) as usize % HOURS.len()]
     }
 
-    /// The same with less light, down to none at all (1).
-    pub fn dimmed(self, part: f32) -> Self {
-        let dim = |color: Rgb| color.mix(self.ink, part);
-        Self {
-            sun: self.sun.mix(self.ink, 0.35 * part),
-            glow: dim(self.glow),
-            night: dim(self.night),
-            land: dim(self.land),
-            ink: self.ink,
-        }
-    }
-
-    /// The columns of a board take turns, so that one can aim.
-    pub fn wells(&self) -> [Rgb; 2] {
-        [self.ink, self.ink.mix(self.land, 0.28)]
-    }
-
-    pub fn wall(&self) -> Rgb {
-        self.ink.mix(self.land, 0.95)
-    }
-
     /// Edges in the light of the sun.
     pub fn rim(&self) -> Rgb {
-        self.glow.mix(self.sun, 0.45)
-    }
-
-    /// Text of minor importance.
-    pub fn faint(&self) -> Rgb {
-        PAPER.mix(self.night.mix(self.land, 0.5), 0.36)
-    }
-
-    /// Large words that are not selected.
-    pub fn quiet(&self) -> Rgb {
-        PAPER.mix(self.night.mix(self.land, 0.5), 0.66)
-    }
-
-    /// Where a piece is going to land. A fixed share of its colour would not be enough: red and purple
-    /// are dark themselves and would vanish in a bright night.
-    pub fn ghost(&self, piece: Rgb) -> Rgb {
-        let shares = (15..20).map(|part| part as f32 / 20.0);
-        let mut shades = shares.map(|share| self.ink.mix(piece, share));
-        let is_visible = |shade: &Rgb| shade.contrast(self.wells()[1]) >= GHOST_CONTRAST;
-        shades.find(is_visible).unwrap_or(piece)
+        self.sun.mix(PAPER, 0.3)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn all_looks() -> impl Iterator<Item = Look> {
-        HOURS.into_iter().chain([DESERT, SEA, SPACE, GARDEN, CITY])
-    }
-
-    #[test]
-    fn everything_can_be_made_out_at_every_hour() {
-        for look in all_looks() {
-            for well in look.wells() {
-                for piece in PIECES {
-                    let ghost = look.ghost(piece);
-                    for color in [piece, ghost] {
-                        assert!(color.contrast(well) >= GHOST_CONTRAST, "{color:?} {look:?}");
-                    }
-                }
-            }
-            for text in [PAPER, look.faint(), look.sun] {
-                assert!(text.contrast(look.ink) >= 4.5, "{text:?} {look:?}");
-            }
-            assert!(ALERT.contrast(look.ink) >= 4.5, "{look:?}");
-        }
-    }
 
     #[test]
     fn every_level_has_its_hour() {

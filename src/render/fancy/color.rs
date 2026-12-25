@@ -18,7 +18,9 @@ impl Rgb {
         let mut mixed = self.0;
         for (from, to) in mixed.iter_mut().zip(other.0) {
             let (start, end) = (f32::from(*from), f32::from(to));
-            *from = (start + (end - start) * part.clamp(0.0, 1.0)).round() as u8;
+            // `round` would be a call of a function on most computers, for every channel of every
+            // pixel.
+            *from = (start + (end - start) * part.clamp(0.0, 1.0) + 0.5) as u8;
         }
         Self(mixed)
     }
@@ -30,6 +32,7 @@ impl Rgb {
     }
 
     /// How well it stands out from another colour: from 1 to 21, as WCAG measures it.
+    #[cfg(test)]
     pub fn contrast(self, other: Self) -> f32 {
         let luminance = |Self(channels): Self| {
             let [r, g, b] = channels.map(|value| {

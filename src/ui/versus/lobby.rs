@@ -24,9 +24,8 @@ pub fn host(console: &mut Console, address: &mut Address) -> io::Result<Exit> {
     // Versus is always played by the default rules.
     let rules = Settings::default();
     loop {
-        let port = match prompt::port(console, HOST_TITLE, address)? {
-            Ok(port) => port,
-            Err(exit) => return Ok(exit),
+        let Some(port) = prompt::port(console, HOST_TITLE, address)? else {
+            return Ok(Exit::VersusMenu);
         };
         let listener = match Listener::bind(port) {
             Ok(listener) => listener,
@@ -53,11 +52,9 @@ fn wait_for_client(
     port: u16,
     settings: Settings,
 ) -> io::Result<Option<Connection>> {
-    let ip = net::local_ip().map_or("unknown".to_string(), |ip| ip.to_string());
+    let ip = net::local_ip().map_or("No network".to_string(), |ip| ip.to_string());
     let mut error = String::new();
-    // There is nothing to select. Otherwise Enter, pressed once too often on the page before, would
-    // end the wait.
-    let page = Panel::new("");
+    let page = Panel::new(HOST_TITLE).keys("Esc Back");
     // Those that have connected but not introduced themselves yet, and since when. One that stays
     // silent must not keep the others waiting.
     let mut guests: VecDeque<(Handshake, Instant)> = VecDeque::new();
@@ -81,12 +78,16 @@ fn wait_for_client(
                 Err(e) => error = text::net_error(e),
             }
         }
-        let screen = |_| {
-            Screen::Lobby(Lobby {
-                ip: &ip,
-                port,
-                error: &error,
-            })
+        let screen = |menu| {
+            let error = &error;
+            Screen::Lobby(
+                Lobby {
+                    ip: &ip,
+                    port,
+                    error,
+                },
+                menu,
+            )
         };
         let answer = console.poll(screen, &page, &mut (), CALM_POLL_INTERVAL)?;
         if let Some((KeyCode::Esc, ())) = answer {
@@ -98,9 +99,8 @@ fn wait_for_client(
 
 pub fn join(console: &mut Console, address: &mut Address) -> io::Result<Exit> {
     loop {
-        let addr = match prompt::socket(console, JOIN_TITLE, address)? {
-            Ok(addr) => addr,
-            Err(exit) => return Ok(exit),
+        let Some(addr) = prompt::socket(console, JOIN_TITLE, address)? else {
+            return Ok(Exit::VersusMenu);
         };
         // Otherwise the address may need a correction.
         if let Some((conn, rules)) = find_host(console, addr)? {
@@ -118,15 +118,13 @@ fn find_host(
     loop {
         match connect(console, addr) {
             Ok(host) => return Ok(Some(host)),
-            Err(Failure::Cancelled) => return Ok(None),
+            Err(Failure::Cancelled) => {
+                console.audio.play(Sfx::MenuBack);
+                return Ok(None);
+            }
             Err(Failure::Terminal(e)) => return Err(e),
             Err(Failure::Peer(e)) => {
-                let page = message(JOIN_TITLE, &["Cannot join"], Some(e));
-                let page = with_address(page, addr)
-                    .blank()
-                    .item(true, "Retry")
-                    .beside(false, "Back")
-                    .menu_keys("Esc Back");
+                let page = failed(addr, e);
                 if !console.choose(Screen::Panel, &page, &mut true, false)? {
                     console.audio.play(Sfx::MenuBack);
                     return Ok(None);
@@ -135,6 +133,16 @@ fn find_host(
             }
         }
     }
+}
+
+/// Its items stand for whether to try again.
+fn failed(addr: SocketAddr, error: NetError) -> Panel<bool> {
+    let page = message(JOIN_TITLE, &["Cannot join"], Some(error));
+    with_address(page, addr)
+        .blank()
+        .item(true, "Retry")
+        .beside(false, "Back")
+        .menu_keys("Esc Back")
 }
 
 fn connect(console: &mut Console, addr: SocketAddr) -> Result<(Connection, Settings), Failure> {
@@ -164,4 +172,29 @@ fn with_address<T: Copy + PartialEq>(page: Panel<T>, addr: SocketAddr) -> Panel<
     page.blank()
         .pair("IP", &addr.ip().to_string())
         .pair("Port", &addr.port().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::ErrorKind;
+
+    use super::*;
+    use crate::render::assert_tidy;
+
+    #[test]
+    fn every_error_has_room_beside_the_address() {
+        let addr = ([255, 255, 255, 255], 65535).into();
+        for error in [
+            NetError::Disconnected,
+            NetError::Unresponsive,
+            NetError::InvalidMessage,
+            NetError::Outdated,
+            NetError::PeerOutdated,
+            NetError::Io(ErrorKind::ConnectionRefused),
+            NetError::Io(ErrorKind::HostUnreachable),
+            NetError::Io(ErrorKind::PermissionDenied),
+        ] {
+            assert_tidy(&Screen::Panel(failed(addr, error).at(true)));
+        }
+    }
 }

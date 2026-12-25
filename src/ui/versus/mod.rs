@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::KeyCode;
 
-pub use prompt::Address;
+use prompt::Address;
 
 use super::console::Console;
 use crate::audio::Sfx;
@@ -29,33 +29,43 @@ enum Exit {
     MainMenu,
 }
 
-/// `address` is what the player has entered so far.
-pub fn run(console: &mut Console, address: &mut Address) -> io::Result<()> {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Item {
-        Host,
-        Join,
-        Back,
-    }
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Item {
+    #[default]
+    Host,
+    Join,
+    Back,
+}
 
-    let mut cursor = Item::Host;
+/// What the player has chosen and entered so far. It is offered again the next time.
+#[derive(Default)]
+pub struct Choices {
+    item: Item,
+    address: Address,
+}
+
+fn menu(cursor: Item) -> Panel<Item> {
+    let about = match cursor {
+        Item::Host => "Wait for a player",
+        Item::Join => "Enter the address of a host",
+        Item::Back => "",
+    };
+    Panel::new("VERSUS")
+        .item(Item::Host, "Host")
+        .item(Item::Join, "Join")
+        .item(Item::Back, "Back")
+        .blank()
+        .muted(about)
+        .menu_keys("Esc Back")
+}
+
+pub fn run(console: &mut Console, choices: &mut Choices) -> io::Result<()> {
+    let mut cursor = choices.item;
     loop {
         console.audio.play_from_afar(GameMode::Versus);
-        let about = match cursor {
-            Item::Host => "Wait for a player",
-            Item::Join => "Go to a host",
-            Item::Back => "",
-        };
-        let menu = Panel::new("VERSUS")
-            .item(Item::Host, "Host")
-            .beside(Item::Join, "Join")
-            .blank()
-            .text(about)
-            .blank()
-            .item(Item::Back, "Back")
-            .menu_keys("Esc Back");
+        let menu = menu(cursor);
         // Moving the cursor changes the explanation, so `choose` would not do.
-        let item = match console.poll(Screen::Versus, &menu, &mut cursor, None)? {
+        let item = match console.poll(Screen::Panel, &menu, &mut cursor, None)? {
             Some((KeyCode::Enter, item)) => item,
             Some((KeyCode::Esc, _)) => Item::Back,
             _ => continue,
@@ -65,6 +75,8 @@ pub fn run(console: &mut Console, address: &mut Address) -> io::Result<()> {
             return Ok(());
         }
         console.audio.play(Sfx::MenuSelect);
+        choices.item = item;
+        let address = &mut choices.address;
         let exit = match item {
             Item::Host => lobby::host(console, address)?,
             _ => lobby::join(console, address)?,
@@ -96,7 +108,8 @@ impl From<NetError> for Failure {
     }
 }
 
-/// Shows a screen until `attempt` returns something, `timeout` has passed or the player presses Esc.
+/// Shows a screen until `attempt` returns something, `timeout` has passed or the player presses Esc,
+/// which is not heard yet.
 fn wait_for<T>(
     console: &mut Console,
     screen: &Screen,
@@ -104,13 +117,12 @@ fn wait_for<T>(
     mut attempt: impl FnMut() -> Result<Option<T>, NetError>,
 ) -> Result<T, Failure> {
     let start = Instant::now();
+    console.show(screen)?;
     loop {
-        // What fits onto the screen can change with every turn, because the window can.
-        console.show(screen)?;
+        console.refresh(screen)?;
         // This comes first, or a peer that never stops talking could lock the player in.
         if let Some(key) = console.terminal.poll_key(POLL_INTERVAL)? {
-            if key.code == KeyCode::Esc {
-                console.audio.play(Sfx::MenuBack);
+            if key.code == KeyCode::Esc && console.is_meant(key) {
                 return Err(Failure::Cancelled);
             }
         }
@@ -136,5 +148,18 @@ fn message<T: Copy + PartialEq>(
     match error {
         Some(error) => panel.blank().alert(&text::net_error(error)),
         None => panel,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::assert_tidy;
+
+    #[test]
+    fn the_menu_has_room_for_every_explanation() {
+        for cursor in [Item::Host, Item::Join, Item::Back] {
+            assert_tidy(&Screen::Panel(menu(cursor).at(cursor)));
+        }
     }
 }

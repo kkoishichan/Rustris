@@ -31,6 +31,14 @@ pub(crate) fn clear_first_line(game: &mut Game) -> Duration {
     now
 }
 
+/// A game in which this has just happened.
+pub(crate) fn after(mode: GameMode, action: ClearAction) -> Game {
+    let mut game = Game::new(mode, &Settings::default());
+    game.score = action.points;
+    game.history.action = Some((action, Duration::ZERO));
+    game
+}
+
 /// Drops pieces until the board has been emptied for the first time. Returns the game time at which
 /// that has just happened.
 pub(crate) fn fill_to_the_top(game: &mut Game) -> Duration {
@@ -122,7 +130,7 @@ impl Run {
 
     /// Puts a piece of the given kind into play.
     fn give(&mut self, kind: usize) {
-        self.game.spawn(kind, &mut Vec::new());
+        self.game.spawn(kind);
     }
 
     /// Lowers the piece in play to the ground without locking it.
@@ -477,15 +485,25 @@ fn no_room_but_for_an_o() -> Run {
 
 #[test]
 fn the_held_piece_can_save_the_game() {
-    let mut run = no_room_but_for_an_o();
-    run.game.hold = Some(KIND_O);
-    run.game.next_queue[0] = KIND_T;
-    run.give(KIND_O);
-    run.drop();
-    run.tap(Action::Hold);
-    run.wait(ENTRY_MS);
-    assert_eq!(run.game.phase, Phase::Falling);
-    assert_eq!(run.game.current.kind, KIND_O);
+    for mode in [GameMode::Marathon, GameMode::Zen] {
+        for (held, fits) in [(KIND_O, true), (KIND_I, false)] {
+            let mut run = no_room_but_for_an_o();
+            run.game.mode = mode;
+            run.game.hold = Some(held);
+            run.game.next_queue[0] = KIND_T;
+            run.give(KIND_O);
+            run.drop();
+            run.tap(Action::Hold);
+            let events = run.wait(ENTRY_MS);
+            assert_eq!(run.game.current.kind, held);
+            assert_eq!(run.game.hold, Some(KIND_T));
+            let goes_on = fits || mode == GameMode::Zen;
+            assert_eq!(run.game.phase == Phase::Falling, goes_on, "{mode:?}");
+            // The stack only has to go if there is no other way.
+            let emptied = events.iter().filter(|event| **event == Event::Emptied);
+            assert_eq!(emptied.count(), usize::from(goes_on && !fits), "{mode:?}");
+        }
+    }
 }
 
 #[test]
@@ -1346,12 +1364,12 @@ fn recorded(mode: GameMode, settings: &Settings) -> Vec<(BoardSnapshot, u32, Opt
 /// Otherwise a game could be anything but standard, and still count for the leaderboard.
 #[test]
 fn settings_only_have_an_effect_on_the_modes_that_offer_them() {
-    let modes = GameMode::ALL.map(|mode| (mode, Setting::for_mode(mode)));
+    let modes = GameMode::ALL.map(|mode| (mode, Setting::for_mode(mode).concat()));
     let solo = modes.iter().filter(|(mode, _)| *mode != GameMode::Versus);
     let everywhere = |setting| solo.clone().all(|(_, offered)| offered.contains(setting));
     for (mode, offered) in solo.clone() {
         let standard = recorded(*mode, &Settings::default());
-        for setting in solo.clone().flat_map(|(_, offered)| *offered) {
+        for setting in solo.clone().flat_map(|(_, offered)| offered) {
             if !everywhere(setting) {
                 let has_effect = recorded(*mode, &with_changed(*setting)) != standard;
                 assert_eq!(

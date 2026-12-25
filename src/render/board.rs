@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::game::{BOARD_WIDTH, BUFFER_HEIGHT, EMPTY, GARBAGE_CELL, PIECE_STATES, VISIBLE_HEIGHT};
-use crate::game::{BoardSnapshot, Game, Phase, Settings};
+use crate::game::{BoardSnapshot, DANGER_ROWS, Game, Phase, Settings};
 
 /// What a cell shows. An opponent may send kinds of pieces that do not exist.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -25,18 +25,26 @@ pub enum Cell {
 /// How long the last stack can be seen after the board was emptied. The game does not wait for that.
 const FADE_TIME: Duration = Duration::from_millis(600);
 
-/// The visible part of a board with everything on it.
+/// What there is to see of a board.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Field(pub [[Cell; BOARD_WIDTH]; VISIBLE_HEIGHT]);
+pub struct Field {
+    /// The visible rows with everything in them.
+    pub rows: [[Cell; BOARD_WIDTH]; VISIBLE_HEIGHT],
+    /// The row above them, where nothing but the falling piece is shown on its way into the board.
+    pub entry: [Cell; BOARD_WIDTH],
+}
 
 impl Field {
-    pub const EMPTY: Self = Self([[Cell::Empty; BOARD_WIDTH]; VISIBLE_HEIGHT]);
+    pub const EMPTY: Self = Self {
+        rows: [[Cell::Empty; BOARD_WIDTH]; VISIBLE_HEIGHT],
+        entry: [Cell::Empty; BOARD_WIDTH],
+    };
 
     /// A board as either player sees it. Snapshots come from the opponent, so nothing in them is
     /// taken for granted.
     pub fn new(snapshot: &BoardSnapshot) -> Self {
         let mut field = Self::EMPTY;
-        for (cell, &id) in field.0.iter_mut().flatten().zip(&snapshot.board) {
+        for (cell, &id) in field.rows.iter_mut().flatten().zip(&snapshot.board) {
             *cell = match id {
                 EMPTY => Cell::Empty,
                 GARBAGE_CELL => Cell::Garbage,
@@ -58,7 +66,7 @@ impl Field {
             field.add_ghost(snapshot.ghost_cells(), snapshot.current_kind);
         }
         let is_solid = |cell: &Cell| matches!(cell, Cell::Block(_) | Cell::Garbage);
-        for row in &mut field.0 {
+        for row in &mut field.rows {
             if row.iter().all(is_solid) {
                 // Nobody has told since when.
                 *row = [Cell::Full(0.0); BOARD_WIDTH];
@@ -75,11 +83,11 @@ impl Field {
         }
         if let Some((rows, progress)) = game.clearing() {
             for row in rows.iter().filter_map(|row| row.checked_sub(BUFFER_HEIGHT)) {
-                field.0[row] = [Cell::Full(progress); BOARD_WIDTH];
+                field.rows[row] = [Cell::Full(progress); BOARD_WIDTH];
             }
         }
         if let Some((stack, progress)) = fading_stack(game) {
-            for (cell, &id) in field.0.iter_mut().flatten().zip(stack.iter().flatten()) {
+            for (cell, &id) in field.rows.iter_mut().flatten().zip(stack.iter().flatten()) {
                 if *cell == Cell::Empty && id != EMPTY {
                     *cell = Cell::Fading(usize::from(id) - 1, progress);
                 }
@@ -89,16 +97,25 @@ impl Field {
     }
 
     fn add_ghost(&mut self, positions: impl IntoIterator<Item = (i32, i32)>, kind: usize) {
-        for position in positions {
+        for position in positions.into_iter().filter(|(row, _)| *row >= 0) {
             if let Some(cell @ Cell::Empty) = self.cell_mut(position) {
                 *cell = Cell::Ghost(kind);
             }
         }
     }
 
-    /// The cell at (row, column), if it is in the visible field.
+    /// Whether the stack is so high that the game may be over soon.
+    pub fn is_in_danger(&self) -> bool {
+        let is_solid = |cell: &Cell| matches!(cell, Cell::Block(_) | Cell::Garbage);
+        self.rows[..DANGER_ROWS].iter().flatten().any(is_solid)
+    }
+
+    /// The cell at (row, column), if it can be seen.
     pub fn cell_mut(&mut self, (row, col): (i32, i32)) -> Option<&mut Cell> {
-        let row = self.0.get_mut(usize::try_from(row).ok()?)?;
+        let row = match row {
+            -1 => &mut self.entry,
+            _ => self.rows.get_mut(usize::try_from(row).ok()?)?,
+        };
         row.get_mut(usize::try_from(col).ok()?)
     }
 }
@@ -158,7 +175,7 @@ mod tests {
         let mut snapshot = Game::new(GameMode::Versus, &Settings::default()).snapshot();
         snapshot.board[..4].copy_from_slice(&[EMPTY, 1, 7, GARBAGE_CELL]);
         (snapshot.current_kind, snapshot.current_cells) = (2, vec![(3, 4)]);
-        let Field(cells) = Field::new(&snapshot);
+        let cells = Field::new(&snapshot).rows;
         let expected = [Cell::Empty, Cell::Block(0), Cell::Block(6), Cell::Garbage];
         assert_eq!(cells[0][..4], expected);
         assert_eq!(cells[3][4], Cell::Falling(2));
@@ -172,11 +189,49 @@ mod tests {
         game.current.row = BUFFER_HEIGHT as i32 + 16;
         let mut expected = [Cell::Falling(0); 5];
         expected[4] = Cell::Ghost(0);
-        for Field(cells) in [
+        for field in [
             Field::of_player(&game),
             Field::of_opponent(&game.snapshot(), &game.settings),
         ] {
-            assert_eq!(cells.map(|row| row[5])[15..], expected);
+            assert_eq!(field.rows.map(|row| row[5])[15..], expected);
+        }
+    }
+
+    #[test]
+    fn the_ghost_piece_can_be_switched_off() {
+        let settings = Settings {
+            ghost: false,
+            ..Settings::default()
+        };
+        let game = Game::new(GameMode::Versus, &settings);
+        for field in [
+            Field::of_player(&game),
+            Field::of_opponent(&game.snapshot(), &settings),
+        ] {
+            let mut cells = field.rows.iter().flatten();
+            assert!(!cells.any(|cell| matches!(cell, Cell::Ghost(_))));
+        }
+    }
+
+    /// A game is over when a piece has no room. Nobody should have to guess where it is.
+    #[test]
+    fn pieces_can_be_seen_above_the_open_top() {
+        let mut game = Game::new(GameMode::Versus, &Settings::default());
+        // An O of which one half is in the board, on a stack that ends right below it.
+        (game.current.kind, game.current.rotation) = (1, 0);
+        game.current.row += -1 - game.current.visible_cells().map(|(row, _)| row)[0];
+        let snapshot = game.snapshot();
+        assert!(snapshot.current_cells.iter().any(|(row, _)| *row == -1));
+        for field in [
+            Field::of_player(&game),
+            Field::of_opponent(&snapshot, &game.settings),
+        ] {
+            for row in [field.entry, field.rows[0]] {
+                let blocks = row.iter().filter(|cell| **cell == Cell::Falling(1));
+                assert_eq!(blocks.count(), 2);
+            }
+            // Its ghost is not there, even if it has nowhere to go.
+            assert!(!field.entry.contains(&Cell::Ghost(1)));
         }
     }
 
@@ -184,7 +239,7 @@ mod tests {
     fn full_lines_stand_out_before_they_go() {
         let mut game = Game::new(GameMode::Marathon, &Settings::default());
         let mut now = clear_first_line(&mut game);
-        let bottom = |game: &Game| Field::of_player(game).0[VISIBLE_HEIGHT - 1];
+        let bottom = |game: &Game| Field::of_player(game).rows[VISIBLE_HEIGHT - 1];
         let as_opponent = Field::of_opponent(&game.snapshot(), &game.settings);
         assert_eq!(as_opponent, Field::of_player(&game));
         for progress in [0.0, 0.5] {
@@ -208,12 +263,9 @@ mod tests {
         let mut now = fill_to_the_top(&mut game) + Duration::from_millis(150);
         game.update(now);
         let count = |game: &Game, is_wanted: fn(&Cell) -> bool| {
-            let Field(cells) = Field::of_player(game);
-            cells
-                .iter()
-                .flatten()
-                .filter(|cell| is_wanted(cell))
-                .count()
+            let field = Field::of_player(game);
+            let cells = field.rows.iter().flatten();
+            cells.filter(|cell| is_wanted(cell)).count()
         };
         let is_fading = |cell: &Cell| matches!(cell, Cell::Fading(..));
         let is_ghost = |cell: &Cell| matches!(cell, Cell::Ghost(_));

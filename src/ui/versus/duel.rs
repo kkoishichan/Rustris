@@ -44,7 +44,10 @@ pub fn run(
     drop(conn);
     match result {
         Ok(()) => Ok(Exit::MainMenu),
-        Err(Failure::Cancelled) => Ok(Exit::VersusMenu),
+        Err(Failure::Cancelled) => {
+            console.audio.play(Sfx::MenuBack);
+            Ok(Exit::VersusMenu)
+        }
         Err(Failure::Peer(e)) => {
             console.settle();
             console.read(message("VERSUS", &["Match cancelled"], Some(e)))?;
@@ -89,14 +92,15 @@ fn count_down(
     // The host sets the pace. It follows its own messages like the client does.
     let mut steps = (1..=COUNTDOWN_START).rev().map(NetMessage::Countdown);
     let mut next_step = Instant::now();
+    let mut is_leaving = false;
     loop {
         let duel = Duel {
             game,
             opponent: opponent.as_ref(),
             wins,
         };
-        let screen = Screen::Duel(&duel, DuelState::Countdown(count));
-        let message = wait_for(console, &screen, COUNTDOWN_TIMEOUT, || {
+        let screen = Screen::Duel(&duel, DuelState::Countdown { count, is_leaving });
+        let answer = wait_for(console, &screen, COUNTDOWN_TIMEOUT, || {
             if is_host && Instant::now() >= next_step {
                 next_step = Instant::now() + COUNTDOWN_STEP;
                 let step = steps.next().unwrap_or(NetMessage::GameStart);
@@ -106,7 +110,17 @@ fn count_down(
             // This also notices if the other side leaves.
             let message = conn.try_recv()?;
             Ok(message.filter(|m| !is_host || matches!(m, NetMessage::BoardState(_))))
-        })?;
+        });
+        let message = match answer {
+            // The match would be over for both players, and one of them may only have wanted a pause.
+            Err(Failure::Cancelled) if !is_leaving => {
+                console.audio.play(Sfx::MenuSelect);
+                is_leaving = true;
+                console.settle_key(KeyCode::Esc);
+                continue;
+            }
+            answer => answer?,
+        };
         match message {
             NetMessage::Countdown(step) => {
                 count = Some(step);
@@ -139,8 +153,8 @@ fn play(
     let mut opponent = count_down(console, conn, is_host, &game, wins)?;
     let mut session = Session::start(game);
     let mut board_sync = BoardSync::new();
-    // The cursor while the options menu is open. The match goes on meanwhile.
-    let mut options: Option<OptionsItem> = None;
+    // While this menu is open, the match goes on.
+    let mut options: Option<Options> = None;
     let mut last_heard = Instant::now();
     let keys = key_hints(settings, "Options");
     // Whether there is anything that the player has not seen yet.
@@ -177,15 +191,20 @@ fn play(
         let Some(idle) = session.idle_time() else {
             break false;
         };
-        let timeout = idle.min(POLL_INTERVAL);
+        // The menu gets painted again each time.
+        let interval = match options {
+            Some(_) => CALM_POLL_INTERVAL,
+            None => POLL_INTERVAL,
+        };
+        let timeout = idle.min(interval);
 
         let duel = Duel {
             game: &session.game,
             opponent: opponent.as_ref(),
             wins,
         };
-        if let Some(cursor) = &mut options {
-            match ask_options(console, &duel, cursor, timeout)? {
+        if let Some(open) = &mut options {
+            match open.ask(console, &duel, timeout)? {
                 Some(true) => break false,
                 Some(false) => options = None,
                 None => {}
@@ -193,16 +212,18 @@ fn play(
             has_news = true;
             continue;
         }
-        // A landscape is too much work to paint it again each time.
-        if has_news || console.terminal.is_due() {
-            console.show(&Screen::Duel(&duel, DuelState::Playing { keys: &keys }))?;
+        let screen = Screen::Duel(&duel, DuelState::Playing { keys: &keys });
+        if has_news {
+            console.show(&screen)?;
+        } else {
+            console.refresh(&screen)?;
         }
         let key = console.terminal.poll_key(timeout)?;
         has_news = key.is_some();
         match key {
             Some(key) if is_menu_key(key.code) && !key.repeated => {
                 console.audio.play(Sfx::Pause);
-                options = Some(OptionsItem::Continue);
+                options = Some(Options::default());
             }
             Some(key) => {
                 send_attacks(session.press(key, console), conn);
@@ -264,47 +285,72 @@ impl BoardSync {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 enum OptionsItem {
-    Continue,
+    #[default]
+    Resume,
     Forfeit,
     Sound(Channel),
 }
 
-fn options_menu(audio: &Audio) -> Panel<OptionsItem> {
-    let menu = Panel::new("")
-        .muted("Game goes on!")
-        .blank()
-        .item(OptionsItem::Continue, "Continue")
-        .item(OptionsItem::Forfeit, "Forfeit")
-        .blank();
-    add_sound_switches(menu, audio, OptionsItem::Sound).menu_keys("Esc Continue")
+/// The menu during a match.
+#[derive(Default)]
+struct Options {
+    cursor: OptionsItem,
+    /// The item that the player has been asked about.
+    asked: Option<OptionsItem>,
 }
 
-/// Shows the options menu and waits up to `timeout` for a key. Returns whether to give up once the
-/// player has decided.
-fn ask_options(
-    console: &mut Console,
-    duel: &Duel,
-    cursor: &mut OptionsItem,
-    timeout: Duration,
-) -> io::Result<Option<bool>> {
-    let menu = options_menu(&console.audio);
-    let screen = |menu| Screen::Duel(duel, DuelState::Menu(menu));
-    match console.poll(screen, &menu, cursor, timeout)? {
-        Some((KeyCode::Enter, OptionsItem::Forfeit)) => return Ok(Some(true)),
-        Some((key, item))
-            if is_menu_key(key) || (key, item) == (KeyCode::Enter, OptionsItem::Continue) =>
-        {
-            console.audio.play(Sfx::Resume);
-            return Ok(Some(false));
-        }
-        Some((KeyCode::Enter | KeyCode::Left | KeyCode::Right, OptionsItem::Sound(channel))) => {
-            console.audio.toggle(channel);
-        }
-        _ => {}
+impl Options {
+    fn menu(&self, audio: &Audio) -> Panel<OptionsItem> {
+        let labels = ["Forfeit", "Really forfeit?"];
+        let menu = Panel::new("OPTIONS")
+            .muted("Match goes on")
+            .blank()
+            .item(OptionsItem::Resume, "Resume")
+            .item_or_question(OptionsItem::Forfeit, labels, self.asked)
+            .blank();
+        add_sound_switches(menu, audio, OptionsItem::Sound).menu_keys("Esc Resume")
     }
-    Ok(None)
+
+    /// Shows the menu and waits up to `timeout` for a key. Returns whether to give up once the player
+    /// has decided.
+    fn ask(
+        &mut self,
+        console: &mut Console,
+        duel: &Duel,
+        timeout: Duration,
+    ) -> io::Result<Option<bool>> {
+        let menu = self.menu(&console.audio);
+        let screen = |menu| Screen::Duel(duel, DuelState::Menu(menu));
+        let answer = console.poll(screen, &menu, &mut self.cursor, timeout)?;
+        // Going to another item is an answer as well.
+        self.asked = self.asked.filter(|item| *item == self.cursor);
+        match answer {
+            Some((KeyCode::Enter, OptionsItem::Forfeit)) => {
+                if self.asked.is_some() {
+                    return Ok(Some(true));
+                }
+                console.audio.play(Sfx::MenuSelect);
+                self.asked = Some(OptionsItem::Forfeit);
+                console.settle_key(KeyCode::Enter);
+            }
+            Some((key, item))
+                if is_menu_key(key) || (key, item) == (KeyCode::Enter, OptionsItem::Resume) =>
+            {
+                console.audio.play(Sfx::Resume);
+                return Ok(Some(false));
+            }
+            Some((
+                KeyCode::Enter | KeyCode::Left | KeyCode::Right,
+                OptionsItem::Sound(channel),
+            )) => {
+                console.audio.toggle(channel);
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
 }
 
 /// How far a rematch has come.
@@ -434,36 +480,47 @@ fn show_result(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::Painter;
-    use crate::storage::Style;
-    use crate::terminal::Frame;
+    use crate::render::{Sketch, assert_tidy};
 
-    /// Checks that a menu shows all of these texts in a window of the usual size, with space on both
-    /// sides. The bars that show garbage may be next to it.
-    fn assert_shows<T: Copy + PartialEq>(menu: &Panel<T>, cursor: T, texts: &[&str]) {
+    /// Calls `check` with the page of a match in such a state.
+    fn with_page(state: DuelState, check: impl FnOnce(&Screen)) {
         let game = Game::new(GameMode::Versus, &Settings::default());
         let duel = Duel {
             game: &game,
             opponent: None,
             wins: [0, 0],
         };
-        let mut frame = Frame::new((80, 24));
-        let screen = Screen::Duel(&duel, DuelState::Menu(menu.at(cursor)));
-        Painter::new(Style::Classic).draw(&mut frame, &screen, Duration::ZERO);
-        for text in texts {
-            let text = format!(" {text} ");
-            assert!(
-                frame.text().iter().any(|line| line.contains(&text)),
-                "{text}"
-            );
-        }
+        check(&Screen::Duel(&duel, state));
+    }
+
+    /// Checks that all of these texts can be read between the boards, in a window of the usual size.
+    fn assert_shows(state: DuelState, texts: &[&str]) {
+        with_page(state, |screen| {
+            assert_tidy(screen);
+            let sketch = Sketch::of(screen, (80, 24));
+            for text in texts {
+                assert!(sketch.shows(text), "{text}");
+            }
+        });
     }
 
     #[test]
     fn the_options_fit_between_the_boards() {
-        let menu = options_menu(&Audio::without_device());
-        let texts = ["Game goes on!", "Continue", "Forfeit", "BGM < OFF >"];
-        assert_shows(&menu, OptionsItem::Continue, &texts);
+        let audio = Audio::without_device();
+        for (cursor, asked, forfeit) in [
+            (OptionsItem::Resume, None, "Forfeit"),
+            (OptionsItem::Sound(Channel::Sfx), None, "Forfeit"),
+            (
+                OptionsItem::Forfeit,
+                Some(OptionsItem::Forfeit),
+                "Really forfeit?",
+            ),
+        ] {
+            let menu = Options { cursor, asked }.menu(&audio);
+            let state = DuelState::Menu(menu.at(cursor));
+            let texts = ["Match goes on", "Resume", forfeit, "Music", "Effects"];
+            assert_shows(state, &texts);
+        }
     }
 
     #[test]
@@ -493,10 +550,41 @@ mod tests {
                 &["Not Rustris", "Menu"],
             ),
         ] {
-            for (won, verdict) in [(true, "YOU WIN!"), (false, "YOU LOSE")] {
-                let texts = [&[verdict], expected].concat();
-                assert_shows(&rematch.page(won), true, &texts);
+            // In two lines, so that they can be large.
+            for (won, verdict) in [(true, ["YOU", "WIN!"]), (false, ["YOU", "LOSE"])] {
+                let page = rematch.page(won);
+                let menu = page.at(true);
+                let texts = [&verdict, expected].concat();
+                assert_shows(DuelState::Over { won, menu }, &texts);
             }
+        }
+    }
+
+    /// The player may just be pressing Enter.
+    #[test]
+    fn nothing_moves_when_the_opponent_answers() {
+        for size in [(34, 23), (80, 24), (120, 40), (160, 48), (251, 63)] {
+            let places = [
+                Rematch::default(),
+                Rematch {
+                    they_asked: true,
+                    ..Rematch::default()
+                },
+                Rematch {
+                    lost_peer: Some(NetError::Disconnected),
+                    ..Rematch::default()
+                },
+            ]
+            .map(|rematch| {
+                let page = rematch.page(false);
+                let menu = page.at(rematch.lost_peer.is_none());
+                let mut place = 0;
+                with_page(DuelState::Over { won: false, menu }, |screen| {
+                    place = Sketch::of(screen, size).place_of("Menu").y.start;
+                });
+                place
+            });
+            assert_eq!(places, [places[0]; 3], "in {size:?}");
         }
     }
 }

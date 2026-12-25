@@ -1,179 +1,172 @@
-//! The title above a heap of pieces, and below the ground what there is to choose.
+//! The title above a heap of pieces.
 
 use super::canvas::Canvas;
-use super::layout::{Headline, PAGE_HEIGHT};
-use super::palette::{ACCENT, ALERT, MUTED, TEXT, piece_color};
-use super::panel::draw_item;
-use super::{MIN_SIZE, letters};
-use crate::game::{GameMode, KIND_COUNT, PIECE_STATES};
+use super::palette::{MUTED, RAINBOW, piece_color};
+use super::title;
+use crate::game::{KIND_COUNT, PIECE_STATES};
+use crate::render::letters::{Font, quarters};
 use crate::render::noise::{noise, pick};
-use crate::render::panel::Line;
-use crate::render::{MainMenu, Menu, text};
-use crate::terminal::Frame;
+use crate::render::pages::main_menu::Room;
+use crate::render::pages::{first_or_last, scale_for};
+use crate::render::surface::Surface;
 
-/// More rows than this do not make it look any better.
-const MAX_HEIGHT: usize = 34;
-/// Rows from the ground to the keys, at least.
-const MENU_HEIGHT: usize = 9;
 /// How high the heap is at the edges and in the middle, with up to one more block here and there.
-const HEAP_HEIGHTS: [f32; 2] = [6.0, 1.0];
-/// The width of what is selected in the strip of modes, and the distance between the others.
-const MODE_WIDTH: usize = 20;
-const MODE_DISTANCE: usize = 18;
+const HEAP_HEIGHTS: [f32; 2] = [6.0, 0.0];
+/// How many heaps to try.
+const HEAPS: u32 = 32;
 
-pub fn draw(frame: &mut Frame, about: &MainMenu, menu: Menu, keys: &str) {
-    frame.min_size = MIN_SIZE;
-    let mut window = Canvas::new(frame);
-    let (width, height) = (window.width, window.height.clamp(PAGE_HEIGHT, MAX_HEIGHT));
-    let top = window.height.saturating_sub(height) / 2;
-    let mut canvas = window.part(top, 0, height, width);
-    // Whatever is left is spread evenly.
-    let spare = height - PAGE_HEIGHT;
-    let ground = height - MENU_HEIGHT - spare / 3;
+/// The column of a block, and how many blocks are below it.
+type Place = (usize, usize);
+/// That, and the kind of piece that it belongs to.
+type Block = (Place, usize);
 
-    let title_top = (ground - letters::HEIGHT - HEAP_HEIGHTS[0] as usize - 1) / 2;
-    let mut title = canvas.part(title_top, 0, letters::HEIGHT, width);
-    Headline::title().draw(&mut title, width / 2);
-    draw_heap(&mut canvas.part(0, 0, ground, width));
-    canvas.put(ground, 0, &"═".repeat(width), TEXT);
-
-    let mut lines = menu.content.lines.iter().zip(0..);
-    let mut row = ground + 2 + spare / 6;
-    for (line, i) in lines.by_ref() {
-        let Line::Items(labels) = line else { continue };
-        let mut place = canvas.part(row, 0, 2, width);
-        if i == 0 {
-            draw_modes(&mut place, about.mode, menu.selected(i).is_some());
-            draw_about(&mut canvas.part(row + 2, 0, 2, width), about);
-            row += 4;
-        } else {
-            draw_items(&mut place, labels, menu.selected(i));
-        }
-    }
-    canvas.put_centered(height - 2, about.alert, ALERT);
-    canvas.put_centered(height - 1, keys, MUTED);
+/// The pieces below the title. Finding their places takes longer than everything else on the page.
+#[derive(Default)]
+pub struct Heap {
+    columns: usize,
+    blocks: Vec<Block>,
 }
 
-/// The selected mode in the middle, and beside it the others as far as there is room for them.
-fn draw_modes(canvas: &mut Canvas, mode: GameMode, is_selected: bool) {
-    let modes = GameMode::ALL;
-    let current = modes.iter().position(|m| *m == mode).unwrap_or(0);
-    let center = canvas.width / 2;
-    let left = center.saturating_sub(MODE_WIDTH / 2);
-    let mut place = canvas.part(0, left, 1, MODE_WIDTH);
-    draw_item(&mut place, text::mode(mode), is_selected);
-    if is_selected {
-        canvas.put(0, left.saturating_sub(3), "←", ACCENT);
-        canvas.put(0, left + MODE_WIDTH + 2, "→", ACCENT);
-    }
-    // None of them is there twice.
-    for step in 1..=(modes.len() - 1) / 2 {
-        let distance = MODE_WIDTH / 2 + 4 + MODE_DISTANCE * step - MODE_DISTANCE / 2;
-        let half = MODE_DISTANCE / 2;
-        if distance + half <= center {
-            let before = modes[(current + modes.len() - step) % modes.len()];
-            let after = modes[(current + step) % modes.len()];
-            canvas.put_around(0, center - distance, text::mode(before), MUTED);
-            canvas.put_around(0, center + distance, text::mode(after), MUTED);
+impl Heap {
+    fn blocks_for(&mut self, columns: usize) -> &[Block] {
+        if self.columns != columns {
+            *self = Self {
+                columns,
+                blocks: heap(columns),
+            };
         }
+        &self.blocks
     }
 }
 
-fn draw_about(canvas: &mut Canvas, about: &MainMenu) {
-    let line = format!("{}     {}", about.objective, about.best);
-    if line.chars().count() <= canvas.width {
-        canvas.put_centered(0, line.trim_end(), TEXT);
+/// Draws what is above the names of the modes.
+pub fn draw_behind(canvas: &mut Canvas, heap: &mut Heap) {
+    let size = canvas.size();
+    let scale = scale_for(size);
+    let ground = Room::new(size).modes / 2 - 2 * scale;
+    let block = 2 * scale;
+    let columns = size.0.div_euclid(block) + 1;
+    let blocks = heap.blocks_for(columns as usize);
+    for &((column, height), kind) in blocks {
+        let row = ground - scale * (height as i32 + 1);
+        let place = (block * column as i32, row);
+        canvas.fill(place, (block, scale), piece_color(kind));
+    }
+    for x in 0..size.0 {
+        canvas.put(x, ground, '▔', MUTED);
+    }
+
+    let (width, height) = title::size(scale);
+    let is_large = width + 2 <= size.0;
+    let (width, height) = if is_large {
+        (width, height)
     } else {
-        canvas.put_centered(0, about.objective, TEXT);
-        canvas.put_centered(1, about.best, TEXT);
+        SMALL_TITLE
+    };
+    let left = (size.0 - width) / 2;
+    // In the middle between the upper edge of the window and the highest block below the title.
+    let below = blocks.iter().filter(|((column, _), _)| {
+        let x = block * *column as i32;
+        (left - block..left + width).contains(&x)
+    });
+    let highest = below.map(|((_, height), _)| *height as i32 + 1).max();
+    let row = (ground - scale * highest.unwrap_or(0) - height).max(0) / 2;
+    if is_large {
+        title::draw(canvas, (left, row), scale);
+    } else {
+        draw_small_title(canvas, (left, row));
     }
 }
 
-/// Draws items next to each other.
-fn draw_items(canvas: &mut Canvas, labels: &[String], selected: Option<usize>) {
-    let widths = labels.iter().map(|label| label.chars().count());
-    let text_width: usize = widths.clone().sum();
-    // Space inside of the cursor, on both sides of the text.
-    let margins = [3, 2, 1].into_iter();
-    let fits = |margin: &usize| text_width + 2 * margin * labels.len() <= canvas.width;
-    let margin = margins.clone().find(fits).unwrap_or(1);
-    let width = text_width + 2 * margin * labels.len();
-    let mut left = canvas.width.saturating_sub(width) / 2;
-    for (i, (label, width)) in labels.iter().zip(widths).enumerate() {
-        let width = width + 2 * margin;
-        draw_item(
-            &mut canvas.part(0, left, 1, width),
-            label,
-            selected == Some(i),
-        );
-        left += width;
+/// Columns and rows of the title in small letters.
+const SMALL_TITLE: (i32, i32) = (22, 3);
+
+fn draw_small_title(canvas: &mut Canvas, (x, row): (i32, i32)) {
+    let mut left = 2 * x;
+    for (letter, color) in "RUSTRIS".chars().zip(RAINBOW) {
+        for (x, row, parts) in Font::Small.strokes((left, 2 * row), &letter.to_string()) {
+            canvas.put(x, row, quarters(parts), color);
+        }
+        left += Font::Small.half_columns_of(letter) + Font::Small.gap();
     }
 }
 
-/// Fills the canvas from below with pieces, as if somebody had played there.
-fn draw_heap(canvas: &mut Canvas) {
-    let columns = canvas.width.div_ceil(2);
-    for (column, row, kind) in heap(columns) {
-        if let Some(row) = canvas.height.checked_sub(row + 1) {
-            canvas.put(row, 2 * column, "██", piece_color(kind));
+/// The place and the kind of every block. Of several heaps, this is the first one where no two pieces
+/// of a colour touch, or else one where that hardly happens.
+fn heap(columns: usize) -> Vec<Block> {
+    let (mut best, mut lumps) = (Vec::new(), usize::MAX);
+    for i in 0..HEAPS {
+        if let Some(better) = pile_up(columns, 1000 * i, lumps) {
+            (best, lumps) = better;
         }
     }
+    best
 }
 
-/// The column, the height above the ground and the kind of piece of every block.
-fn heap(columns: usize) -> Vec<(usize, usize, usize)> {
-    let limits: Vec<usize> = (0..columns)
-        .map(|column| {
-            let from_middle = (2.0 * column as f32 / columns as f32 - 1.0).abs();
-            let [edge, middle] = HEAP_HEIGHTS;
-            let height = middle + (edge - middle) * from_middle.powi(2);
-            (height + noise(0, column)) as usize
-        })
-        .collect();
+/// Throws one piece after the other onto the heap. Which ones depends on the number of the first turn.
+/// Also returns how many of them touch another one of their colour, but gives up as soon as that is no
+/// better than what there is already.
+fn pile_up(columns: usize, first_turn: u32, most: usize) -> Option<(Vec<Block>, usize)> {
+    let limits = (0..columns).map(|column| {
+        let from_middle = (2.0 * column as f32 / columns as f32 - 1.0).abs();
+        let [edge, middle] = HEAP_HEIGHTS;
+        let height = middle + (edge - middle) * from_middle.powi(2);
+        let height = (height + noise(0, column)) as usize;
+        // Nothing but a long flat piece would fit there.
+        if height < 2 { 0 } else { height }
+    });
+    let limits: Vec<usize> = limits.collect();
     let mut tops = vec![0; columns];
-    let mut blocks = Vec::new();
+    let (mut blocks, mut lumps) = (Vec::new(), 0);
     // Columns where nothing fits any more.
     let mut is_done = vec![false; columns];
-    for turn in 0.. {
+    for turn in first_turn.. {
+        if lumps >= most {
+            return None;
+        }
         // The next piece goes where the heap is lowest.
         let open = (0..columns).filter(|&column| !is_done[column] && tops[column] < limits[column]);
         let Some(lowest) = open.min_by_key(|&column| (tops[column], pick(turn, column, 100)))
         else {
             break;
         };
-        let fits = |blocks: &[(usize, usize); 4]| {
-            blocks.iter().all(|&(column, height)| {
-                let is_closed = |top| height == top || blocks.contains(&(column, height - 1));
+        let fits = |(_, places): &(usize, [Place; 4])| {
+            places.iter().all(|&(column, height)| {
+                let is_closed = |top| height == top || places.contains(&(column, height - 1));
                 (tops[column]..limits[column]).contains(&height) && is_closed(tops[column])
             })
         };
+        // Together, they would look like one lump.
+        let touches = |(kind, places): &(usize, [Place; 4])| {
+            let own = blocks.iter().filter(|(_, other)| other == kind);
+            let mut places = own.flat_map(|(other, _)| places.iter().map(move |own| (own, other)));
+            places.any(|(a, b): (&Place, &Place)| a.0.abs_diff(b.0) + a.1.abs_diff(b.1) == 1)
+        };
+        let place = (lowest, tops[lowest]);
         let start = pick(turn, columns, KIND_COUNT);
         let kinds = (start..start + KIND_COUNT).map(|kind| kind % KIND_COUNT);
-        let mut places = kinds.flat_map(|kind| {
-            let states = PIECE_STATES[kind].iter();
-            let place = |cells| places_on(cells, lowest, tops[lowest], columns);
-            let places = states.flat_map(place).filter(fits);
-            places.map(move |blocks| (kind, blocks)).collect::<Vec<_>>()
+        let states =
+            kinds.flat_map(|kind| PIECE_STATES[kind].iter().map(move |cells| (kind, cells)));
+        let ways = states.flat_map(|(kind, cells)| {
+            let ways = places_on(cells, place, columns).into_iter();
+            ways.map(move |places| (kind, places))
         });
-        if let Some((kind, places)) = places.next() {
-            for (column, height) in places {
-                tops[column] = tops[column].max(height + 1);
-                blocks.push((column, height, kind));
-            }
-        } else {
+        let way = first_or_last(ways.filter(fits), |way| !touches(way));
+        let Some((kind, places)) = way else {
             is_done[lowest] = true;
+            continue;
+        };
+        lumps += usize::from(touches(&(kind, places)));
+        for (column, height) in places {
+            tops[column] = tops[column].max(height + 1);
+            blocks.push(((column, height), kind));
         }
     }
-    blocks
+    Some((blocks, lumps))
 }
 
-/// The ways to put a piece so that one of its blocks is at this place, as columns and heights.
-fn places_on(
-    cells: &[[i32; 2]; 4],
-    column: usize,
-    height: usize,
-    columns: usize,
-) -> Vec<[(usize, usize); 4]> {
+/// The ways to put a piece so that one of its blocks is at this place.
+fn places_on(cells: &[[i32; 2]; 4], (column, height): Place, columns: usize) -> Vec<[Place; 4]> {
     let place = |[down, right]: &[i32; 2]| {
         let blocks = cells.map(|[row, col]| {
             let column = usize::try_from(column as i32 + col - right).ok();
@@ -193,16 +186,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_heap_has_no_holes() {
-        for columns in [17, 40, 100] {
+    fn the_heap_consists_of_pieces_without_holes_between_them() {
+        for columns in [17, 40, 63, 100, 150] {
             let blocks = heap(columns);
-            for &(column, height, _) in &blocks {
-                let is_block = |place| blocks.iter().any(|&(c, h, _)| (c, h) == place);
+            for &((column, height), _) in &blocks {
+                let is_block = |place| blocks.iter().any(|(other, _)| *other == place);
                 assert!(height == 0 || is_block((column, height - 1)));
+                assert!(height < 7);
             }
-            // Even in the middle, there is hardly a gap.
-            assert!(blocks.len() > 2 * columns);
-            assert!(blocks.iter().all(|(_, height, _)| *height < 7));
+            // The title is above a place that is free.
+            let is_free = |column: usize| blocks.iter().all(|((other, _), _)| *other != column);
+            let middle = columns / 3..2 * columns / 3;
+            assert!(middle.filter(|&column| is_free(column)).count() > columns / 6);
+        }
+    }
+
+    /// In even wider heaps, that may happen here and there.
+    #[test]
+    fn pieces_of_a_colour_do_not_touch() {
+        for columns in 17..=72 {
+            let blocks = heap(columns);
+            let pieces: Vec<&[Block]> = blocks.chunks(4).collect();
+            let touches = |(a, b): (&[Block], &[Block])| {
+                let mut pairs = a.iter().flat_map(|a| b.iter().map(move |b| (a, b)));
+                pairs.any(|((a, kind), (b, other))| {
+                    kind == other && a.0.abs_diff(b.0) + a.1.abs_diff(b.1) == 1
+                })
+            };
+            let pairs = (0..pieces.len()).flat_map(|i| (0..i).map(move |j| (i, j)));
+            let lumps = pairs
+                .filter(|&(i, j)| touches((pieces[i], pieces[j])))
+                .count();
+            assert_eq!(lumps, 0, "in {columns} columns");
         }
     }
 }

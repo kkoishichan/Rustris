@@ -4,16 +4,24 @@
 use super::color::Rgb;
 use crate::terminal::Frame;
 
-/// The parts of a cell: 1 is on the upper left, 2 on the upper right, 4 and 8 are below them.
-const QUADRANTS: [char; 16] = [
-    ' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█',
-];
+/// How far the pixels behind frosted glass run into each other.
+const BLUR: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Mark {
     symbol: char,
     color: Rgb,
-    is_bold: bool,
+}
+
+/// Pixels with some room for fractions.
+type Exact = [u32; 3];
+
+/// A pane of frosted glass, and what it was made from. While somebody plays, nothing moves behind it.
+#[derive(Default)]
+pub struct Glass {
+    behind: Vec<Exact>,
+    tint: Rgb,
+    pixels: Vec<Rgb>,
 }
 
 /// Rows of the window are called `row`, and rows of pixels `y`. Whatever is painted beyond the edges is
@@ -53,112 +61,116 @@ impl Picture {
         self.pixel(x, y).map(|pixel| self.pixels[pixel])
     }
 
-    /// Whether there is no character in front of the pixels.
-    #[cfg(test)]
-    pub fn is_blank(&self, x: i32, row: i32) -> bool {
-        self.cell(x, row)
-            .is_some_and(|cell| self.marks[cell].is_none())
-    }
-
     pub fn dot(&mut self, x: i32, y: i32, color: Rgb) {
-        if let Some(pixel) = self.pixel(x, y) {
-            self.pixels[pixel] = color;
-            self.marks[(y / 2 * self.width + x) as usize] = None;
-        }
-    }
-
-    /// Paints a rectangle of pixels.
-    pub fn paint(&mut self, (x, y): (i32, i32), (width, height): (i32, i32), color: Rgb) {
-        for y in y..y + height {
-            for x in x..x + width {
-                self.dot(x, y, color);
-            }
-        }
-    }
-
-    /// Paints whole cells.
-    pub fn fill(&mut self, (x, row): (i32, i32), (width, height): (i32, i32), color: Rgb) {
-        self.paint((x, 2 * row), (width, 2 * height), color);
+        self.blend(x, y, color, 1.0);
     }
 
     /// Mixes the colour of a pixel with another one.
     pub fn blend(&mut self, x: i32, y: i32, color: Rgb, part: f32) {
         if let Some(pixel) = self.pixel(x, y) {
             self.pixels[pixel] = self.pixels[pixel].mix(color, part);
+            self.marks[(y / 2 * self.width + x) as usize] = None;
         }
     }
 
-    /// Does the same with whole cells, for example to darken what is behind a text.
+    /// Paints a rectangle of pixels.
+    pub fn paint(&mut self, corner: (i32, i32), size: (i32, i32), color: Rgb) {
+        self.shade(corner, size, color, 1.0);
+    }
+
+    /// Mixes the colours of a rectangle of pixels with another one.
     pub fn shade(
         &mut self,
-        (x, row): (i32, i32),
+        (x, y): (i32, i32),
         (width, height): (i32, i32),
         color: Rgb,
         part: f32,
     ) {
-        for y in 2 * row..2 * (row + height) {
+        for y in y..y + height {
             for x in x..x + width {
                 self.blend(x, y, color, part);
             }
         }
     }
 
-    fn mark(&mut self, x: i32, row: i32, mark: Mark) {
-        if let Some(cell) = self.cell(x, row) {
-            self.marks[cell] = Some(mark);
+    /// Puts tinted glass in front of a rectangle of pixels, through which nothing can be seen clearly.
+    /// Only makes it anew if something has changed behind it.
+    pub fn frost(
+        &mut self,
+        glass: &mut Glass,
+        (x, y): (i32, i32),
+        (width, height): (i32, i32),
+        tint: Rgb,
+        part: f32,
+    ) {
+        // Twice in every direction is smooth enough.
+        let margin = 2 * BLUR as i32;
+        let columns = (width + 2 * margin) as usize;
+        let mut behind = Vec::with_capacity(columns * (height + 2 * margin) as usize);
+        for y in y - margin..y + height + margin {
+            for x in x - margin..x + width + margin {
+                let (x, y) = (x.clamp(0, self.width - 1), y.clamp(0, 2 * self.height - 1));
+                let Rgb(channels) = self.color_at(x, y).unwrap_or(tint);
+                behind.push(channels.map(|value| u32::from(value) << 8));
+            }
+        }
+        let places = (0..height).flat_map(|down| (0..width).map(move |right| (right, down)));
+        if (glass.tint, &glass.behind) != (tint, &behind) {
+            let rows = behind.len() / columns;
+            let once = blurred(&blurred(&behind, columns), rows);
+            let twice = blurred(&blurred(&once, columns), rows);
+            let pixels = places.clone().map(|(right, down)| {
+                let place = (down + margin) as usize * columns + (right + margin) as usize;
+                Rgb(twice[place].map(|value| (value >> 8) as u8)).mix(tint, part)
+            });
+            *glass = Glass {
+                pixels: pixels.collect(),
+                behind,
+                tint,
+            };
+        }
+        for ((right, down), &color) in places.zip(&glass.pixels) {
+            self.dot(x + right, y + down, color);
         }
     }
 
-    /// Fills some of the four parts of a cell.
-    pub fn quadrants(&mut self, x: i32, row: i32, parts: usize, color: Rgb) {
-        // Two parts next to each other are a pixel. Then the other half of the cell keeps its colour.
-        if parts & 3 == 3 && matches!(parts >> 2, 0 | 3) {
-            self.dot(x, 2 * row, color);
-        }
-        if parts >> 2 == 3 && matches!(parts & 3, 0 | 3) {
-            self.dot(x, 2 * row + 1, color);
-        }
-        if !matches!(parts, 0 | 3 | 12 | 15) {
-            let symbol = QUADRANTS[parts];
-            self.mark(
-                x,
-                row,
-                Mark {
-                    symbol,
-                    color,
-                    is_bold: false,
-                },
-            );
-        }
-    }
-
-    pub fn write(&mut self, x: i32, row: i32, text: &str, color: Rgb) {
-        self.write_with(x, row, text, color, false);
-    }
-
-    pub fn write_bold(&mut self, x: i32, row: i32, text: &str, color: Rgb) {
-        self.write_with(x, row, text, color, true);
-    }
-
-    fn write_with(&mut self, x: i32, row: i32, text: &str, color: Rgb, is_bold: bool) {
+    /// Writes characters whose colour is mixed with what is behind them.
+    pub fn write(&mut self, x: i32, row: i32, text: &str, color: Rgb, part: f32) {
         for (x, symbol) in (x..).zip(text.chars()) {
-            if symbol != ' ' {
-                self.mark(
-                    x,
-                    row,
-                    Mark {
-                        symbol,
-                        color,
-                        is_bold,
-                    },
-                );
+            if let Some(cell) = self.cell(x, row).filter(|_| symbol != ' ') {
+                let color = self.behind(cell).mix(color, part);
+                self.marks[cell] = Some(Mark { symbol, color });
             }
         }
     }
 
-    /// Writes text into the middle of an area.
-    pub fn write_centered(&mut self, (x, row): (i32, i32), width: i32, text: &str, color: Rgb) {
-        self.write(x + (width - length(text)) / 2, row, text, color);
+    /// What is behind a character. A cell has a single background, and text can be read best in front
+    /// of the darker half.
+    fn behind(&self, cell: usize) -> Rgb {
+        let ([upper, lower], _) = self.look_of(cell);
+        if upper.light() < lower.light() {
+            upper
+        } else {
+            lower
+        }
+    }
+
+    /// Whether everything is still as it was in an older picture up to so many columns and rows of
+    /// pixels away from a place.
+    pub fn is_untouched(&self, old: &Self, (x, y): (i32, i32), (right, down): (i32, i32)) -> bool {
+        let mut rows = y - down..=y + down;
+        rows.all(|y| {
+            let mut columns = x - right..=x + right;
+            columns.all(
+                |x| match (self.pixel(x, y), self.cell(x, y.div_euclid(2))) {
+                    (Some(pixel), Some(cell)) => {
+                        self.pixels[pixel] == old.pixels[pixel]
+                            && self.marks[cell] == old.marks[cell]
+                    }
+                    _ => true,
+                },
+            )
+        })
     }
 
     /// Keeps the pixels of an older picture at some places.
@@ -181,21 +193,10 @@ impl Picture {
                     continue;
                 };
                 if whole.look_of(from) != behind.look_of(from) {
-                    let [upper, lower] = whole.look_of(from).0;
+                    let ([upper, lower], mark) = whole.look_of(from);
                     self.dot(x, 2 * row, upper);
                     self.dot(x, 2 * row + 1, lower);
-                    self.marks[to] = whole.marks[from];
-                }
-            }
-        }
-        // What is below the surface has not moved.
-        for row in surface..self.height {
-            for x in 0..self.width {
-                if let Some(cell) = self.cell(x, row) {
-                    let [upper, lower] = whole.look_of(cell).0;
-                    self.dot(x, 2 * row, upper);
-                    self.dot(x, 2 * row + 1, lower);
-                    self.marks[cell] = whole.marks[cell];
+                    self.marks[to] = mark;
                 }
             }
         }
@@ -216,16 +217,9 @@ impl Picture {
             let Some(cell) = frame.cell_mut(row, x) else {
                 continue;
             };
-            if let Some(mark) = mark {
-                // A cell has a single background. Text can be read best in front of the darker half.
-                let back = if upper.light() < lower.light() {
-                    upper
-                } else {
-                    lower
-                };
-                (cell.symbol, cell.color, cell.is_bold) =
-                    (mark.symbol, mark.color.into(), mark.is_bold);
-                cell.background = back.into();
+            if let Some(Mark { symbol, color }) = mark {
+                (cell.symbol, cell.color) = (symbol, color.into());
+                cell.background = self.behind(i).into();
             } else {
                 cell.background = lower.into();
                 if upper != lower {
@@ -236,9 +230,25 @@ impl Picture {
     }
 }
 
-/// How many columns a text takes.
-pub fn length(text: &str) -> i32 {
-    text.chars().count() as i32
+/// Every pixel becomes the mean of itself and those beside it in the same row. In the result, rows and
+/// columns have changed places.
+fn blurred(pixels: &[[u32; 3]], columns: usize) -> Vec<[u32; 3]> {
+    let rows = pixels.len() / columns;
+    let mut result = vec![[0; 3]; pixels.len()];
+    for (y, row) in pixels.chunks(columns).enumerate() {
+        for channel in 0..3 {
+            let mut sum: u32 = row.iter().take(BLUR).map(|pixel| pixel[channel]).sum();
+            for x in 0..columns {
+                sum += row.get(x + BLUR).map_or(0, |pixel| pixel[channel]);
+                if let Some(last) = x.checked_sub(BLUR + 1) {
+                    sum -= row[last][channel];
+                }
+                let count = (x + BLUR + 1).min(columns) - x.saturating_sub(BLUR);
+                result[x * rows + y][channel] = sum / count as u32;
+            }
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -269,47 +279,54 @@ mod tests {
     #[test]
     fn a_cell_shows_two_pixels_or_a_character() {
         let mut picture = picture();
-        picture.fill((1, 0), (1, 1), RED);
-        picture.write(2, 0, "x  beyond the edge", RED);
+        picture.paint((1, 0), (1, 2), RED);
+        picture.write(2, 0, "x  beyond the edge", RED, 1.0);
         let [sky, ground] = [0x404040, 0x202020].map(|code| Color::from(Rgb::hex(code)));
         let (symbols, colors) = shown(&picture);
         assert_eq!(symbols, "▀ x▀");
         assert_eq!(colors[0], [sky, ground]);
         assert_eq!(colors[1], [Color::Reset, RED.into()]);
         assert_eq!(colors[2], [RED.into(), ground]);
-    }
-
-    #[test]
-    fn parts_of_cells_leave_the_rest_alone() {
-        let mut picture = picture();
-        for (x, parts) in [(0, 0b0011), (1, 0b1100), (2, 0b1111), (3, 0b0101)] {
-            picture.quadrants(x, 0, parts, RED);
-        }
-        let [sky, ground] = [0x404040, 0x202020].map(Rgb::hex);
-        assert_eq!(
-            [0, 1].map(|y| picture.color_at(0, y)),
-            [Some(RED), Some(ground)]
-        );
-        assert_eq!(
-            [0, 1].map(|y| picture.color_at(1, y)),
-            [Some(sky), Some(RED)]
-        );
-        assert_eq!(
-            [0, 1].map(|y| picture.color_at(2, y)),
-            [Some(RED), Some(RED)]
-        );
-        assert_eq!(shown(&picture).0, "▀▀ ▌");
+        // Whatever is painted there takes its place.
+        picture.dot(2, 1, RED);
+        assert_eq!(shown(&picture).0, "▀ ▀▀");
     }
 
     #[test]
     fn nothing_is_painted_beyond_the_edges() {
         let mut picture = picture();
-        picture.fill((-2, -2), (9, 9), RED);
+        picture.paint((-2, -4), (9, 18), RED);
         picture.dot(0, -1, RED);
         picture.dot(4, 0, RED);
-        picture.write(-1, 0, "ab", RED);
-        picture.write(0, 1, "ab", RED);
+        picture.write(-1, 0, "ab", RED, 1.0);
+        picture.write(0, 1, "ab", RED, 1.0);
         assert_eq!(shown(&picture).0, "b   ");
         assert_eq!(picture.color_at(0, 2), None);
+    }
+
+    #[test]
+    fn glass_blurs_what_is_behind_it() {
+        // A bright and a dark half, with a single red pixel in it.
+        let color = |x: i32| Rgb([if x < 20 { 200 } else { 40 }; 3]);
+        let pixels = (0..40 * 40).map(|i| color(i % 40)).collect();
+        let mut picture = Picture::new(40, pixels);
+        picture.dot(20, 20, RED);
+        let mut glass = picture.clone();
+        glass.frost(&mut Glass::default(), (5, 5), (30, 30), Rgb::BLACK, 0.5);
+        let light = |x: i32| glass.color_at(x, 20).unwrap().light();
+        // It gets darker little by little.
+        let lights: Vec<f32> = (5..35).map(light).collect();
+        assert!(
+            lights.windows(2).all(|pair| pair[0] >= pair[1] - 0.01),
+            "{lights:?}"
+        );
+        let steps = lights.windows(2).map(|pair| pair[0] - pair[1]);
+        assert!(steps.fold(0.0, f32::max) < 0.05, "{lights:?}");
+        // Far from the edge, it is just the colour behind it with half of its light.
+        assert_eq!(glass.color_at(6, 10), Some(Rgb([100; 3])));
+        assert_eq!(glass.color_at(33, 10), Some(Rgb([20; 3])));
+        // Nothing around it has changed.
+        assert!(glass.is_untouched(&picture, (2, 20), (2, 9)));
+        assert!(!glass.is_untouched(&picture, (2, 20), (3, 0)));
     }
 }

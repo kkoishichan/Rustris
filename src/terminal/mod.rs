@@ -34,8 +34,11 @@ pub use keyboard::{Key, MAX_REPEAT_INTERVAL, MAX_REPEAT_INTERVAL_WITH_RELEASES};
 /// arrives from the terminal at the same moment.
 const SIZE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 
+/// How long the window may stay as it is while there are events that have not been handled yet.
+const MAX_FRAME_GAP: Duration = Duration::from_millis(100);
+
 /// Columns and rows of a window that does not tell its size.
-const USUAL_SIZE: (usize, usize) = (80, 30);
+const USUAL_SIZE: (usize, usize) = (80, 24);
 
 /// How long to wait for the release of Ctrl+C.
 const MAX_RELEASE_WAIT: Duration = Duration::from_millis(300);
@@ -48,7 +51,8 @@ const RELEASE_MOUSE: &str = "\x1b[?1006l\x1b[?1000l";
 /// Whether the terminal is currently in the state `Terminal::enter` puts it in.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
-/// Ctrl+C was pressed. Travels as an `io::Error`, so that `?` leaves every screen on the way out.
+/// Ctrl+C was pressed, or a signal has come. Travels as an `io::Error`, so that `?` leaves every screen
+/// on the way out.
 #[derive(Debug)]
 struct Quit;
 
@@ -96,13 +100,7 @@ impl Terminal {
 
     fn take_over() -> io::Result<Self> {
         #[cfg(unix)]
-        {
-            let mut goodbye = Vec::new();
-            // A signal can come in the middle of a frame.
-            execute!(goodbye, terminal::EndSynchronizedUpdate, style::ResetColor)?;
-            restore(&mut goodbye)?;
-            signals::say_before_the_end(goodbye);
-        }
+        signals::listen();
         // crossterm would leave out every colour, but some frames cannot do without.
         let allows_colors = !Colored::ansi_color_disabled();
         style::force_color_output(true);
@@ -152,9 +150,17 @@ impl Terminal {
         }
     }
 
-    /// Draws a screen, sending only what differs from what the window shows already.
+    /// Draws a screen, sending only what differs from what the window shows already. If a slow terminal
+    /// takes longer for a frame than the player for the next key, most of them are left out, or they
+    /// would go on long after the last key.
     pub fn draw(&mut self, paint: impl FnOnce(&mut Frame)) -> io::Result<()> {
+        if self.events.has_more() && self.shown_at.elapsed() < MAX_FRAME_GAP {
+            // So this is not forgotten.
+            self.shown.refresh_after(Duration::ZERO);
+            return Ok(());
+        }
         self.frame.clear(self.size);
+        self.frame.is_monochrome = !self.allows_colors;
         paint(&mut self.frame);
         if let Some(notice) = too_small(self.frame.min_size, self.size) {
             self.frame.show_only(&notice);
@@ -209,6 +215,10 @@ impl Terminal {
             };
             let next_check = SIZE_CHECK_INTERVAL.saturating_sub(self.size_checked.elapsed());
             let event = self.events.next(left.min(next_check))?;
+            #[cfg(unix)]
+            if signals::has_come() {
+                return Err(io::Error::other(Quit));
+            }
             if event.is_some() || next_check <= left {
                 self.update_size();
             }
@@ -286,6 +296,11 @@ impl Terminal {
         stdout.flush()
     }
 
+    /// Columns and rows of the window.
+    pub fn size(&self) -> (usize, usize) {
+        self.size
+    }
+
     /// Whether the player can type here. Terminals that cannot tell are assumed to have the keyboard.
     pub fn has_focus(&self) -> bool {
         self.focused
@@ -314,14 +329,12 @@ impl Drop for Terminal {
 }
 
 /// What to show instead of a frame that would be of no use in a window of this size.
-fn too_small((min_cols, min_rows): (usize, usize), (cols, rows): (usize, usize)) -> Option<String> {
-    if rows < min_rows {
-        Some(format!("Window too small: {rows} of {min_rows} rows"))
-    } else if cols < min_cols {
-        Some(format!("Window too narrow: {cols} of {min_cols}"))
-    } else {
-        None
-    }
+fn too_small(least: (usize, usize), size: (usize, usize)) -> Option<[String; 2]> {
+    let is_small = size.0 < least.0 || size.1 < least.1;
+    is_small.then(|| {
+        let numbers = format!("{}x{}, needs {}x{}", size.0, size.1, least.0, least.1);
+        ["Window too small".to_string(), numbers]
+    })
 }
 
 /// Undoes everything that `Terminal::enter` has asked the terminal for.
@@ -376,13 +389,14 @@ mod tests {
 
     #[test]
     fn windows_that_are_too_small_say_so() {
-        for (size, text) in [
+        for (size, numbers) in [
             ((80, 30), None),
             ((30, 23), None),
-            ((80, 22), Some("Window too small: 22 of 23 rows")),
-            ((29, 40), Some("Window too narrow: 29 of 30")),
+            ((80, 22), Some("80x22, needs 30x23")),
+            ((29, 40), Some("29x40, needs 30x23")),
         ] {
-            assert_eq!(too_small((30, 23), size).as_deref(), text);
+            let notice = too_small((30, 23), size);
+            assert_eq!(notice.map(|[_, text]| text).as_deref(), numbers);
         }
     }
 

@@ -20,7 +20,6 @@ struct Pen<'a> {
     palette: Option<&'a mut Palette>,
     color: Color,
     background: Color,
-    is_bold: bool,
     is_reversed: bool,
 }
 
@@ -31,7 +30,6 @@ impl<'a> Pen<'a> {
             palette,
             color: Color::Reset,
             background: Color::Reset,
-            is_bold: false,
             is_reversed: false,
         }
     }
@@ -81,14 +79,6 @@ impl<'a> Pen<'a> {
         }
     }
 
-    fn set_bold(&mut self, is_bold: bool) {
-        if self.is_bold != is_bold {
-            self.is_bold = is_bold;
-            let [on, off] = [Attribute::Bold, Attribute::NormalIntensity];
-            self.send(SetAttribute(if is_bold { on } else { off }));
-        }
-    }
-
     fn set_reversed(&mut self, is_reversed: bool) {
         if self.is_reversed != is_reversed {
             self.is_reversed = is_reversed;
@@ -108,7 +98,6 @@ impl<'a> Pen<'a> {
             // Spaces look the same in every colour.
             if cell.symbol != ' ' {
                 self.set_color(cell.color);
-                self.set_bold(cell.is_bold);
             }
             self.set_background(cell.background);
             self.output.push(cell.symbol);
@@ -140,7 +129,6 @@ pub fn update(old: &Frame, new: &Frame, palette: Option<&mut Palette>, output: &
     }
     pen.set_color(Color::Reset);
     pen.set_background(Color::Reset);
-    pen.set_bold(false);
 }
 
 /// Sends the whole row, from the first character in either version of it. That way it stays readable
@@ -174,7 +162,7 @@ mod tests {
     use super::*;
 
     /// A frame of ten columns. In the texts, digits stand for blanks with a background of this colour,
-    /// capital letters are red, and exclamation marks are bold.
+    /// and capital letters are red.
     fn frame(rows: &[&str]) -> Frame {
         let mut frame = Frame::new((10, rows.len()));
         for (row, text) in rows.iter().enumerate() {
@@ -187,7 +175,6 @@ mod tests {
                 if symbol.is_uppercase() {
                     cell.color = Color::AnsiValue(1);
                 }
-                cell.is_bold = symbol == '!';
             }
         }
         frame
@@ -229,10 +216,6 @@ mod tests {
         assert_eq!(
             sent(&["4"], &["14A"]),
             "\r\x1b[1;1H\x1b[48;5;1m \x1b[48;5;4m \x1b[38;5;1m\x1b[49mA\x1b[39m"
-        );
-        assert_eq!(
-            sent(&[""], &["!a!"]),
-            "\r\x1b[1;1H\x1b[1m!\x1b[22ma\x1b[1m!\x1b[22m"
         );
     }
 

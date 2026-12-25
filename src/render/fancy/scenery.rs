@@ -52,9 +52,12 @@ const CLOUDS: [[f32; 3]; 9] = [
 ];
 /// How far it reaches to the left and to the right.
 const CROWN: [f32; 2] = [0.48, 0.78];
-/// How many petals are in the air, and how many steps they take to the ground.
+/// How many petals are in the air, unless somebody plays, and how many steps they take to the ground.
 const PETALS: usize = 9;
 const FALL: i32 = 45;
+/// There are no stars and no lit windows within so many columns and rows of pixels from a word. They
+/// would look like points.
+const CALM: [(i32, i32); 2] = [(12, 4), (9, 3)];
 
 /// Where the sun is, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,12 +85,6 @@ impl Sun {
         (dx / HALO_WIDTH).hypot(dy)
     }
 
-    /// How far a pixel is away.
-    pub fn reach(&self, x: i32, y: i32) -> f32 {
-        let [dx, dy] = self.offset(x, y);
-        dx.hypot(dy)
-    }
-
     fn offset(&self, x: i32, y: i32) -> [f32; 2] {
         [
             x as f32 + 0.5 - self.x as f32,
@@ -110,14 +107,14 @@ pub struct Landscape {
     pub look: Look,
     /// How much light it has lost, from 0 to 1.
     pub dimmed: f32,
+    /// How red the sun gets on its way down, from 0 to 1. Words can be in front of it there.
+    pub haze: f32,
     pub sun: Sun,
     pub is_eclipsed: bool,
     pub stars: usize,
-    /// How much of the tree in the garden is in blossom, up to 1.
+    /// How much of the tree in the garden is in blossom, up to 1, and how many petals fall from it.
     pub bloom: f32,
-    /// There are none in the area with this pixel in its upper left corner. Beside numbers, they would
-    /// look like points.
-    pub calm: Option<(i32, i32)>,
+    pub petals: usize,
     /// How many windows of the city are lit on the left and on the right.
     pub windows: [usize; 2],
 }
@@ -134,11 +131,12 @@ impl Landscape {
             place,
             look,
             dimmed: 0.0,
+            haze: 0.0,
             sun,
             is_eclipsed: false,
             stars: stars as usize,
             bloom: 1.0,
-            calm: None,
+            petals: PETALS,
             windows: [12, 12],
         }
     }
@@ -149,13 +147,19 @@ impl Landscape {
         (self.place, self.look, sun(self)) == (other.place, other.look, sun(other))
     }
 
+    /// Whether anything in it moves by itself. In the desert, there is only sand.
+    pub fn is_alive(&self) -> bool {
+        self.place != GameMode::Sprint
+    }
+
     /// Paints it into a window with these columns and rows. `tick` counts the steps of what goes on all
     /// the time.
-    pub fn paint(&self, (width, rows): (i32, i32), tick: i32, rings: &[Ring]) -> Picture {
-        let look = self.look.dimmed(self.dimmed);
+    pub fn paint(&self, (width, rows): (i32, i32), tick: i32, rings: &[Ring]) -> Painting {
+        let look = self.look;
         let mut view = View {
-            picture: Picture::new(width, sky(&look, self.sun, (width, 2 * rows), rings)),
+            picture: Picture::new(width, sky(self, (width, 2 * rows), rings)),
             look,
+            haze: self.haze,
             sun: self.sun,
             unit: 2.0 * rows as f32 / HEIGHT,
             width,
@@ -163,7 +167,8 @@ impl Landscape {
             horizon: horizon(2 * rows),
             wave: wave(tick),
         };
-        view.stars(self.stars, self.calm, tick);
+        let mut stars = view.stars(self.stars, tick);
+        let sky: Vec<_> = stars.iter().map(|star| view.color_of(star)).collect();
         view.disc(self.is_eclipsed);
         if !self.is_eclipsed {
             match self.place {
@@ -172,32 +177,116 @@ impl Landscape {
                 GameMode::Sprint | GameMode::Zen | GameMode::Versus => {}
             }
         }
+        let mut windows = Vec::new();
         match self.place {
             GameMode::Marathon => view.mountains(),
             GameMode::Sprint => view.dunes(),
             GameMode::Ultra => view.sea(),
             GameMode::Endless => view.planet(),
-            GameMode::Zen => {
-                // They would only distract from a game.
-                let petals = if self.calm.is_none() { PETALS } else { 0 };
-                view.garden(self.bloom, petals, tick);
-            }
-            GameMode::Versus => view.city(self.windows),
+            GameMode::Zen => view.garden(self.bloom, self.petals, tick),
+            GameMode::Versus => windows = view.city(self.windows),
         }
-        view.picture
+        // Some of them are behind something else.
+        let mut sky = sky.into_iter();
+        stars.retain(|star| sky.next() == Some(view.color_of(star)));
+        for star in &mut stars {
+            star.brightness *= 1.0 - self.dimmed;
+        }
+        for window in &mut windows {
+            window.wall = window.wall.mix(look.ink, self.dimmed);
+        }
+        let mut picture = view.picture;
+        if self.dimmed > 0.0 {
+            picture.shade((0, 0), (width, 2 * rows), look.ink, self.dimmed);
+        }
+        Painting {
+            picture,
+            sun: self.sun,
+            stars,
+            windows,
+        }
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Star {
+    x: i32,
+    y: i32,
+    brightness: f32,
+}
+
+/// A window with a light in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Window {
+    x: i32,
+    y: i32,
+    /// The colour of the house.
+    wall: Rgb,
+}
+
+/// A landscape in which the stars are still missing.
+#[derive(Clone)]
+pub struct Painting {
+    pub picture: Picture,
+    pub sun: Sun,
+    stars: Vec<Star>,
+    windows: Vec<Window>,
+}
+
+impl Painting {
+    /// Keeps an older one at some places.
+    pub fn keep(&mut self, old: Self, is_old: impl Fn(i32, i32) -> bool) {
+        self.picture.keep(&old.picture, &is_old);
+        self.stars.retain(|star| !is_old(star.x, star.y));
+        let stars = old.stars.into_iter();
+        self.stars
+            .extend(stars.filter(|star| is_old(star.x, star.y)));
+        self.windows.retain(|window| !is_old(window.x, window.y));
+        let windows = old.windows.into_iter();
+        self.windows
+            .extend(windows.filter(|window| is_old(window.x, window.y)));
+    }
+
+    /// Adds the stars to what the picture has become since then, but not close to anything that is in
+    /// front of it now. There, the lights of the city go out as well.
+    pub fn light_stars(&self, picture: &mut Picture) {
+        let mut stars = self.stars.clone();
+        stars.retain(|star| picture.is_untouched(&self.picture, (star.x, star.y), CALM[0]));
+        let mut windows = self.windows.clone();
+        windows.retain(|&Window { x, y, .. }| {
+            let is_visible = picture.is_untouched(&self.picture, (x, y), (0, 0));
+            is_visible && !picture.is_untouched(&self.picture, (x, y), CALM[1])
+        });
+        for Star { x, y, brightness } in stars {
+            picture.blend(x, y, PAPER, brightness);
+        }
+        for Window { x, y, wall } in windows {
+            picture.dot(x, y, wall);
+        }
+    }
+}
+
+/// What the light of the sun looks like in a row of pixels: the lower it is, the redder it gets.
+fn sunlight(look: &Look, haze: f32, y: i32, height: i32) -> Rgb {
+    let low = ((y as f32 / height as f32 - 0.26) / 0.14).clamp(0.0, 1.0);
+    look.sun.mix(look.glow, haze * (5.0 * low).round() / 5.0)
+}
+
 /// The pixels of a sky, in which the sun has a halo of flat rings.
-fn sky(look: &Look, sun: Sun, (width, height): (i32, i32), rings: &[Ring]) -> Vec<Rgb> {
-    let inner = [look.glow.mix(look.sun, 0.3), look.glow];
+fn sky(landscape: &Landscape, (width, height): (i32, i32), rings: &[Ring]) -> Vec<Rgb> {
+    let Landscape {
+        look, sun, haze, ..
+    } = landscape;
     let outer = RING_NIGHTS.map(|part| look.glow.mix(look.night, part));
-    let tones: Vec<Rgb> = inner.into_iter().chain(outer).collect();
     let edges = RINGS.map(|part| part * height as f32);
     let pixels = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
     let color = |(x, y)| {
         let distance = sun.distance(x, y) - sun.radius as f32;
-        let tone = tones[edges.iter().filter(|edge| distance > **edge).count()];
+        let tone = match edges.iter().filter(|edge| distance > **edge).count() {
+            0 => look.glow.mix(sunlight(look, *haze, y, height), 0.3),
+            1 => look.glow,
+            ring => outer[ring - 2],
+        };
         let is_on = |ring: &&Ring| (0.0..2.2).contains(&(distance - ring.distance));
         let ring = rings.iter().find(is_on);
         ring.map_or(tone, |ring| tone.mix(look.sun, ring.strength))
@@ -235,6 +324,7 @@ struct View {
     horizon: i32,
     /// Where the waves on the water are.
     wave: f32,
+    haze: f32,
 }
 
 impl View {
@@ -244,26 +334,31 @@ impl View {
             .paint((x, top.max(0)), (1, self.height - top.max(0)), color);
     }
 
+    fn color_of(&self, star: &Star) -> Option<Rgb> {
+        self.picture.color_at(star.x, star.y)
+    }
+
     /// Never close to the sun. Some of them change their brightness from time to time.
-    fn stars(&mut self, count: usize, calm: Option<(i32, i32)>, tick: i32) {
+    fn stars(&self, count: usize, tick: i32) -> Vec<Star> {
         // Steps of these sizes spread any number of them evenly.
         const STEPS: [f32; 2] = [0.754_877_7, 0.569_840_3];
-        for i in 0..count {
+        let halo = self.sun.radius as f32 + RINGS[1] * self.height as f32;
+        let star = |i: usize| {
             let [x, y] = STEPS.map(|step| (0.5 + step * i as f32).fract());
-            let x = (x * self.width as f32) as i32 + pick(11, i, 3) as i32;
-            let y = (y.powf(1.3) * self.horizon as f32) as i32 + pick(12, i, 3) as i32;
-            let brightness = [0.3, 0.5, 0.85][pick(13, i, 3)];
             let twinkle = if (i + tick as usize) % 9 == 0 {
                 0.3
             } else {
                 0.0
             };
-            let halo = self.sun.radius as f32 + RINGS[1] * self.height as f32;
-            let is_calm = calm.is_some_and(|(left, top)| x >= left && y >= top);
-            if self.sun.distance(x, y) > halo && !is_calm {
-                self.picture.blend(x, y, PAPER, brightness + twinkle);
+            Star {
+                x: (x * self.width as f32) as i32 + pick(11, i, 3) as i32,
+                y: (y.powf(1.3) * self.horizon as f32) as i32 + pick(12, i, 3) as i32,
+                brightness: [0.3, 0.5, 0.85][pick(13, i, 3)] + twinkle,
             }
-        }
+        };
+        let stars = (0..count).map(star);
+        let is_far = |star: &Star| self.sun.distance(star.x, star.y) > halo;
+        stars.filter(is_far).collect()
     }
 
     /// While the game is paused, the sun is eclipsed.
@@ -276,13 +371,13 @@ impl View {
         let size = radius as f32;
         let shadow = self.look.night.mix(self.look.ink, 0.6);
         for y in top - radius..top + radius {
+            let light = sunlight(&self.look, self.haze, y, self.height);
             for x in left - radius..left + radius {
                 let [dx, dy] = self.sun.offset(x, y);
                 if dx.hypot(dy) < size {
                     let is_rim = (dx - 1.5).hypot(dy - 1.5) >= size - 0.6;
                     let is_dark = is_eclipsed && !is_rim;
-                    self.picture
-                        .dot(x, y, if is_dark { shadow } else { self.look.sun });
+                    self.picture.dot(x, y, if is_dark { shadow } else { light });
                 }
             }
         }
@@ -445,6 +540,10 @@ impl View {
             ink,
             ..
         } = self.look;
+        // How much of the sun is above the water.
+        let radius = self.sun.radius as f32;
+        let shining = (self.horizon - self.sun.y) as f32 / (2.0 * radius) + 0.5;
+        let strength = 0.3 + 0.7 * shining.clamp(0.0, 1.0);
         for y in self.horizon..self.height {
             let depth = (y - self.horizon) as f32 / (self.height - self.horizon) as f32;
             let tone = land.mix(ink, 0.1 + (5.0 * depth).floor() / 5.0);
@@ -460,9 +559,9 @@ impl View {
             // The way of the sun over the water.
             if (y - self.horizon) % 5 != 3 {
                 let narrow = if y % 2 == 0 { 1.0 } else { 0.55 };
-                let half = self.sun.radius as f32 * (1.1 - 0.5 * depth) * narrow;
+                let half = radius * (1.1 - 0.5 * depth) * narrow;
                 let half = (half + 1.6 * (2.3 * y as f32 + self.wave).sin()).round() as i32;
-                let color = tone.mix(sun, 0.75 - 0.5 * depth);
+                let color = tone.mix(sun, strength * (0.75 - 0.5 * depth));
                 self.picture
                     .paint((self.sun.x - half, y), (2 * half, 1), color);
             }
@@ -506,8 +605,9 @@ impl View {
             radius,
         } = self.sun;
         let size = radius as f32;
-        let color = self.look.glow.mix(self.look.sun, 0.5);
         for y in top - radius..top + radius {
+            let light = sunlight(&self.look, self.haze, y, self.height);
+            let color = self.look.glow.mix(light, 0.5);
             for x in middle - 2 * radius..middle + 2 * radius {
                 let [dx, dy] = self.sun.offset(x, y);
                 // It is tilted.
@@ -641,7 +741,8 @@ impl View {
         }
     }
 
-    fn city(&mut self, lit: [usize; 2]) {
+    /// Returns where the lights are.
+    fn city(&mut self, lit: [usize; 2]) -> Vec<Window> {
         let Look {
             glow,
             night,
@@ -688,13 +789,16 @@ impl View {
             .retain(|&(x, y, tone)| tone != rows[0].0 && self.picture.color_at(x, y) == Some(tone));
         let mut order: Vec<usize> = (0..windows.len()).collect();
         order.sort_by(|&a, &b| noise(80, a).total_cmp(&noise(80, b)));
+        let mut lights = Vec::new();
         for (count, is_left) in lit.into_iter().zip([true, false]) {
             let is_here = |&window: &usize| ((windows[window].0 as f32) < middle) == is_left;
             for &window in order.iter().filter(|window| is_here(window)).take(count) {
-                let (x, y, _) = windows[window];
+                let (x, y, wall) = windows[window];
                 self.picture.dot(x, y, WINDOW_LIGHTS[pick(81, window, 2)]);
+                lights.push(Window { x, y, wall });
             }
         }
         self.lake(0.5);
+        lights
     }
 }

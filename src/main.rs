@@ -13,14 +13,25 @@ mod storage;
 mod terminal;
 mod ui;
 
-use std::io;
+use std::env;
+use std::process::ExitCode;
 
 use terminal::Terminal;
 
-fn main() -> io::Result<()> {
+fn main() -> ExitCode {
+    if env::args_os().len() > 1 {
+        let version = env!("CARGO_PKG_VERSION");
+        println!(
+            "Rustris {version} has no options. Everything is in its menus: start it without any."
+        );
+        return ExitCode::SUCCESS;
+    }
     // The terminal is back to normal before an error gets printed.
     match Terminal::enter().and_then(ui::run) {
-        Err(e) if terminal::is_quit(&e) => Ok(()),
-        result => result,
+        Err(e) if !terminal::is_quit(&e) => {
+            eprintln!("Rustris needs a terminal: {e}");
+            ExitCode::FAILURE
+        }
+        _ => ExitCode::SUCCESS,
     }
 }

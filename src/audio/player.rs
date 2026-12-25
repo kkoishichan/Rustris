@@ -245,17 +245,17 @@ mod tests {
     /// The sound does not have to be good.
     const RATE: u32 = 8000;
     /// More seconds than it takes to fall silent, even in the room.
-    const MOMENT: u32 = 3;
+    const MOMENT: f32 = 3.0;
 
     fn game(mode: GameMode) -> Game {
         Game::new(mode, &Settings::default())
     }
 
     /// What a sound device would get to play: whether there is something to hear after so many seconds.
-    fn listen(band: Band) -> (Audio, impl FnMut(u32) -> bool) {
+    fn listen(band: Band) -> (Audio, impl FnMut(f32) -> bool) {
         let (mut engine, remote) = Engine::new(RATE);
-        let hear = move |seconds| {
-            for _ in 0..seconds * RATE {
+        let hear = move |seconds: f32| {
+            for _ in 0..(seconds * RATE as f32) as u32 {
                 engine.next();
             }
             (0..RATE).any(|_| engine.next().iter().any(|sample| sample.abs() > 0.001))
@@ -317,11 +317,11 @@ mod tests {
     fn effects_can_be_switched_off() {
         let (mut audio, mut hear) = listen(Band::Chips);
         audio.play(Sfx::GameOver);
-        assert!(hear(0));
+        assert!(hear(0.1));
         audio.play(Sfx::GameOver);
         audio.toggle(Channel::Sfx);
         audio.play(Sfx::GameOver);
-        assert!(!hear(MOMENT));
+        assert!(!hear(0.1));
         assert!(!audio.is_on(Channel::Sfx) && audio.is_on(Channel::Bgm));
     }
 
@@ -346,7 +346,7 @@ mod tests {
         audio.play_from_afar(GameMode::Ultra);
         audio.start_bgm(&game(GameMode::Ultra));
         audio.play(Sfx::GameOver);
-        assert!(!hear(MOMENT));
+        assert!(!hear(0.0));
     }
 
     #[test]

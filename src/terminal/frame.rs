@@ -8,7 +8,6 @@ pub struct Cell {
     pub symbol: char,
     pub color: Color,
     pub background: Color,
-    pub is_bold: bool,
 }
 
 impl Cell {
@@ -16,7 +15,6 @@ impl Cell {
         symbol: ' ',
         color: Color::Reset,
         background: Color::Reset,
-        is_bold: false,
     };
 
     /// Whether it has the background of the terminal.
@@ -37,6 +35,8 @@ pub struct Frame {
     pub captures_mouse: bool,
     /// Set if nothing could be made out without the colours, whatever the environment says about them.
     pub needs_colors: bool,
+    /// Set if there are none, so that two halves of a cell cannot look different.
+    pub is_monochrome: bool,
     /// When to draw the next frame, even if nothing else happens until then.
     pub lasts: Option<Duration>,
 }
@@ -72,6 +72,12 @@ impl Frame {
     }
 
     /// The cell at this place, unless that is beyond the edges.
+    pub fn cell_at(&mut self, column: i32, row: i32) -> Option<&mut Cell> {
+        let row = usize::try_from(row).ok()?;
+        self.cell_mut(row, usize::try_from(column).ok()?)
+    }
+
+    /// The same for places that cannot be further to the left or above.
     pub fn cell_mut(&mut self, row: usize, column: usize) -> Option<&mut Cell> {
         if column >= self.width {
             return None;
@@ -79,15 +85,18 @@ impl Frame {
         self.cells.get_mut(row * self.width + column)
     }
 
-    /// Replaces everything with a line in the middle.
-    pub fn show_only(&mut self, line: &str) {
+    /// Replaces everything with some lines in the middle.
+    pub fn show_only(&mut self, lines: &[impl AsRef<str>]) {
         self.cells.fill(Cell::BLANK);
         let (width, height) = self.size();
-        let row = height.saturating_sub(1) / 2;
-        let left = (width / 2).saturating_sub(line.chars().count() / 2);
-        for (column, symbol) in (left..).zip(line.chars()) {
-            if let Some(cell) = self.cell_mut(row, column) {
-                cell.symbol = symbol;
+        let top = height.saturating_sub(lines.len()) / 2;
+        for (row, line) in (top..).zip(lines) {
+            let line = line.as_ref();
+            let left = (width / 2).saturating_sub(line.chars().count() / 2);
+            for (column, symbol) in (left..).zip(line.chars()) {
+                if let Some(cell) = self.cell_mut(row, column) {
+                    cell.symbol = symbol;
+                }
             }
         }
     }
@@ -125,11 +134,11 @@ mod tests {
     fn a_notice_replaces_everything() {
         let mut frame = Frame::new((8, 4));
         frame.cell_mut(3, 0).unwrap().symbol = 'x';
-        frame.show_only("small");
-        assert_eq!(frame.text(), ["", "  small", "", ""]);
+        frame.show_only(&["too", "small"]);
+        assert_eq!(frame.text(), ["", "   too", "  small", ""]);
         // Even if there is not enough room for it.
         frame.clear((3, 1));
-        frame.show_only("small");
+        frame.show_only(&["small", "3x1"]);
         assert_eq!(frame.text(), ["sma"]);
     }
 }

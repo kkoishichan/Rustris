@@ -1,21 +1,6 @@
 use super::board::Field;
 use crate::game::{BoardSnapshot, Game, MAX_NEXT_COUNT, Queue};
 
-/// Columns between a queue and its board, and of what both players share in the middle. The first one
-/// that fits into the window is used; the usual 80 columns are enough for the last one. The widths are
-/// odd, so there is a column exactly in the middle of the screen.
-const SPACINGS: [(usize, usize); 4] = [(2, 19), (2, 17), (1, 17), (0, 17)];
-/// Columns of a queue and a board, of the borders on both sides of the board, and of the bar that shows
-/// garbage.
-const SIDE_WIDTH: usize = 8 + 20 + 2 + 1;
-
-/// Chooses from `SPACINGS` for a window of this width.
-pub(super) fn spacing(window_width: usize) -> (usize, usize) {
-    let fits = |&(gap, shared): &(usize, usize)| 2 * (SIDE_WIDTH + gap) + shared <= window_width;
-    let least = SPACINGS[SPACINGS.len() - 1];
-    SPACINGS.into_iter().find(fits).unwrap_or(least)
-}
-
 /// Both sides of a match.
 pub struct Duel<'a> {
     pub game: &'a Game,
@@ -29,7 +14,6 @@ pub struct Duel<'a> {
 pub(super) struct Side {
     pub field: Field,
     pub queue: Queue,
-    pub score: u32,
     pub lines: u32,
     pub pending_garbage: u32,
 }
@@ -42,7 +26,6 @@ impl Side {
         Self {
             field,
             queue,
-            score: player.score,
             lines: player.lines,
             pending_garbage: player.pending_garbage,
         }

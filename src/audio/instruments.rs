@@ -116,8 +116,8 @@ pub static WHISTLE: Instrument = Instrument {
     sustain: 0.8,
     release: 0.08,
     vibrato: 0.14,
-    level: 0.12,
-    room: 0.45,
+    level: 0.15,
+    room: 0.15,
     ..PLAIN
 };
 pub static BRASS: Instrument = Instrument {

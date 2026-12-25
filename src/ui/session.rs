@@ -18,7 +18,7 @@ pub fn key_hints(settings: &Settings, esc: &str) -> String {
     } else {
         ""
     };
-    format!("←→↓ Move  ↑ Turn  Space Drop  {hold}Esc {esc}")
+    format!("← → ↓ Move  ↑ Turn  Space Drop  {hold}Esc {esc}")
 }
 
 /// Opens and closes the menu during a game.
@@ -335,8 +335,9 @@ mod tests {
             // The next piece is there.
             session.started -= Duration::from_secs(1);
             session.game.update(session.now());
-            let earlier = |at| at - Duration::from_millis(after_ms);
-            session.last_drop = session.last_drop.map(earlier);
+            // However long that has taken.
+            let last = Instant::now() - Duration::from_millis(after_ms);
+            session.last_drop = session.last_drop.map(|_| last);
             let events = session.react(key(KeyCode::Char(' '), repeated), is_down);
             events.contains(&Event::HardDropped)
         };

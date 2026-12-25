@@ -62,7 +62,7 @@ impl Clock {
             .map_or(usize::MAX, |step| step as usize + 1)
     }
 
-    /// Goes up and down between 0 and 1 once per second.
+    /// Goes up and down between 0.1 and 1 once per second.
     pub fn pulse(&mut self) -> f32 {
         let angle = self.tick(Duration::from_millis(100)) as f32 / 10.0 * TAU;
         0.55 - 0.45 * angle.cos()

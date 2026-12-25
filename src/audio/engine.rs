@@ -297,6 +297,12 @@ impl Engine {
         (engine, Remote { music, effects })
     }
 
+    /// Goes on with another device. Only the notes that are playing right now do not fit it.
+    pub fn set_rate(&mut self, rate: u32) {
+        self.rate = rate as f32;
+        self.room = Room::new(self.rate);
+    }
+
     fn change_music(&mut self, order: Music) {
         if let Music::Start { .. } | Music::Stop = order {
             // One that has not even begun can go at once.
@@ -503,7 +509,9 @@ mod tests {
         song.cues[0].length = 100.0;
         song.length = 100.0;
         remote.music(start(song, false));
-        listen(&mut engine, 0.5);
+        // The orders have to come in the middle of a block. At its edge, a jump would be between two
+        // calls of `listen`, where nobody looks.
+        listen(&mut engine, 0.501);
         let step = |samples: &[f32]| {
             let steps = samples.windows(2).map(|pair| (pair[1] - pair[0]).abs());
             steps.fold(0.0, f32::max)

@@ -144,31 +144,33 @@ impl Setting {
     pub const RULES: &[Self] = &[
         Self::LockDelay,
         Self::MoveReset,
-        Self::ClearDelay,
         Self::EntryDelay,
+        Self::ClearDelay,
         Self::Bag,
         Self::Srs,
     ];
     /// What makes up `Handling`, in menu order.
     pub const HANDLING: &[Self] = &[Self::SlideDelay, Self::SlideStep, Self::DropStep];
 
-    /// The settings that everybody should come across in `mode`, in menu order. The rules of a match
-    /// are not up for choice.
-    pub fn for_mode(mode: GameMode) -> &'static [Self] {
+    /// The settings that everybody should come across in `mode`, in menu order: what a game is about,
+    /// and what helps the player. The rules of a match are not up for choice.
+    pub fn for_mode(mode: GameMode) -> [&'static [Self]; 2] {
         use Setting::*;
-        match mode {
-            GameMode::Marathon => &[Level, MarathonGoal, LevelCap, NextCount, Ghost, Hold],
-            GameMode::Endless => &[Level, LevelCap, NextCount, Ghost, Hold],
-            GameMode::Sprint => &[SprintGoal, NextCount, Ghost, Hold],
-            GameMode::Ultra => &[UltraTime, NextCount, Ghost, Hold],
-            GameMode::Zen => &[NextCount, Ghost, Hold],
-            GameMode::Versus => &[],
-        }
+        let about: &[Self] = match mode {
+            GameMode::Marathon => &[Level, MarathonGoal, LevelCap],
+            GameMode::Endless => &[Level, LevelCap],
+            GameMode::Sprint => &[SprintGoal],
+            GameMode::Ultra => &[UltraTime],
+            GameMode::Zen => &[],
+            GameMode::Versus => return [&[], &[]],
+        };
+        [about, &[NextCount, Ghost, Hold]]
     }
 
     /// Every line of the menu. What several modes have in common comes up more than once.
     pub fn all() -> impl Iterator<Item = Self> {
         let basic = GameMode::ALL.into_iter().flat_map(Self::for_mode);
+        let basic = basic.flatten();
         basic.chain(Self::RULES).chain(Self::HANDLING).copied()
     }
 
@@ -276,10 +278,8 @@ mod tests {
     use super::*;
 
     fn basic_settings() -> impl Iterator<Item = Setting> {
-        GameMode::ALL
-            .into_iter()
-            .flat_map(Setting::for_mode)
-            .copied()
+        let basic = GameMode::ALL.into_iter().flat_map(Setting::for_mode);
+        basic.flatten().copied()
     }
 
     fn details() -> impl Iterator<Item = Setting> {

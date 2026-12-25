@@ -11,14 +11,12 @@ pub enum Screen<'a> {
     Panel(Menu<'a>),
     /// The settings for games in this mode, which start with this level or have reached it.
     Settings(GameMode, u32, Menu<'a>),
-    /// The ways to a match.
-    Versus(Menu<'a>),
-    /// The leaderboard of a mode, best result first.
-    Records(GameMode, &'a [ScoreRecord]),
+    /// The leaderboard of a mode, best result first. The menu has a title, but nothing to choose.
+    Records(GameMode, &'a [ScoreRecord], Menu<'a>),
     /// What the keys do, and which release this is.
-    Controls(&'a [(&'a str, &'a str)], &'a str),
-    /// Waiting for somebody to join.
-    Lobby(Lobby<'a>),
+    Controls(Menu<'a>, &'a str),
+    /// Waiting for somebody to join, with such a menu as well.
+    Lobby(Lobby<'a>, Menu<'a>),
     /// A game for one player.
     Solo(&'a Game, SoloState<'a>),
     /// A match.
@@ -51,14 +49,28 @@ pub enum SoloState<'a> {
     Playing { is_waiting: bool, keys: &'a str },
     /// All pieces are out of sight.
     Paused(Menu<'a>),
-    /// `rank` is the place among the records, counted from 0.
-    Over { rank: Option<usize>, menu: Menu<'a> },
+    /// The result, beside the last board.
+    Over { ending: Ending, menu: Menu<'a> },
+}
+
+/// How a game for one player has ended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ending {
+    Lost,
+    /// The goal has been reached, the time is up, or the player has had enough.
+    Done,
+    /// However that was, something has been better than ever before.
+    Record,
 }
 
 /// What is going on in a match.
 pub enum DuelState<'a> {
-    /// How many seconds are left, once the host has told.
-    Countdown(Option<u8>),
+    /// How many seconds are left, once the host has told. The player may have been asked whether to
+    /// leave already.
+    Countdown {
+        count: Option<u8>,
+        is_leaving: bool,
+    },
     Playing {
         keys: &'a str,
     },
@@ -85,16 +97,22 @@ impl Screen<'_> {
             Self::Main(_, menu)
             | Self::Panel(menu)
             | Self::Settings(_, _, menu)
-            | Self::Versus(menu)
+            | Self::Records(_, _, menu)
+            | Self::Controls(menu, _)
+            | Self::Lobby(_, menu)
             | Self::Solo(_, SoloState::Paused(menu) | SoloState::Over { menu, .. })
             | Self::Duel(_, DuelState::Menu(menu) | DuelState::Over { menu, .. }) => {
                 &menu.content.keys
             }
             Self::Solo(_, SoloState::Playing { keys, .. })
             | Self::Duel(_, DuelState::Playing { keys }) => keys,
-            Self::Records(..) => "←→ Mode   Esc Back",
-            Self::Controls(..) | Self::Lobby(_) => "Esc Back",
-            Self::Duel(_, DuelState::Countdown(_)) => "Esc Cancel",
+            Self::Duel(_, DuelState::Countdown { is_leaving, .. }) => {
+                if *is_leaving {
+                    "Esc again to leave"
+                } else {
+                    "Esc Cancel"
+                }
+            }
         }
     }
 }

@@ -1,33 +1,32 @@
-//! A landscape in which boards stand like towers.
+//! A landscape in front of which everything else stands.
 //!
 //! Every mode is a place, every level an hour of the night, and the sun shows how far the player is.
 //! In windows that are too small for all that, the other style takes over.
 
+mod board;
+mod brush;
 mod color;
 mod duel;
-mod letters;
-mod lines;
 mod look;
 mod main_menu;
 mod motion;
-mod pages;
 mod picture;
 mod scenery;
 mod solo;
-mod stage;
 #[cfg(test)]
 mod tests;
-mod tower;
+mod title;
 
 use std::time::Duration;
 
-use super::{DuelState, Screen, SoloState, text};
+use super::{DuelState, Screen, SoloState, pages};
 use crate::game::GameMode;
 use crate::terminal::Frame;
+use brush::Brush;
+use look::Look;
 use motion::{Clock, Phase};
-use picture::{Picture, length};
-use scenery::{Landscape, Ring};
-use tower::Brush;
+use picture::Glass;
+use scenery::{Landscape, Painting, Ring};
 
 /// Columns and rows of the smallest window that has enough room.
 pub const MIN_SIZE: (usize, usize) = (80, 24);
@@ -35,13 +34,15 @@ pub const MIN_SIZE: (usize, usize) = (80, 24);
 /// to a new place.
 const WAVE_STEPS: i32 = 13;
 const SUN_STEPS: i32 = 10;
+/// How much light a landscape loses behind a page that is not about a game, and how much a garden does.
+/// Blossoms are almost as bright as words.
+const DIMMED: [f32; 2] = [0.45, 0.6];
 
 /// What is going on. Some things are only to be seen at the beginning of an act.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Act {
-    Menu(GameMode),
+    Main,
     Page,
-    Records(GameMode),
     Solo,
     SoloOver,
     Countdown(Option<u8>),
@@ -52,32 +53,29 @@ enum Act {
 impl Act {
     fn of(screen: &Screen) -> Self {
         match screen {
-            Screen::Main(about, _) => Self::Menu(about.mode),
-            Screen::Records(mode, _) => Self::Records(*mode),
+            Screen::Main(..) => Self::Main,
             Screen::Panel(_)
             | Screen::Settings(..)
-            | Screen::Versus(_)
+            | Screen::Records(..)
             | Screen::Controls(..)
-            | Screen::Lobby(_) => Self::Page,
+            | Screen::Lobby(..) => Self::Page,
             Screen::Solo(_, SoloState::Over { .. }) => Self::SoloOver,
             Screen::Solo(..) => Self::Solo,
-            Screen::Duel(_, DuelState::Countdown(count)) => Self::Countdown(*count),
+            Screen::Duel(_, DuelState::Countdown { count, .. }) => Self::Countdown(*count),
             Screen::Duel(_, DuelState::Over { .. }) => Self::MatchOver,
             Screen::Duel(..) => Self::Match,
         }
     }
 }
 
-/// How large blocks and letters are in a window of this size.
-fn scale_for((width, rows): (i32, i32)) -> i32 {
-    if width >= 150 && rows >= 46 { 2 } else { 1 }
-}
-
 /// Remembers what has been on the screen, so that something new can take its place bit by bit.
 #[derive(Default)]
 pub struct Fancy {
+    /// Whether the player is in another window.
+    pub is_alone: bool,
     act: Option<Phase<Act>>,
     backdrop: Option<Backdrop>,
+    glass: [Glass; 2],
     /// When the last frame was drawn, and how long clouds and waves have been moving until then.
     last: Duration,
     drift: Duration,
@@ -88,7 +86,7 @@ impl Fancy {
         let (width, rows) = frame.size();
         let size = (width as i32, rows as i32);
         // While somebody plays, nothing moves that does not matter to the game.
-        let is_drifting = !screen.is_playing();
+        let is_drifting = !screen.is_playing() && !self.is_alone;
         if is_drifting {
             self.drift += now.saturating_sub(self.last);
         }
@@ -99,45 +97,40 @@ impl Fancy {
         if act.current != current {
             act.change(current, now);
         }
-        let landscape = landscape(screen, size).unwrap_or_else(|| match &self.backdrop {
-            // It stays as it is.
-            Some(backdrop) => backdrop.behind_a_page(size),
-            None => main_menu::poster(GameMode::Marathon, 1, size),
-        });
-        let look = landscape.look;
+        let landscape = landscape(screen, size, self.backdrop.as_ref());
         let rings = match screen {
             Screen::Solo(game, SoloState::Playing { .. }) => solo::rings(game, &mut clock),
+            Screen::Duel(..) => duel::rings(act, &mut clock),
             _ => Vec::new(),
         };
         let new = || Backdrop::new(landscape.clone(), size, now);
         let backdrop = self.backdrop.get_or_insert_with(new);
         backdrop.change(landscape, size, &mut clock);
-        let mut picture = backdrop.paint(rings, &mut clock);
+        let look = backdrop.landscape.current.look;
+        let painting = backdrop.paint(rings, &mut clock);
 
-        let brush = &mut Brush {
+        let mut picture = painting.picture.clone();
+        let mut brush = Brush {
             picture: &mut picture,
+            glass: &mut self.glass,
             look,
-            scale: scale_for(size),
+            sun: painting.sun,
+            clock: &mut clock,
+            age: act.age(now),
+            depth: 0,
+            has_water: false,
         };
-        let clock = &mut clock;
         match screen {
-            Screen::Main(about, menu) => main_menu::draw(brush, about, *menu, act, clock),
-            Screen::Panel(menu) => pages::draw(brush, *menu, ""),
-            Screen::Settings(mode, _, menu) => pages::draw(brush, *menu, text::mode(*mode)),
-            Screen::Versus(menu) => main_menu::draw_versus(brush, *menu),
-            Screen::Records(mode, records) => {
-                pages::draw_records(brush, *mode, records, act, clock);
-            }
-            Screen::Controls(keys, version) => pages::draw_controls(brush, keys, version),
-            Screen::Lobby(lobby) => duel::draw_lobby(brush, lobby, clock),
-            Screen::Solo(game, state) => solo::draw(brush, game, state, act, clock),
-            Screen::Duel(duel, state) => duel::draw(brush, duel, state, act, clock),
+            Screen::Main(..) => main_menu::draw_behind(&mut brush, act),
+            Screen::Solo(game, state) => solo::draw_behind(&mut brush, game, state, act),
+            Screen::Duel(duel, state) => duel::draw_behind(&mut brush, duel, state),
+            _ => {}
         }
-        if !is_known(screen) {
-            let keys = screen.keys();
-            let left = (size.0 - length(keys)) / 2;
-            picture.write(left, size.1 - 1, keys, look.faint());
+        pages::draw(&mut brush, screen);
+        if let Screen::Solo(game, state) = screen {
+            solo::draw_in_front(&mut brush, game, state);
         }
+        painting.light_stars(&mut picture);
         picture.show(frame);
         frame.needs_colors = true;
         if let Some(time) = clock.lasts() {
@@ -146,31 +139,36 @@ impl Fancy {
     }
 }
 
-/// Whether the player is in the middle of a game and has found the most important key already.
-fn is_known(screen: &Screen) -> bool {
-    match screen {
-        Screen::Solo(game, SoloState::Playing { .. }) => game.last_drop().is_some(),
-        Screen::Duel(duel, DuelState::Playing { .. }) => duel.game.last_drop().is_some(),
-        _ => false,
-    }
-}
-
-/// What is behind a screen, unless that does not matter to it.
-fn landscape(screen: &Screen, size: (i32, i32)) -> Option<Landscape> {
-    let dimmed = |mode, level| Landscape {
-        dimmed: pages::DIMMED,
-        ..main_menu::poster(mode, level, size)
+/// What is behind a screen, and what has been there before.
+fn landscape(screen: &Screen, size: (i32, i32), before: Option<&Backdrop>) -> Landscape {
+    let (mode, look) = match screen {
+        Screen::Main(about, _) => return main_menu::landscape(about.mode, about.level, size),
+        Screen::Solo(game, state) => return solo::landscape(game, state, size),
+        Screen::Duel(duel, state) => return duel::landscape(duel, state, size),
+        Screen::Settings(mode, level, _) => (*mode, Look::of(*mode, *level)),
+        Screen::Records(mode, ..) => (*mode, Look::of(*mode, 1)),
+        // Only the way to a match has such pages.
+        Screen::Panel(_) | Screen::Lobby(..) => (GameMode::Versus, Look::of(GameMode::Versus, 1)),
+        // It goes with every place.
+        Screen::Controls(..) => {
+            let before = before.map(|backdrop| &backdrop.landscape.current);
+            let place = before.map(|landscape| (landscape.place, landscape.look));
+            place.unwrap_or((GameMode::Marathon, Look::at_level(1)))
+        }
     };
-    Some(match screen {
-        Screen::Main(about, _) => main_menu::poster(about.mode, about.level, size),
-        Screen::Settings(mode, level, _) => dimmed(*mode, *level),
-        Screen::Records(mode, _) => dimmed(*mode, 1),
-        Screen::Panel(_) | Screen::Versus(_) => dimmed(GameMode::Versus, 1),
-        Screen::Controls(..) => return None,
-        Screen::Lobby(_) => duel::lobby_landscape(size),
-        Screen::Solo(game, state) => solo::landscape(game, state, size),
-        Screen::Duel(duel, state) => duel::landscape(duel, state, size),
-    })
+    // Words are where the sun would be.
+    let page = Landscape::new(mode, look, solo::sun(size, solo::SUNSET), size.0);
+    // During a game, everything stays where it is.
+    let before = before.filter(|backdrop| backdrop.size == size);
+    let before = before.map(|backdrop| &backdrop.landscape.current);
+    let page = before
+        .filter(|landscape| landscape.is_like(&page))
+        .map_or(page, Landscape::clone);
+    Landscape {
+        dimmed: DIMMED[usize::from(mode == GameMode::Zen)],
+        is_eclipsed: false,
+        ..page
+    }
 }
 
 /// The landscape behind a screen. A new one comes as a wave out of the sun.
@@ -181,7 +179,7 @@ struct Backdrop {
     sun: Phase<i32>,
     /// The last picture and what it was made from. Copying it takes much less time than painting it
     /// again, and while somebody plays, it hardly ever changes.
-    painted: Option<(View, Picture)>,
+    painted: Option<(View, Painting)>,
 }
 
 /// Everything that a picture of a landscape depends on: the landscape, a step of the clouds and waves,
@@ -196,24 +194,6 @@ impl Backdrop {
             landscape: Phase::new(landscape, now),
             sun,
             painted: None,
-        }
-    }
-
-    /// The same landscape for a page that goes with all of them.
-    fn behind_a_page(&self, size: (i32, i32)) -> Landscape {
-        let current = &self.landscape.current;
-        let landscape = if size == self.size {
-            current.clone()
-        } else {
-            Landscape {
-                look: current.look,
-                ..main_menu::poster(current.place, 1, size)
-            }
-        };
-        Landscape {
-            dimmed: pages::DIMMED,
-            is_eclipsed: false,
-            ..landscape
         }
     }
 
@@ -253,24 +233,26 @@ impl Backdrop {
         }
     }
 
-    fn paint(&mut self, rings: Vec<Ring>, clock: &mut Clock) -> Picture {
-        let tick = clock.drift();
+    fn paint(&mut self, rings: Vec<Ring>, clock: &mut Clock) -> Painting {
         let mut landscape = self.landscape.current.clone();
         landscape.sun.y = self.sun_at(clock);
+        // The landscape before it can be another one.
+        let is_alive = landscape.is_alive() || self.wave_step(clock).is_some();
+        let tick = if is_alive { clock.drift() } else { 0 };
         let view = (landscape, tick, rings);
-        let mut picture = match self.painted.take() {
-            Some((last, picture)) if last == view => picture,
+        let mut painting = match self.painted.take() {
+            Some((last, painting)) if last == view => painting,
             _ => view.0.paint(self.size, tick, &view.2),
         };
-        self.painted = Some((view, picture.clone()));
+        self.painted = Some((view, painting.clone()));
         let wave = self.landscape.before.as_ref().zip(self.wave_step(clock));
         if let Some((before, step)) = wave {
-            let old = before.paint(self.size, tick, &[]);
             let (width, rows) = self.size;
             let end = width as f32 / 1.2 + 2.0 * rows as f32;
             let radius = end * step as f32 / WAVE_STEPS as f32;
-            picture.keep(&old, |x, y| before.sun.distance(x, y) >= radius);
+            let is_old = |x, y| before.sun.distance(x, y) >= radius;
+            painting.keep(before.paint(self.size, tick, &[]), is_old);
         }
-        picture
+        painting
     }
 }
