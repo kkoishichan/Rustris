@@ -76,6 +76,12 @@ pub static HARP: Instrument = Instrument {
     room: 0.4,
     ..PLAIN
 };
+/// Its strings are damped at the end of a note, and it does not fill the room.
+pub static LUTE: Instrument = Instrument {
+    release: 0.1,
+    room: 0.25,
+    ..HARP
+};
 pub static PIZZICATO: Instrument = Instrument {
     wave: Wave::String(0.55, 0.55),
     release: 0.08,

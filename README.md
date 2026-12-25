@@ -74,14 +74,15 @@ The setting **Style** decides what the game looks and sounds like. The screens a
 
 Every mode has a tune of its own, and all of them are old enough to belong to everybody:
 
-| Mode     | Tune                                           |
-| -------- | ---------------------------------------------- |
-| Marathon | Korobeiniki, a Russian folk song               |
-| Sprint   | Edvard Grieg: In the Hall of the Mountain King |
-| Ultra    | Drunken Sailor, a sea shanty                   |
-| Endless  | Johann Sebastian Bach: Prelude in C major      |
-| Zen      | Erik Satie: Gymnopédie No. 1                   |
-| Versus   | Wolfgang Amadeus Mozart: Turkish March         |
+| Mode      | Tune                                                 |
+| --------- | ---------------------------------------------------- |
+| Marathon  | Korobeiniki, a Russian folk song                     |
+| Sprint    | Pyotr Tchaikovsky: Trepak from The Nutcracker        |
+| Ultra     | Ivan Larionov: Kalinka                               |
+| Endless   | Johann Sebastian Bach: Menuet from French Suite No. 3 |
+| Zen       | Erik Satie: Gymnopédie No. 1                         |
+| Challenge | Edvard Grieg: In the Hall of the Mountain King       |
+| Versus    | Antonio Vivaldi: Summer from The Four Seasons        |
 
 The further a game has come, the faster the tune gets and the more instruments join in, and when the stack is close to the top, everybody hurries. In Zen, the music does not hurry either. Most sound effects take their notes from the chord that is being played. There are no sound files: everything is made while it plays.
 
