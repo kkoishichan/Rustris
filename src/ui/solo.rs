@@ -15,6 +15,8 @@ use crate::storage::{Placement, Records, is_ranked};
 const RETRY_KEY: KeyCode = KeyCode::Char('r');
 /// How often to redraw a running clock.
 const CLOCK_REFRESH: Duration = Duration::from_millis(32);
+/// When so little time is left, the player hears every second.
+const LAST_SECONDS: u64 = 10;
 
 #[derive(Clone, Copy)]
 enum End {
@@ -50,11 +52,24 @@ pub fn run(console: &mut Console, mode: GameMode, records: &mut Records) -> io::
 }
 
 fn play(console: &mut Console, mode: GameMode) -> io::Result<(Game, End)> {
+    console.audio.stop_bgm();
     let mut session = Session::prepare(Game::new(mode, &console.settings));
     let keys = key_hints(&console.settings, "Pause");
-    console.audio.start_bgm();
+    let mut has_begun = false;
+    let mut last_seconds = seconds_left(&session.game);
     loop {
         session.advance(console);
+        if !has_begun && !session.is_waiting() {
+            has_begun = true;
+            console.audio.play(Sfx::Go);
+            console.audio.start_bgm(&session.game);
+        }
+        console.audio.follow(&session.game);
+        let seconds = seconds_left(&session.game);
+        if seconds < last_seconds {
+            last_seconds = seconds;
+            console.audio.play(Sfx::Tick);
+        }
         let Some(mut timeout) = session.idle_time() else {
             return Ok((session.game, End::Finished));
         };
@@ -83,6 +98,12 @@ fn play(console: &mut Console, mode: GameMode) -> io::Result<(Game, End)> {
             session.press(key, console);
         }
     }
+}
+
+/// Full seconds until time is up, but not more than those that the player hears.
+fn seconds_left(game: &Game) -> u64 {
+    let left = game.time_remaining().map(|left| left.as_secs());
+    left.map_or(LAST_SECONDS, |left| left.min(LAST_SECONDS))
 }
 
 /// The pause menu. Returns `None` if the game goes on.
@@ -131,7 +152,7 @@ fn pause(console: &mut Console, game: &Game) -> io::Result<Option<End>> {
         });
         match item {
             Item::Resume => return Ok(None),
-            Item::Settings => settings::run_in_game(console, game.mode)?,
+            Item::Settings => settings::run_in_game(console, game.mode, game.level)?,
             Item::Help => help::run(console)?,
             Item::Retry => return Ok(Some(End::Retry)),
             Item::Leave => return Ok(Some(leave)),
@@ -154,9 +175,10 @@ fn show_result(
         // The player may also have chosen to stop.
         (game.phase != Phase::Over).then_some("GAME ENDED")
     };
-    console.audio.play(match success {
-        Some(_) => Sfx::Clear,
-        None => Sfx::GameOver,
+    console.audio.play(match (&placement, success) {
+        (Some(_), _) => Sfx::NewRecord,
+        (None, Some(_)) => Sfx::Clear,
+        (None, None) => Sfx::GameOver,
     });
 
     let mut page = match success {
@@ -190,5 +212,28 @@ fn show_result(
         };
         console.audio.play(Sfx::MenuSelect);
         return Ok(again);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::Settings;
+
+    #[test]
+    fn the_last_seconds_can_be_heard() {
+        let mut game = Game::new(GameMode::Ultra, &Settings::default());
+        let time = u64::from(game.settings.ultra_time);
+        let mut left_at = |left_ms: u64| {
+            game.update(Duration::from_millis(1000 * time - left_ms));
+            seconds_left(&game)
+        };
+        assert_eq!(
+            [60_000, 10_000, 9_999, 9_000, 999].map(&mut left_at),
+            [10, 10, 9, 9, 0]
+        );
+        // Other modes do not run out of time.
+        let game = Game::new(GameMode::Sprint, &Settings::default());
+        assert_eq!(seconds_left(&game), LAST_SECONDS);
     }
 }

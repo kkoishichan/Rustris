@@ -85,9 +85,10 @@ impl Restorer {
 /// Runs the settings menu for games in `mode`.
 pub fn run(console: &mut Console, mode: GameMode) -> io::Result<()> {
     if mode == GameMode::Versus {
-        return run_personal(console, mode, ["All matches use", "the default rules"]);
+        let reason = ["All matches use", "the default rules"];
+        return run_personal(console, mode, None, reason);
     }
-    run_page(console, mode, Scope::Everything, |console| {
+    run_page(console, mode, None, Scope::Everything, |console| {
         let settings = &console.settings;
         let page = add_settings(Panel::new("SETTINGS"), Setting::for_mode(mode), settings);
         let mut details = Setting::RULES.iter().chain(Setting::HANDLING);
@@ -98,14 +99,15 @@ pub fn run(console: &mut Console, mode: GameMode) -> io::Result<()> {
     })
 }
 
-/// The settings menu during a game.
-pub fn run_in_game(console: &mut Console, mode: GameMode) -> io::Result<()> {
-    run_personal(console, mode, ["Rules are fixed", "during a game"])
+/// The settings menu during a game that has reached this level.
+pub fn run_in_game(console: &mut Console, mode: GameMode, level: u32) -> io::Result<()> {
+    let reason = ["Rules are fixed", "during a game"];
+    run_personal(console, mode, Some(level), reason)
 }
 
 /// The finer points of the rules, and how to control the game.
 fn run_advanced(console: &mut Console, mode: GameMode) -> io::Result<()> {
-    run_page(console, mode, Scope::Details, |console| {
+    run_page(console, mode, None, Scope::Details, |console| {
         let settings = &console.settings;
         let page = add_settings(Panel::new("ADVANCED"), Setting::RULES, settings);
         add_handling(page.blank(), console.terminal.follows_keys(), settings).blank()
@@ -113,8 +115,13 @@ fn run_advanced(console: &mut Console, mode: GameMode) -> io::Result<()> {
 }
 
 /// What players can choose for themselves even when the rules are fixed, for the given reason.
-fn run_personal(console: &mut Console, mode: GameMode, reason: [&str; 2]) -> io::Result<()> {
-    run_page(console, mode, Scope::Handling, |console| {
+fn run_personal(
+    console: &mut Console,
+    mode: GameMode,
+    level: Option<u32>,
+    reason: [&str; 2],
+) -> io::Result<()> {
+    run_page(console, mode, level, Scope::Handling, |console| {
         let page = Panel::new("SETTINGS").hint(reason);
         let page = add_look_and_sound(page.blank(), console);
         let follows_keys = console.terminal.follows_keys();
@@ -123,10 +130,12 @@ fn run_personal(console: &mut Console, mode: GameMode, reason: [&str; 2]) -> io:
 }
 
 /// Shows a page until the player leaves it. What `build` returns only lacks "Restore defaults", "Back"
-/// and, below that, the explanation of the item that the cursor is on.
+/// and, below that, the explanation of the item that the cursor is on. `level` is that of the game that
+/// is going on, if there is one.
 fn run_page(
     console: &mut Console,
     mode: GameMode,
+    level: Option<u32>,
     scope: Scope,
     build: impl Fn(&Console) -> Panel<Item>,
 ) -> io::Result<()> {
@@ -146,7 +155,7 @@ fn run_page(
         let cursor = cursor.get_or_insert(page.below(Item::Back));
         let page =
             explain(page, *cursor, console).keys("↑↓ Select  ←→ Change  Enter Confirm  Esc Back");
-        let level = console.settings.level;
+        let level = level.unwrap_or(console.settings.level);
         let screen = |menu| Screen::Settings(mode, level, menu);
         let timeout = save_at.saturating_duration_since(Instant::now());
         // Moving the cursor changes the explanation, so `ask_on` would not do.
@@ -186,6 +195,8 @@ fn run_page(
                     Style::Classic => Style::Fancy,
                     Style::Fancy => Style::Classic,
                 });
+                // The whole window would flicker if the key was being held.
+                console.settle();
                 console.audio.play(Sfx::MenuMove);
             }
             (KeyCode::Enter | KeyCode::Left | KeyCode::Right, Item::Sound(channel)) => {

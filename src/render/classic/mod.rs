@@ -42,16 +42,24 @@ pub fn draw(frame: &mut Frame, screen: &Screen) {
     }
 }
 
+/// How many columns the records can spare for a score or a time.
+const MAX_RESULT_WIDTH: usize = 9;
+
 fn records_page(mode: GameMode, records: &[ScoreRecord]) -> Panel<()> {
     let measure = if is_ranked_by_time(mode) {
         "TIME"
     } else {
         "SCORE"
     };
-    let results: Vec<String> = records
-        .iter()
-        .map(|record| text::result(record, mode))
-        .collect();
+    let results = records.iter().map(|record| {
+        let result = text::result(record, mode);
+        if result.len() > MAX_RESULT_WIDTH {
+            result.replace(',', "")
+        } else {
+            result
+        }
+    });
+    let results: Vec<String> = results.collect();
     let width = results.iter().map(String::len).max().unwrap_or(0).max(7);
     let line = |place: usize, result: &str, lines: &str, level: &str| {
         format!("{:>2} {result:>width$} {lines:>4} {level:>2}", place + 1)

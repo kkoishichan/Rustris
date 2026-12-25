@@ -1,8 +1,16 @@
-use rodio::Sink;
-
 use super::Sfx;
-use super::output::{self, Output};
-use super::synth::{Mono, PolySource, SfxSource};
+use super::band::{Band, Score};
+use super::engine::{Effects, Mood, Music, Remote};
+use super::output;
+use crate::game::{Game, GameMode, Progress};
+
+/// The level at which the music is as exciting as it gets.
+const WILDEST_LEVEL: u32 = 15;
+/// In a match, the music is in full swing from the beginning, and wildest after this many lines.
+const MATCH_TENSION: f32 = 0.4;
+const WILDEST_LINES: u32 = 60;
+/// Steps between calm and exciting. The music does not have to hear about anything smaller.
+const TENSION_STEPS: f32 = 50.0;
 
 /// The two things that can be switched on and off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,41 +21,73 @@ pub enum Channel {
 
 /// Background music and sound effects. Without a sound device nothing in here does anything.
 pub struct Audio {
-    output: Option<Output>,
-    bgm: Option<Sink>,
-    sfx: Option<Sink>,
-    /// The sound of a new level. Behind the other effects, the first move of the next piece would
-    /// often cut it off.
-    fanfare: Option<Sink>,
+    device: Option<Remote>,
+    band: Band,
+    /// The mode whose song is playing or on pause.
+    song: Option<GameMode>,
+    mood: Mood,
     bgm_on: bool,
     sfx_on: bool,
     bgm_paused: bool,
+    /// Whether the player is here, and not in another window.
+    has_focus: bool,
+}
+
+impl Mood {
+    /// What a game sounds like at the moment.
+    fn of(game: &Game) -> Self {
+        let tension = match game.mode {
+            GameMode::Marathon | GameMode::Endless => {
+                game.level.saturating_sub(1) as f32 / (WILDEST_LEVEL - 1) as f32
+            }
+            GameMode::Sprint | GameMode::Ultra => Progress::of(game).goal.unwrap_or(0.0),
+            GameMode::Versus => MATCH_TENSION + game.lines as f32 / WILDEST_LINES as f32,
+        };
+        Self {
+            tension: (tension.min(1.0) * TENSION_STEPS).round() / TENSION_STEPS,
+            is_urgent: game.is_in_danger(),
+            is_far: false,
+        }
+    }
 }
 
 impl Audio {
-    pub fn new() -> Self {
-        Self::with_output(output::open())
+    pub fn new(band: Band) -> Self {
+        Self::with_device(output::open(), band)
     }
 
     #[cfg(test)]
     pub fn without_device() -> Self {
-        Self::with_output(None)
+        Self::with_device(None, Band::default())
     }
 
-    fn with_output(output: Option<Output>) -> Self {
+    fn with_device(device: Option<Remote>, band: Band) -> Self {
         Self {
-            output,
-            bgm: None,
-            sfx: None,
-            fanfare: None,
+            device,
+            band,
+            song: None,
+            mood: Mood::default(),
             bgm_on: true,
             sfx_on: true,
             bgm_paused: false,
+            has_focus: true,
+        }
+    }
+
+    fn change_music(&self, order: Music) {
+        if let Some(device) = &self.device {
+            device.music(order);
+        }
+    }
+
+    fn change_effects(&self, order: Effects) {
+        if let Some(device) = &self.device {
+            device.effects(order);
         }
     }
 
     pub fn has_device(&self) -> bool {
-        self.output.is_some()
+        self.device.is_some()
     }
 
     /// Whether the player wants to hear a channel, with or without a device.
@@ -64,14 +104,15 @@ impl Audio {
 
     pub fn switch(&mut self, channel: Channel, on: bool) {
         match channel {
-            Channel::Bgm => self.bgm_on = on,
+            Channel::Bgm => {
+                self.bgm_on = on;
+                self.change_music(Music::Pause(self.is_paused()));
+            }
             Channel::Sfx => {
                 self.sfx_on = on;
-                self.sfx = None;
-                self.fanfare = None;
+                self.change_effects(Effects::Hush);
             }
         }
-        self.apply_bgm_state();
     }
 
     /// Does nothing without a device: the player could not tell, but would miss the music the next time
@@ -83,143 +124,143 @@ impl Audio {
         }
     }
 
-    /// Starts a sound on a sink of its own.
-    ///
-    /// A sound is cut off by dropping its sink, which only sets a flag for the audio thread.
-    /// `Sink::clear` would instead block the game until that thread gets to it, and forever if the
-    /// sound device has gone away.
-    fn start(
-        &self,
-        samples: impl Iterator<Item = f32> + Send + 'static,
-        paused: bool,
-    ) -> Option<Sink> {
-        let output = self.output.as_ref()?;
-        let (sink, queue) = Sink::new_idle();
-        if paused {
-            sink.pause();
+    /// Lets the other band play. It goes on where this one has stopped.
+    pub fn set_band(&mut self, band: Band) {
+        if self.band == band {
+            return;
         }
-        sink.append(Mono(samples));
-        // Until its first sound has begun, a queue states a sample rate of its own, and the
-        // beginning would be played too fast.
-        output.add(Mono(queue));
-        Some(sink)
-    }
-
-    fn apply_bgm_state(&self) {
-        if let Some(bgm) = &self.bgm {
-            if self.bgm_on && !self.bgm_paused {
-                bgm.play();
-            } else {
-                bgm.pause();
-            }
+        self.band = band;
+        let Some(mode) = self.song else {
+            return;
+        };
+        if self.mood.is_far {
+            self.begin(mode);
+        } else {
+            self.change_music(Music::Replace(Score::new(mode, band)));
         }
     }
 
-    /// Plays the music from the beginning.
-    pub fn start_bgm(&mut self) {
+    /// The music of the menus does not follow the player into other windows. A game that goes on there
+    /// keeps its music.
+    fn is_paused(&self) -> bool {
+        self.bgm_paused || !self.bgm_on || (self.mood.is_far && !self.has_focus)
+    }
+
+    pub fn set_focus(&mut self, has_focus: bool) {
+        if self.has_focus != has_focus {
+            self.has_focus = has_focus;
+            self.change_music(Music::Pause(self.is_paused()));
+        }
+    }
+
+    /// Plays the song of a game from the beginning.
+    pub fn start_bgm(&mut self, game: &Game) {
+        self.follow(game);
+        self.begin(game.mode);
+    }
+
+    /// Lets the song of a mode be heard from afar, for as long as the player is in the menus. Old
+    /// consoles are silent there.
+    pub fn play_from_afar(&mut self, mode: GameMode) {
+        if self.song == Some(mode) && self.mood.is_far {
+            return;
+        }
+        self.set_mood(Mood {
+            is_far: true,
+            ..Mood::default()
+        });
+        self.begin(mode);
+    }
+
+    fn begin(&mut self, mode: GameMode) {
+        self.song = Some(mode);
         self.bgm_paused = false;
-        self.bgm = self.start(PolySource::new(), !self.bgm_on);
+        if self.mood.is_far && self.band == Band::Chips {
+            self.change_music(Music::Stop);
+        } else {
+            self.change_music(Music::Start {
+                score: Score::new(mode, self.band),
+                is_paused: self.is_paused(),
+            });
+        }
+    }
+
+    fn set_mood(&mut self, mood: Mood) {
+        if self.mood != mood {
+            self.mood = mood;
+            self.change_music(Music::Mood(mood));
+        }
+    }
+
+    /// Makes the music fit what is going on in a game.
+    pub fn follow(&mut self, game: &Game) {
+        self.set_mood(Mood::of(game));
     }
 
     pub fn pause_bgm(&mut self) {
         self.bgm_paused = true;
-        self.apply_bgm_state();
+        self.change_music(Music::Pause(self.is_paused()));
     }
 
     pub fn resume_bgm(&mut self) {
         self.bgm_paused = false;
-        self.apply_bgm_state();
+        self.change_music(Music::Pause(self.is_paused()));
     }
 
     pub fn stop_bgm(&mut self) {
-        self.bgm = None;
+        self.song = None;
+        self.change_music(Music::Stop);
     }
 
     pub fn play(&mut self, sfx: Sfx) {
         self.play_all(&[sfx]);
     }
 
-    /// Plays effects one after the other, cutting off whatever was still playing. Only the sound of a
-    /// new level is played along with them.
+    /// Plays effects that belong together.
     pub fn play_all(&mut self, sfx: &[Sfx]) {
-        if !self.sfx_on {
-            return;
-        }
-        let (fanfare, others): (Vec<Sfx>, Vec<Sfx>) =
-            sfx.iter().partition(|sfx| **sfx == Sfx::LevelUp);
-        if !fanfare.is_empty() {
-            let notes = fanfare.iter().flat_map(Sfx::notes);
-            self.fanfare = self.start(SfxSource::new(notes), false);
-        }
-        if !others.is_empty() {
-            let notes = others.iter().flat_map(Sfx::notes);
-            self.sfx = self.start(SfxSource::new(notes), false);
+        if self.sfx_on && !sfx.is_empty() {
+            self.change_effects(Effects::Play(sfx.to_vec(), self.band));
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::iter;
-
-    use rodio::dynamic_mixer;
-
-    use super::super::synth::SAMPLE_RATE;
+    use super::super::engine::Engine;
     use super::*;
+    use crate::game::Settings;
 
-    /// What a sound device would get to play.
-    fn listen() -> (Audio, impl FnMut(usize) -> Vec<f32>) {
-        let (output, mut sound) = dynamic_mixer::mixer(1, SAMPLE_RATE);
-        let mut next = move || Some(sound.next().unwrap_or(0.0));
-        let hear = move |samples| iter::from_fn(&mut next).take(samples).collect();
-        (Audio::with_output(Some(output)), hear)
+    /// The sound does not have to be good.
+    const RATE: u32 = 8000;
+    /// More seconds than it takes to fall silent, even in the room.
+    const MOMENT: u32 = 3;
+
+    fn game(mode: GameMode) -> Game {
+        Game::new(mode, &Settings::default())
     }
 
-    /// Longer than it takes to notice that a sound has been paused.
-    const MOMENT: usize = SAMPLE_RATE as usize / 10;
-
-    #[test]
-    fn effects_have_the_right_speed_from_the_start() {
-        let (mut audio, mut hear) = listen();
-        audio.play(Sfx::Move);
-        let expected: Vec<_> = SfxSource::new(Sfx::Move.notes()).collect();
-        assert_eq!(hear(expected.len()), expected);
-        assert!(hear(MOMENT).iter().all(|sample| *sample == 0.0));
-    }
-
-    #[test]
-    fn a_new_effect_replaces_the_last_one() {
-        let (mut audio, mut hear) = listen();
-        audio.play(Sfx::GameOver);
-        hear(10);
-        audio.play(Sfx::Move);
-        hear(MOMENT);
-        assert!(hear(MOMENT).iter().all(|sample| *sample == 0.0));
-    }
-
-    #[test]
-    fn a_new_level_is_heard_to_the_end() {
-        let (mut audio, mut hear) = listen();
-        audio.play_all(&[Sfx::LineClear(4), Sfx::LevelUp]);
-        hear(MOMENT);
-        audio.play(Sfx::Move);
-        let length = SfxSource::new(Sfx::LevelUp.notes()).count();
-        let rest = hear(length - MOMENT);
-        assert!(rest[MOMENT..].iter().all(|sample| *sample != 0.0));
-        assert!(hear(MOMENT).iter().all(|sample| *sample == 0.0));
+    /// What a sound device would get to play: whether there is something to hear after so many seconds.
+    fn listen(band: Band) -> (Audio, impl FnMut(u32) -> bool) {
+        let (mut engine, remote) = Engine::new(RATE);
+        let hear = move |seconds| {
+            for _ in 0..seconds * RATE {
+                engine.next();
+            }
+            (0..RATE).any(|_| engine.next().iter().any(|sample| sample.abs() > 0.001))
+        };
+        (Audio::with_device(Some(remote), band), hear)
     }
 
     #[test]
     fn music_only_plays_while_it_should() {
-        let (mut audio, mut hear) = listen();
+        let (mut audio, mut hear) = listen(Band::Chips);
         let mut plays = |audio: &mut Audio, action: fn(&mut Audio)| {
             action(audio);
-            // Skips the end of what was playing, and the effect that comes with a switch.
-            hear(MOMENT);
-            hear(MOMENT).iter().any(|sample| *sample != 0.0)
+            hear(MOMENT)
         };
+        let start = |audio: &mut Audio| audio.start_bgm(&game(GameMode::Marathon));
         let switch = |audio: &mut Audio| audio.toggle(Channel::Bgm);
-        assert!(plays(&mut audio, Audio::start_bgm));
+        assert!(plays(&mut audio, start));
         assert!(!plays(&mut audio, Audio::pause_bgm));
         // A switch must not start the music in the pause menu.
         assert!(!plays(&mut audio, switch));
@@ -230,28 +271,52 @@ mod tests {
         assert!(!plays(&mut audio, Audio::stop_bgm));
         // The next game begins with music, even if the last one ended during a pause.
         assert!(!plays(&mut audio, Audio::pause_bgm));
-        assert!(plays(&mut audio, Audio::start_bgm));
+        assert!(plays(&mut audio, start));
         assert!(!plays(&mut audio, switch));
-        assert!(!plays(&mut audio, Audio::start_bgm));
+        assert!(!plays(&mut audio, start));
         assert!(plays(&mut audio, switch));
     }
 
     #[test]
+    fn menus_have_music_in_one_of_the_styles() {
+        for (band, has_music) in [(Band::Chips, false), (Band::Night, true)] {
+            let (mut audio, mut hear) = listen(band);
+            let from_afar = |audio: &mut Audio| audio.play_from_afar(GameMode::Sprint);
+            from_afar(&mut audio);
+            assert_eq!(hear(MOMENT), has_music);
+            // It does not follow the player into other windows.
+            audio.set_focus(false);
+            assert!(!hear(MOMENT));
+            audio.set_focus(true);
+            assert_eq!(hear(MOMENT), has_music);
+            // Another style takes effect at once.
+            audio.set_band(Band::Chips);
+            assert!(!hear(MOMENT));
+            audio.set_band(Band::Night);
+            assert!(hear(MOMENT));
+            // A game keeps its music, because it may go on.
+            audio.start_bgm(&game(GameMode::Sprint));
+            audio.set_focus(false);
+            assert!(hear(MOMENT));
+        }
+    }
+
+    #[test]
     fn effects_can_be_switched_off() {
-        let (mut audio, mut hear) = listen();
+        let (mut audio, mut hear) = listen(Band::Chips);
         audio.play(Sfx::GameOver);
-        hear(10);
+        assert!(hear(0));
+        audio.play(Sfx::GameOver);
         audio.toggle(Channel::Sfx);
         audio.play(Sfx::GameOver);
-        hear(MOMENT);
-        assert!(hear(MOMENT).iter().all(|sample| *sample == 0.0));
+        assert!(!hear(MOMENT));
         assert!(!audio.is_on(Channel::Sfx) && audio.is_on(Channel::Bgm));
     }
 
     #[test]
     fn without_a_device_everything_is_off() {
         let mut audio = Audio::without_device();
-        audio.start_bgm();
+        audio.start_bgm(&game(GameMode::Marathon));
         audio.play(Sfx::Move);
         for channel in [Channel::Bgm, Channel::Sfx] {
             audio.toggle(channel);
@@ -263,11 +328,28 @@ mod tests {
 
     #[test]
     fn games_can_begin_in_silence() {
-        let (mut audio, mut hear) = listen();
+        let (mut audio, mut hear) = listen(Band::Night);
         audio.switch(Channel::Bgm, false);
         audio.switch(Channel::Sfx, false);
-        audio.start_bgm();
+        audio.play_from_afar(GameMode::Ultra);
+        audio.start_bgm(&game(GameMode::Ultra));
         audio.play(Sfx::GameOver);
-        assert!(hear(2 * MOMENT).iter().all(|sample| *sample == 0.0));
+        assert!(!hear(MOMENT));
+    }
+
+    #[test]
+    fn the_music_gets_more_exciting_with_the_game() {
+        let tension = |mode, lines, level| {
+            let mut game = game(mode);
+            (game.lines, game.level) = (lines, level);
+            Mood::of(&game).tension
+        };
+        assert_eq!(tension(GameMode::Marathon, 0, 1), 0.0);
+        assert_eq!(tension(GameMode::Marathon, 140, 15), 1.0);
+        assert_eq!(tension(GameMode::Endless, 300, 31), 1.0);
+        assert_eq!(tension(GameMode::Sprint, 20, 1), 0.5);
+        assert_eq!(tension(GameMode::Ultra, 20, 1), 0.0);
+        assert_eq!(tension(GameMode::Versus, 0, 1), MATCH_TENSION);
+        assert_eq!(tension(GameMode::Versus, 100, 1), 1.0);
     }
 }

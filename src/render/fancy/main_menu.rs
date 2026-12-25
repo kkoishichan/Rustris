@@ -15,6 +15,10 @@ const FALL: [i32; 3] = [10, 6, 3];
 /// The same for the names of the modes, sideways.
 const SLIDE: [i32; 3] = [14, 5, 2];
 
+fn sun_radius(rows: i32) -> i32 {
+    (0.325 * rows as f32).round() as i32
+}
+
 /// The place of a mode with the sun in the middle.
 pub fn poster(mode: GameMode, level: u32, (width, rows): (i32, i32)) -> Landscape {
     let height = match mode {
@@ -24,8 +28,7 @@ pub fn poster(mode: GameMode, level: u32, (width, rows): (i32, i32)) -> Landscap
         GameMode::Endless => 0.47,
         GameMode::Versus => 0.42,
     };
-    let radius = (0.325 * rows as f32).round() as i32;
-    let sun = Sun::new(width / 2, rows, radius, height);
+    let sun = Sun::new(width / 2, rows, sun_radius(rows), height);
     Landscape::new(mode, Look::of(mode, level), sun, width)
 }
 
@@ -96,12 +99,38 @@ pub fn slide(
     }
 }
 
-/// The ways to a match are on both sides of the sun.
+/// Large words on both sides of the sun, each on a plate.
+struct Signs {
+    size: i32,
+    row: i32,
+    lefts: [i32; 2],
+    width: i32,
+}
+
+impl Signs {
+    fn new((width, rows): (i32, i32)) -> Self {
+        let plate = |size: i32| 16 * size + 1;
+        let beside = |size: i32| width / 2 - sun_radius(rows) - 1 - plate(size);
+        let size = if rows >= 30 && beside(2) > 0 { 2 } else { 1 };
+        let left = beside(size).max(1);
+        Self {
+            size,
+            // In high windows, there is only room above the sun.
+            row: if beside(size) > 0 {
+                (rows / 2 - 7).max(6)
+            } else {
+                6
+            },
+            lefts: [left, width - left - plate(size)],
+            width: plate(size),
+        }
+    }
+}
+
+/// The ways to a match.
 pub fn draw_versus(brush: &mut Brush, menu: Menu) {
     let (width, rows) = (brush.picture.width, brush.picture.height);
-    let size = if width >= 100 && rows >= 30 { 2 } else { 1 };
-    let row = if size == 2 { rows / 2 - 7 } else { 6 };
-    let radius = (0.325 * rows as f32).round() as i32;
+    let signs = Signs::new((width, rows));
     let bottom = rows - 9;
     let paper = [PAPER];
     let title = Word::new(&menu.content.title, &paper, 1);
@@ -109,19 +138,18 @@ pub fn draw_versus(brush: &mut Brush, menu: Menu) {
     for (i, line) in menu.content.lines.iter().enumerate() {
         match line {
             Line::Items(labels) if labels.len() > 1 => {
-                let plate = 16 * size + 1;
-                let places = [width / 2 - radius - 1 - plate, width / 2 + radius + 1];
-                for ((item, label), x) in labels.iter().enumerate().zip(places) {
+                let (size, row) = (signs.size, signs.row);
+                for ((item, label), x) in labels.iter().enumerate().zip(signs.lefts) {
                     let is_selected = menu.selected(i) == Some(item);
                     if is_selected {
-                        brush.plate((x, row), (plate, 3 * size), brush.look.sun);
+                        brush.plate((x, row), (signs.width, 3 * size), brush.look.sun);
                     }
                     let colors = [if is_selected { brush.look.ink } else { PAPER }];
                     let word = label.to_uppercase();
                     Word::new(&word, &colors, size).write_centered(
                         brush.picture,
                         (x, 2 * row),
-                        plate,
+                        signs.width,
                     );
                 }
             }
@@ -190,4 +218,24 @@ impl Brush<'_> {
 /// The first row of the names of the modes.
 pub fn strip_row(rows: i32, size: i32) -> i32 {
     rows - if size > 1 { 16 } else { 9 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signs_neither_leave_the_window_nor_cover_the_sun() {
+        for (width, rows) in (80..=240).flat_map(|width| (24..=130).map(move |rows| (width, rows)))
+        {
+            let signs = Signs::new((width, rows));
+            let [left, right] = signs.lefts;
+            assert!(left > 0 && right + signs.width < width, "{width}x{rows}");
+            let Sun { x, y, radius } = poster(GameMode::Versus, 1, (width, rows)).sun;
+            let is_beside = left + signs.width <= x - radius && x + radius <= right;
+            let is_above = 2 * (signs.row + 3 * signs.size) <= y - radius;
+            let is_free = left + signs.width < right;
+            assert!(is_free && (is_beside || is_above), "{width}x{rows}");
+        }
+    }
 }

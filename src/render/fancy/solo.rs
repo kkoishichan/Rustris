@@ -10,11 +10,10 @@ use super::scenery::{Landscape, Ring, Sun};
 use super::stage::Stage;
 use super::tower::{self, Brush, FIELD_HEIGHT, FIELD_WIDTH, FLASH_STEPS};
 use super::{Act, scale_for};
-use crate::game::{Game, GameMode, Queue};
+use crate::game::{Game, GameMode, Progress, Queue};
 use crate::render::board::{Field, time_to_flash};
 use crate::render::noise::pick;
 use crate::render::panel::{Line, Menu, Tone};
-use crate::render::progress::Progress;
 use crate::render::{SoloState, text};
 use crate::storage::MAX_RECORDS;
 
@@ -168,7 +167,15 @@ pub fn draw(
     if behind.is_some() {
         return;
     }
-    draw_numbers(brush, &room, game, clock);
+    // Before the game goes on, and after the end, nothing changes that is not known yet.
+    let goes_on = matches!(
+        state,
+        SoloState::Playing {
+            is_waiting: false,
+            ..
+        }
+    );
+    draw_numbers(brush, &room, game, goes_on, clock);
 
     let mut stage = room.stage((NUMBERS + 7) * room.scale, room.rows);
     match state {
@@ -185,22 +192,28 @@ pub fn draw(
 /// How the game has ended, and how it goes on.
 fn draw_result(brush: &mut Brush, stage: &mut Stage, rank: Option<usize>, menu: Menu) {
     let content = menu.content;
-    let place = rank.map(|rank| format!("Number {} of {MAX_RECORDS}", rank + 1));
-    let mut lines: Vec<(&str, Rgb)> = place.iter().map(|place| (place.as_str(), PAPER)).collect();
+    let mut lines: Vec<(&str, Rgb)> = Vec::new();
     for line in &content.lines {
-        // The large words tell about a record.
-        if let Line::Text(text, tone) = line
-            && *tone != Tone::Highlight
-            && !text.is_empty()
-        {
-            lines.push((text, brush.tone(*tone)));
+        match line {
+            // The large words tell about a record.
+            Line::Text(text, tone) if *tone != Tone::Highlight && !text.is_empty() => {
+                lines.push((text, brush.tone(*tone)));
+            }
+            _ => {}
         }
     }
     let color = [brush.tone(content.tone)];
-    let (words, colors) = match rank {
-        Some(_) => ("NEW RECORD", &RAINBOW[..]),
-        None => (content.title.as_str(), &color[..]),
-    };
+    let (mut words, mut colors) = (content.title.as_str(), &color[..]);
+    let place = rank.map(|rank| format!("Number {} of {MAX_RECORDS}", rank + 1));
+    if let Some(place) = &place {
+        lines.insert(0, (place, PAPER));
+        let verdict = words;
+        (words, colors) = ("NEW RECORD", &RAINBOW[..]);
+        // Large words matter more.
+        if stage.has_room(words, brush.scale, lines.len() as i32 + 2) {
+            lines.insert(0, (verdict, PAPER));
+        }
+    }
     stage.shout(brush, words, colors, usize::MAX, lines.len() as i32 + 1);
     let has_room = stage.rows.len() > lines.len() + 1;
     for &(text, color) in &lines {
@@ -275,9 +288,11 @@ fn draw_tower(
         brush
             .picture
             .paint((x, 2 * (room.row + 4 * scale)), (width, 1), look.wall());
-        brush
-            .picture
-            .write_centered((x, room.row), width, "Hold", look.faint());
+        if !matches!(state, SoloState::Paused(_)) {
+            brush
+                .picture
+                .write_centered((x, room.row), width, "Hold", look.faint());
+        }
         brush.hold((x + scale, room.row + scale + 1), &queue);
     }
     brush.floor((room.left(), room.floor), 32 * scale);
@@ -303,27 +318,32 @@ fn draw_splash(brush: &mut Brush, room: &Room, step: i32, kind: usize) {
     }
 }
 
-/// One of the numbers is large, the others are part of short sentences.
-fn draw_numbers(brush: &mut Brush, room: &Room, game: &Game, clock: &mut Clock) {
-    let missing = game.last_action().map_or(0.0, |(action, age)| {
+/// One of the numbers is large, the others are part of short sentences. New points are counted one by
+/// one, but only while the game `goes_on`. Otherwise the clock stands still.
+fn draw_numbers(brush: &mut Brush, room: &Room, game: &Game, goes_on: bool, clock: &mut Clock) {
+    let last = game.last_action().filter(|_| goes_on);
+    let missing = last.map_or(0.0, |(action, age)| {
         action.points as f32 * (1.0 - clock.progress(age, COUNT_STEPS))
     });
-    let score = text::grouped(game.score.saturating_sub(missing as u32));
+    let score = game.score.saturating_sub(missing as u32);
     let time = text::time(game.time_remaining().unwrap_or(game.elapsed()));
     let lines = match game.goal() {
         Some(goal) => format!("{} of {goal} lines", game.lines),
-        None => format!("{} lines", game.lines),
+        None => text::count(game.lines, "line"),
     };
     let (large, small) = match game.mode {
         GameMode::Sprint => (time, vec![lines]),
-        GameMode::Ultra => (time, vec![format!("{score} points"), lines]),
-        _ => (score, vec![format!("Level {}", game.level), lines]),
+        GameMode::Ultra => (time, vec![text::count(score, "point"), lines]),
+        _ => (
+            text::grouped(score),
+            vec![format!("Level {}", game.level), lines],
+        ),
     };
     let mut stage = room.stage(NUMBERS * room.scale, 3 * room.scale);
     stage.shout(brush, &large, &[PAPER], usize::MAX, 0);
     let mut stage = room.stage((NUMBERS + 3) * room.scale + 1, 2);
-    for (line, color) in small.iter().zip([PAPER, brush.look.faint()]) {
-        stage.line(brush, line, color, false);
+    for line in &small {
+        stage.line(brush, line, PAPER, false);
     }
 }
 

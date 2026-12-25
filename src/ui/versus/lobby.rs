@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::KeyCode;
 
 use super::prompt::{self, Address};
-use super::{Exit, Failure, POLL_INTERVAL, duel, message, wait_for};
+use super::{CALM_POLL_INTERVAL, Exit, Failure, duel, message, wait_for};
 use crate::audio::Sfx;
 use crate::game::Settings;
 use crate::net::{self, Connecting, Connection, Handshake, Listener, NetError};
@@ -88,7 +88,7 @@ fn wait_for_client(
                 error: &error,
             })
         };
-        let answer = console.poll(screen, &page, &mut (), POLL_INTERVAL)?;
+        let answer = console.poll(screen, &page, &mut (), CALM_POLL_INTERVAL)?;
         if let Some((KeyCode::Esc, ())) = answer {
             console.audio.play(Sfx::MenuBack);
             return Ok(None);

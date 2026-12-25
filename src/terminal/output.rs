@@ -9,9 +9,9 @@ use crossterm::style::{Attribute, Color, SetAttribute, SetBackgroundColor, SetFo
 use super::color::Palette;
 use super::frame::{Cell, Frame};
 
-/// How many unchanged cells between two changed ones are sent again. Moving the cursor past them
-/// would take about as many characters.
-const MAX_REPEATED: usize = 8;
+/// How many unchanged cells between two changed ones are sent again. If they have colours, moving the
+/// cursor past more of them takes fewer characters.
+const MAX_REPEATED: usize = 2;
 
 /// Writes cells and control sequences, and keeps track of what the terminal has been told.
 struct Pen<'a> {
@@ -24,12 +24,37 @@ struct Pen<'a> {
     is_reversed: bool,
 }
 
-impl Pen<'_> {
+impl<'a> Pen<'a> {
+    fn new(output: &'a mut String, palette: Option<&'a mut Palette>) -> Self {
+        Self {
+            output,
+            palette,
+            color: Color::Reset,
+            background: Color::Reset,
+            is_bold: false,
+            is_reversed: false,
+        }
+    }
+
     /// The carriage return is for GNU screen. With an Asian locale, it takes the characters of boxes
     /// and blocks for wider than they are, and then moves the cursor from the wrong column.
     fn move_to(&mut self, row: usize, column: usize) {
         write!(self.output, "\r\x1b[{};{}H", row + 1, column + 1)
             .expect("strings can be written to");
+    }
+
+    /// Whether nobody could tell one cell from the other. Different colours turn into the same one if
+    /// the terminal knows neither of them.
+    fn looks_same(&mut self, one: &Cell, other: &Cell) -> bool {
+        let Some(palette) = &mut self.palette else {
+            return one == other;
+        };
+        let mut look = |cell: &Cell| Cell {
+            color: palette.translate(cell.color),
+            background: palette.translate(cell.background),
+            ..*cell
+        };
+        one == other || look(one) == look(other)
     }
 
     fn set_color(&mut self, color: Color) {
@@ -99,14 +124,7 @@ impl Pen<'_> {
 /// Appends what makes a window that shows `old` show `new`. Both are equally large. Without a palette,
 /// there are no colours.
 pub fn update(old: &Frame, new: &Frame, palette: Option<&mut Palette>, output: &mut String) {
-    let mut pen = Pen {
-        output,
-        palette,
-        color: Color::Reset,
-        background: Color::Reset,
-        is_bold: false,
-        is_reversed: false,
-    };
+    let mut pen = Pen::new(output, palette);
     for (row, (old, new)) in old.rows().zip(new.rows()).enumerate() {
         if old == new {
             continue;
@@ -115,7 +133,7 @@ pub fn update(old: &Frame, new: &Frame, palette: Option<&mut Palette>, output: &
             update_plain_row(row, old, new, &mut pen);
             continue;
         }
-        for changed in changes(old, new) {
+        for changed in changes(old, new, &mut pen) {
             pen.move_to(row, changed.start);
             pen.put(&new[changed]);
         }
@@ -140,9 +158,9 @@ fn update_plain_row(row: usize, old: &[Cell], new: &[Cell], pen: &mut Pen) {
 }
 
 /// The parts of a row that have to be sent.
-fn changes(old: &[Cell], new: &[Cell]) -> Vec<Range<usize>> {
+fn changes(old: &[Cell], new: &[Cell], pen: &mut Pen) -> Vec<Range<usize>> {
     let mut changes: Vec<Range<usize>> = Vec::new();
-    for column in (0..new.len()).filter(|&column| old[column] != new[column]) {
+    for column in (0..new.len()).filter(|&column| !pen.looks_same(&old[column], &new[column])) {
         match changes.last_mut() {
             Some(last) if column - last.end <= MAX_REPEATED => last.end = column + 1,
             _ => changes.push(column..column + 1),
@@ -233,6 +251,31 @@ mod tests {
         for column in [2, 3, 5, 20, 29] {
             row[column].symbol = 'x';
         }
-        assert_eq!(changes(&blank, &row), [2..6, 20..30]);
+        let mut output = String::new();
+        let mut pen = Pen::new(&mut output, None);
+        assert_eq!(changes(&blank, &row, &mut pen), [2..6, 20..21, 29..30]);
+    }
+
+    #[test]
+    fn colours_that_look_the_same_are_not_sent_again() {
+        let sent = |has_true_color, [old, new]: [u8; 2]| {
+            let [old, new] = [old, new].map(|blue| {
+                let mut frame = Frame::new((1, 1));
+                let color = Color::Rgb {
+                    r: 40,
+                    g: 20,
+                    b: blue,
+                };
+                frame.cell_mut(0, 0).unwrap().background = color;
+                frame
+            });
+            let mut output = String::new();
+            let mut palette = Palette::new(has_true_color);
+            update(&old, &new, Some(&mut palette), &mut output);
+            !output.is_empty()
+        };
+        assert!(sent(true, [80, 81]));
+        assert!(!sent(false, [80, 81]));
+        assert!(sent(false, [80, 200]));
     }
 }

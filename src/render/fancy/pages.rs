@@ -21,6 +21,9 @@ const INPUT_WIDTH: i32 = 72;
 /// Rows of the large title and what is around it.
 const TITLE_ROWS: i32 = 5;
 const RECORDS_WIDTH: i32 = 50;
+/// Rows of the best result in large letters, and of everything together.
+const BEST_ROWS: i32 = 8;
+const RECORDS_HEIGHT: i32 = 20;
 const CONTROLS_WIDTH: i32 = 64;
 
 impl Brush<'_> {
@@ -75,46 +78,46 @@ pub fn draw_records(
     clock: &mut Clock,
 ) {
     let (width, rows) = (brush.picture.width, brush.picture.height);
+    let x = (width - RECORDS_WIDTH) / 2;
+    // The names of the modes are at the lower edge, or else above the records.
     let has_strip = rows >= 30;
-    // Below the best result, there is a row for each of the others.
-    let height = |size: i32| 3 * size + 14;
-    let (row, bottom, size) = if has_strip {
+    let row = if has_strip {
         let slide = match act.before {
             Some(Act::Records(before)) => main_menu::slide(&RANKED_MODES, before, mode, act, clock),
             _ => 0,
         };
         let strip = main_menu::strip_row(rows, brush.scale);
         brush.strip(&RANKED_MODES, mode, true, slide);
-        let row = (strip - 1 - height(2)) / 2;
-        (row, row + height(2), 2)
+        let row = (strip - 1 - RECORDS_HEIGHT) / 2;
+        brush.slab((x, row), (RECORDS_WIDTH, RECORDS_HEIGHT));
+        row
     } else {
-        // Two more rows for the mode.
-        let size = if rows - 2 >= height(2) + 2 { 2 } else { 1 };
-        let row = (rows - 1 - height(size) - 2) / 2;
-        (row, row + height(size) + 2, size)
-    };
-    let x = (width - RECORDS_WIDTH) / 2;
-    brush.slab((x, row), (RECORDS_WIDTH, bottom - row));
-    if !has_strip {
+        let row = (rows - 1 - RECORDS_HEIGHT - 2) / 2;
+        brush.slab((x, row), (RECORDS_WIDTH, RECORDS_HEIGHT + 2));
         let name = format!("← {} →", text::mode(mode));
         brush
             .picture
             .write_centered((x, row + 1), RECORDS_WIDTH, &name, brush.look.sun);
-    }
+        row + 2
+    };
     let Some((best, others)) = records.split_first() else {
-        let middle = (row + bottom) / 2;
+        let place = (x, row + RECORDS_HEIGHT / 2);
         brush
             .picture
-            .write_centered((x, middle), RECORDS_WIDTH, text::NO_RECORD, PAPER);
+            .write_centered(place, RECORDS_WIDTH, text::NO_RECORD, PAPER);
         return;
     };
-    let row = bottom - height(size) + 1;
     let result = text::result(best, mode);
     let colors = [brush.look.sun];
-    let word = Word::new(&result, &colors, size);
-    word.write_centered(brush.picture, (x, 2 * row), RECORDS_WIDTH);
-    let about = format!("Level {}, {} lines", best.level, best.lines);
-    let below = row + 3 * size + 1;
+    let words = [2, 1].map(|size| Word::new(&result, &colors, size));
+    let fits = |word: &&Word| word.width() <= RECORDS_WIDTH - 2 * MARGIN;
+    if let Some(word) = words.iter().find(fits) {
+        let y = 2 * row + BEST_ROWS - word.height() / 2;
+        word.write_centered(brush.picture, (x, y), RECORDS_WIDTH);
+    }
+    let below = row + BEST_ROWS;
+    let lines = text::count(best.lines, "line");
+    let about = format!("Level {}, {lines}", best.level);
     brush
         .picture
         .write_centered((x, below), RECORDS_WIDTH, &about, PAPER);
@@ -130,7 +133,7 @@ pub fn draw_records(
                 .picture
                 .quadrants(x + 19 + level as i32, row, 0b1100, color);
         }
-        let lines = format!("{} lines", record.lines);
+        let lines = text::count(record.lines, "line");
         let left = x + RECORDS_WIDTH - MARGIN - length(&lines);
         brush.picture.write(left, row, &lines, brush.look.faint());
     }
@@ -164,5 +167,42 @@ pub fn draw_controls(brush: &mut Brush, keys: &[(&str, &str)], version: &str) {
             left += width + 1;
         }
         brush.picture.write(x + 15, row, action, PAPER);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::Screen;
+    use crate::render::fancy::tests::draw_at_rest;
+
+    #[test]
+    fn the_best_result_stays_inside_however_good_it_is() {
+        for size in [(80, 24), (100, 34)] {
+            let left = (size.0 - RECORDS_WIDTH as usize) / 2;
+            // What there is on the page, and what is around it.
+            let draw = |score| {
+                let record = ScoreRecord {
+                    score,
+                    lines: 1,
+                    level: 1,
+                    time: None,
+                    date: String::new(),
+                };
+                let screen = Screen::Records(GameMode::Endless, &[record]);
+                let frame = draw_at_rest(&screen, size);
+                let cells = frame.rows().map(|row| {
+                    let (before, others) = row.split_at(left);
+                    let (page, after) = others.split_at(RECORDS_WIDTH as usize);
+                    (page.to_vec(), [before, after].concat())
+                });
+                cells.unzip::<_, _, Vec<_>, Vec<_>>()
+            };
+            let (page, around) = draw(1);
+            for score in [999_999, 1_000_000, u32::MAX] {
+                let other = draw(score);
+                assert!(other.0 != page && other.1 == around, "{score} in {size:?}");
+            }
+        }
     }
 }

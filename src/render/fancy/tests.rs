@@ -2,6 +2,8 @@ use crossterm::style::Color;
 
 use super::color::Rgb;
 use super::*;
+use crate::game::tests::clear_first_line;
+use crate::game::{Game, Settings};
 use crate::render::tests::{IN_A_MATCH, duel, playing, quiet_game, show_all};
 use crate::render::{MainMenu, Panel};
 
@@ -31,7 +33,7 @@ fn rgb(color: Color) -> Rgb {
 #[test]
 fn all_text_stands_out_from_what_is_behind_it() {
     // At every hour of the night, and once more in large letters.
-    for (max_level, size) in [(15, (80, 24)), (1, (160, 50))] {
+    for (max_level, size) in [(15, (80, 24)), (15, (100, 50)), (1, (160, 50))] {
         show_all(max_level, |screen| {
             for cell in draw_at_rest(screen, size).rows().flatten() {
                 if matches!(cell.symbol, '!'..='~' | '←'..='↓') {
@@ -71,28 +73,26 @@ fn nothing_moves_around_a_player_who_does_nothing() {
     }
 }
 
+/// The colours of the sky above the main menu, from the middle to the right.
+fn sky(style: &mut Fancy, mode: GameMode, now: Duration) -> Vec<Color> {
+    let about = MainMenu {
+        mode,
+        level: 1,
+        objective: "",
+        best: "",
+        alert: "",
+    };
+    let menu = Panel::new("").item((), "");
+    let mut frame = Frame::new((100, 34));
+    style.draw(&mut frame, &Screen::Main(about, menu.at(())), now);
+    let row = frame.rows().next().unwrap();
+    row[50..].iter().map(|cell| cell.background).collect()
+}
+
 #[test]
 fn a_new_place_spreads_from_the_sun() {
-    let size = (100, 34);
-    let menu = Panel::new("").item(0, "Marathon").item(1, "Records");
     let mut style = Fancy::default();
-    // The colour of the sky at the upper edge, from the middle to the right.
-    let mut sky = |mode, now| {
-        let about = MainMenu {
-            mode,
-            level: 1,
-            objective: "",
-            best: "",
-            alert: "",
-        };
-        let mut frame = Frame::new(size);
-        style.draw(&mut frame, &Screen::Main(about, menu.at(0)), now);
-        let row = frame.rows().next().unwrap();
-        row[size.0 / 2..]
-            .iter()
-            .map(|cell| cell.background)
-            .collect::<Vec<_>>()
-    };
+    let mut sky = |mode, now| sky(&mut style, mode, now);
     let start = Duration::from_secs(5);
     sky(GameMode::Sprint, Duration::ZERO);
     let desert = sky(GameMode::Sprint, start);
@@ -102,4 +102,39 @@ fn a_new_place_spreads_from_the_sun() {
     let border = (0..between.len()).find(|&x| between[x] != sea[x]).unwrap();
     assert!((1..between.len()).contains(&border), "{border}");
     assert_eq!(between[border..], desert[border..]);
+}
+
+#[test]
+fn nothing_flickers_while_a_key_is_being_held() {
+    let mut style = Fancy::default();
+    let colors = (0..90).map(|press| {
+        let mode = [GameMode::Sprint, GameMode::Ultra][press % 2];
+        sky(&mut style, mode, press as u32 * Duration::from_millis(33))[0]
+    });
+    let colors: Vec<Color> = colors.collect();
+    let changes = colors.windows(2).filter(|pair| pair[0] != pair[1]).count();
+    // Within three seconds.
+    assert!((1..=6).contains(&changes), "{changes}");
+}
+
+/// New points are counted one by one, but that must not go on when the clock stands still.
+#[test]
+fn a_game_that_ends_right_after_a_line_shows_its_score() {
+    let mut game = Game::new(GameMode::Ultra, &Settings::default());
+    clear_first_line(&mut game);
+    let score = format!("{} points", text::grouped(game.score));
+    let shows_score = |state| {
+        let frame = draw_at_rest(&Screen::Solo(&game, state), (100, 34));
+        frame.text().iter().any(|row| row.contains(&score))
+    };
+    let menu = Panel::new("").item((), "Menu");
+    let menu = menu.at(());
+    let playing = |is_waiting| SoloState::Playing {
+        is_waiting,
+        keys: "",
+    };
+    assert!(!shows_score(playing(false)));
+    assert!(shows_score(playing(true)));
+    assert!(shows_score(SoloState::Paused(menu)));
+    assert!(shows_score(SoloState::Over { rank: None, menu }));
 }

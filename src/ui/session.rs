@@ -185,7 +185,7 @@ fn sounds_for(events: &[Event]) -> Vec<Sfx> {
                 }
                 sounds.extend(sounds_for_lock(lock));
             }
-            Event::GarbageRising => sounds.push(Sfx::GarbageReceived),
+            Event::GarbageRising => sounds.push(Sfx::GarbageRising),
         }
     }
     sounds

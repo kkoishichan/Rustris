@@ -13,11 +13,14 @@ pub use prompt::Address;
 
 use super::console::Console;
 use crate::audio::Sfx;
+use crate::game::GameMode;
 use crate::net::NetError;
 use crate::render::{Panel, Screen, text};
 
 /// How long to wait for a key before looking at the network again.
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
+/// The same while nobody is in a hurry, for screens that may stay for a long time.
+const CALM_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Where the player goes when leaving a versus screen.
 #[derive(Clone, Copy, PartialEq)]
@@ -37,6 +40,7 @@ pub fn run(console: &mut Console, address: &mut Address) -> io::Result<()> {
 
     let mut cursor = Item::Host;
     loop {
+        console.audio.play_from_afar(GameMode::Versus);
         let about = match cursor {
             Item::Host => "Wait for a player",
             Item::Join => "Go to a host",

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::KeyCode;
 
-use super::{Exit, Failure, POLL_INTERVAL, message, wait_for};
+use super::{CALM_POLL_INTERVAL, Exit, Failure, POLL_INTERVAL, message, wait_for};
 use crate::audio::{Audio, Channel, Sfx};
 use crate::game::{BoardSnapshot, Event, Game, GameMode, Settings};
 use crate::net::{Connection, MatchOutcome, NetError, NetMessage};
@@ -110,7 +110,7 @@ fn count_down(
         match message {
             NetMessage::Countdown(step) => {
                 count = Some(step);
-                console.audio.play(Sfx::MenuMove);
+                console.audio.play(Sfx::Count);
             }
             NetMessage::BoardState(board) => opponent = Some(board),
             NetMessage::GameStart => return Ok(opponent),
@@ -134,6 +134,7 @@ fn play(
     settings: &Settings,
     wins: Wins,
 ) -> Result<End, Failure> {
+    console.audio.stop_bgm();
     let game = Game::new(GameMode::Versus, settings);
     let mut opponent = count_down(console, conn, is_host, &game, wins)?;
     let mut session = Session::start(game);
@@ -142,11 +143,15 @@ fn play(
     let mut options: Option<OptionsItem> = None;
     let mut last_heard = Instant::now();
     let keys = key_hints(settings, "Options");
-    console.audio.start_bgm();
+    // Whether there is anything that the player has not seen yet.
+    let mut has_news = true;
+    console.audio.play(Sfx::Go);
+    console.audio.start_bgm(&session.game);
 
     let won = 'playing: loop {
         for message in conn.incoming() {
             last_heard = Instant::now();
+            has_news = true;
             match message? {
                 NetMessage::GarbageAttack(attack) => {
                     session.game.receive_attack(attack);
@@ -162,8 +167,12 @@ fn play(
             return Err(NetError::Unresponsive.into());
         }
 
-        send_attacks(conn, session.advance(console));
+        let due = session.game.next_deadline();
+        let events = session.advance(console);
+        has_news |= session.game.next_deadline() != due;
+        send_attacks(events, conn, &mut console.audio);
         board_sync.update(conn, &session.game);
+        console.audio.follow(&session.game);
 
         let Some(idle) = session.idle_time() else {
             break false;
@@ -181,15 +190,24 @@ fn play(
                 Some(false) => options = None,
                 None => {}
             }
+            has_news = true;
             continue;
         }
-        console.show(&Screen::Duel(&duel, DuelState::Playing { keys: &keys }))?;
-        match console.terminal.poll_key(timeout)? {
+        // A landscape is too much work to paint it again each time.
+        if has_news || console.terminal.is_due() {
+            console.show(&Screen::Duel(&duel, DuelState::Playing { keys: &keys }))?;
+        }
+        let key = console.terminal.poll_key(timeout)?;
+        has_news = key.is_some();
+        match key {
             Some(key) if is_menu_key(key.code) && !key.repeated => {
                 console.audio.play(Sfx::Pause);
                 options = Some(OptionsItem::Continue);
             }
-            Some(key) => send_attacks(conn, session.press(key, console)),
+            Some(key) => {
+                let events = session.press(key, console);
+                send_attacks(events, conn, &mut console.audio);
+            }
             None => {}
         }
     };
@@ -205,11 +223,12 @@ fn play(
     })
 }
 
-fn send_attacks(conn: &mut Connection, events: Vec<Event>) {
+fn send_attacks(events: Vec<Event>, conn: &mut Connection, audio: &mut Audio) {
     for event in events {
         if let Event::Locked(lock) = event {
             if let Some(attack) = lock.attack {
                 conn.send(&NetMessage::GarbageAttack(attack));
+                audio.play(Sfx::GarbageSent);
             }
         }
     }
@@ -391,7 +410,7 @@ fn show_result(
             wins: wins_after(won),
         };
         let screen = |menu| Screen::Duel(&duel, DuelState::Over { won, menu });
-        match console.poll(screen, &page, &mut cursor, POLL_INTERVAL)? {
+        match console.poll(screen, &page, &mut cursor, CALM_POLL_INTERVAL)? {
             Some((KeyCode::Enter, true)) if rematch.we_asked => {}
             Some((KeyCode::Enter, true)) => {
                 console.audio.play(Sfx::MenuSelect);

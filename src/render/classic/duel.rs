@@ -4,7 +4,6 @@ use super::palette::{ACCENT, ALERT, TEXT};
 use super::playfield::{draw_caption, draw_hold, field_area, next_area};
 use super::{keep, letters, panel};
 use crate::render::duel::{Side, spacing};
-use crate::render::panel::Tone;
 use crate::render::{Duel, DuelState, news, text};
 use crate::terminal::Frame;
 
@@ -36,7 +35,7 @@ pub fn draw(frame: &mut Frame, duel: &Duel, state: &DuelState, keys: &str) {
         DuelState::Playing { .. } => {
             let shouted = news::headline(duel.game, false);
             if let Some(news) = &shouted {
-                page.headline = Headline::new(news.lines.join(" "), Tone::Highlight);
+                page.headline = Headline::news(news);
             }
             let details = news::details(duel.game);
             keep(frame, duel.game, [&shouted, &details]);

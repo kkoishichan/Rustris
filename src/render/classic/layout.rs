@@ -6,6 +6,7 @@ use super::canvas::Canvas;
 use super::letters;
 use super::palette::{ACCENT, FAINT, MUTED, RAINBOW, TEXT, tone_color};
 use crate::game::{BOARD_WIDTH, VISIBLE_HEIGHT};
+use crate::render::news::News;
 use crate::render::panel::Tone;
 use crate::terminal::Frame;
 
@@ -33,7 +34,8 @@ pub const PAGE_MIN_WIDTH: usize = LEFT_WIDTH + 1 + FIELD_WIDTH + 1;
 
 /// What is written in large letters at the top.
 pub struct Headline {
-    words: String,
+    /// Several ways to say the same. The first one for which there is enough room is used.
+    wordings: Vec<String>,
     colors: Vec<Color>,
 }
 
@@ -66,28 +68,39 @@ pub struct Page<'a> {
 impl Headline {
     pub fn title() -> Self {
         Self {
-            words: TITLE.to_string(),
+            wordings: vec![TITLE.to_string()],
             colors: RAINBOW.to_vec(),
         }
     }
 
     pub fn new(words: impl Into<String>, tone: Tone) -> Self {
         Self {
-            words: words.into(),
+            wordings: vec![words.into()],
             colors: vec![tone_color(tone)],
         }
     }
 
-    /// Whether there is room for the words around a certain column.
-    fn fits(&self, center: usize, width: usize) -> bool {
-        let half = letters::width(&self.words).div_ceil(2);
-        half <= center && center + half <= width
+    /// What a game calls out.
+    pub fn news(news: &News) -> Self {
+        let mut headline = Self::new(news.lines.join(" "), Tone::Highlight);
+        headline
+            .wordings
+            .extend(news.in_short().map(str::to_string));
+        headline
+    }
+
+    /// The words for which there is room around a certain column.
+    pub fn words(&self, center: usize, width: usize) -> Option<&String> {
+        self.wordings.iter().find(|words| {
+            let half = letters::width(words).div_ceil(2);
+            half <= center && center + half <= width
+        })
     }
 
     /// Writes the words around a certain column, or the title if there is not enough room for them.
     pub fn draw(&self, canvas: &mut Canvas, center: usize) {
-        if self.fits(center, canvas.width) {
-            letters::draw(canvas, center, &self.words, &self.colors);
+        if let Some(words) = self.words(center, canvas.width) {
+            letters::draw(canvas, center, words, &self.colors);
         } else {
             letters::draw(canvas, center, TITLE, &RAINBOW);
         }
@@ -158,7 +171,7 @@ impl Page<'_> {
     /// Whether the headline can be read in a window of this size.
     pub fn announces(&self, size: (usize, usize)) -> bool {
         let places = self.places(size);
-        places.headline_height > 0 && self.headline.fits(places.center, size.0)
+        places.headline_height > 0 && self.headline.words(places.center, size.0).is_some()
     }
 
     pub fn draw(&self, frame: &mut Frame) {

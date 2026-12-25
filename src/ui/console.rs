@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::KeyCode;
 
-use crate::audio::{Audio, Channel, Sfx};
+use crate::audio::{Audio, Band, Channel, Sfx};
 use crate::game::Settings;
 use crate::render::{Menu, Painter, Panel, Screen, Value};
 use crate::storage::{Preferences, PreferencesFile, Style};
@@ -52,30 +52,35 @@ impl MenuKeys {
         if !repeated {
             self.last_press = Some(code);
         }
-        match code {
-            // Text that gets pasted can also look as if keys were being held.
-            KeyCode::Char(_) | KeyCode::Backspace if menu.is_input(*cursor) => {}
-            // This key has been down since before the menu opened.
-            _ if repeated && self.last_press != Some(code) => return None,
-            KeyCode::Up | KeyCode::BackTab => {
-                *cursor = menu.above(*cursor);
-                return None;
-            }
-            KeyCode::Down | KeyCode::Tab => {
-                *cursor = menu.below(*cursor);
-                return None;
-            }
-            // Holding a key can adjust a value on and on, but not confirm or leave more than once.
-            KeyCode::Left | KeyCode::Right => {
-                if let Some(item) = menu.next_to(*cursor, code == KeyCode::Right) {
-                    *cursor = item;
-                    return None;
-                }
-            }
-            _ if repeated => return None,
-            _ => {}
+        // Text that gets pasted can also look as if keys were being held.
+        let is_text =
+            matches!(code, KeyCode::Char(_) | KeyCode::Backspace) && menu.is_input(*cursor);
+        // This key has been down since before the menu opened.
+        if repeated && !is_text && self.last_press != Some(code) {
+            return None;
         }
-        Some((code, *cursor))
+        let next = match code {
+            KeyCode::Up => Some(menu.above(*cursor)),
+            KeyCode::Down => Some(menu.below(*cursor)),
+            KeyCode::Tab | KeyCode::BackTab => Some(menu.next(*cursor, code == KeyCode::Tab)),
+            KeyCode::Left | KeyCode::Right => menu.next_to(*cursor, code == KeyCode::Right),
+            _ => None,
+        };
+        if let Some(item) = next {
+            *cursor = item;
+            return None;
+        }
+        // Holding a key can adjust a value on and on, but not confirm or leave more than once.
+        let counts = !repeated || is_text || matches!(code, KeyCode::Left | KeyCode::Right);
+        counts.then_some((code, *cursor))
+    }
+}
+
+/// Every style also has its own sound.
+fn band(style: Style) -> Band {
+    match style {
+        Style::Classic => Band::Chips,
+        Style::Fancy => Band::Night,
     }
 }
 
@@ -109,7 +114,7 @@ impl Console {
             sfx,
             settings,
         } = *preferences.content();
-        let mut audio = Audio::new();
+        let mut audio = Audio::new(band(style));
         audio.switch(Channel::Bgm, bgm);
         audio.switch(Channel::Sfx, sfx);
         Self {
@@ -140,10 +145,12 @@ impl Console {
 
     pub fn set_style(&mut self, style: Style) {
         self.painter.style = style;
+        self.audio.set_band(band(style));
     }
 
     pub fn show(&mut self, screen: &Screen) -> io::Result<()> {
         let now = self.started.elapsed();
+        self.audio.set_focus(self.terminal.has_focus());
         self.terminal
             .draw(|frame| self.painter.draw(frame, screen, now))
     }

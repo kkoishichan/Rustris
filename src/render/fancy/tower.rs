@@ -6,7 +6,7 @@ use super::color::Rgb;
 use super::look::{ALERT, Look, PAPER, STONE, piece_color};
 use super::motion::{Clock, Phase};
 use super::picture::Picture;
-use crate::game::{BOARD_WIDTH, HardDrop, Queue, VISIBLE_HEIGHT};
+use crate::game::{BOARD_WIDTH, DANGER_ROWS, HardDrop, Queue, VISIBLE_HEIGHT};
 use crate::render::board::{Cell, Field, blocks_of, columns_of};
 
 /// Columns of a piece in the queue or on hold, at scale 1.
@@ -17,8 +17,6 @@ pub const FIELD_HEIGHT: i32 = VISIBLE_HEIGHT as i32;
 /// How often a full line changes its look before it goes: it flashes twice and then opens from the
 /// middle.
 pub const FLASH_STEPS: f32 = 7.0;
-/// Blocks in this many rows from the top are a danger.
-const DANGER_ROWS: usize = 5;
 
 /// Whether the stack is so high that the game may be over soon.
 pub fn is_in_danger(field: &Field) -> bool {
@@ -212,7 +210,7 @@ impl Brush<'_> {
             self.picture
                 .write_centered((left, row), width, "Next", self.look.faint());
         }
-        for (i, &kind) in (0..).zip(next.iter().take(6)) {
+        for (i, &kind) in (0..).zip(next) {
             let color = piece_color(kind).mix(self.look.ink, 0.06 * i as f32);
             self.piece((left, row + (2 + 3 * i) * scale), kind, color);
         }

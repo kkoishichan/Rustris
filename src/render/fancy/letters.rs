@@ -86,6 +86,7 @@ fn columns(rows: &str) -> i32 {
 
 fn rows_of(letter: char) -> &'static str {
     let known = LETTERS.iter().find(|(known, _)| *known == letter);
+    debug_assert!(known.is_some() || letter == ' ', "no large {letter:?}");
     // Everything else is a space.
     known.map_or("... ... ... ... ... ...", |(_, rows)| rows)
 }

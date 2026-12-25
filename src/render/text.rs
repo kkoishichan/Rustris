@@ -38,7 +38,13 @@ pub fn grouped(number: u32) -> String {
     text
 }
 
-/// The same for a place with this many columns. If there is not enough room, it does without the
+/// So many of something, like "1 line" and "1,234 lines".
+pub fn count(number: u32, noun: &str) -> String {
+    let ending = if number == 1 { "" } else { "s" };
+    format!("{} {noun}{ending}", grouped(number))
+}
+
+/// A number for a place with this many columns. If there is not enough room, it does without the
 /// commas. An opponent can claim anything, so there may even be digits missing.
 pub fn grouped_within(columns: usize, number: u32) -> String {
     let text = grouped(number);
@@ -233,6 +239,9 @@ mod tests {
             (u32::MAX, "42949672"),
         ] {
             assert_eq!(grouped_within(8, number), expected);
+        }
+        for (number, expected) in [(0, "0 lines"), (1, "1 line"), (1024, "1,024 lines")] {
+            assert_eq!(count(number, "line"), expected);
         }
     }
 

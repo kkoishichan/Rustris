@@ -9,7 +9,7 @@ pub enum Screen<'a> {
     Main(MainMenu<'a>, Menu<'a>),
     /// A menu or a message.
     Panel(Menu<'a>),
-    /// The settings for games in this mode, which start with this level.
+    /// The settings for games in this mode, which start with this level or have reached it.
     Settings(GameMode, u32, Menu<'a>),
     /// The ways to a match.
     Versus(Menu<'a>),

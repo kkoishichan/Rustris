@@ -26,7 +26,7 @@ cargo run --release
 
 ## Recommended Terminal Settings
 
-The game renders blocks as `██` (two full-block characters). For correct appearance, the terminal should use:
+The classic style renders blocks as `██` (two full-block characters), and the fancy one paints with halves and quarters of `█`. For correct appearance, the terminal should use:
 
 - **Font**: Monospace with full Unicode support (JetBrains Mono, Cascadia Code, Fira Code, etc.)
 - **Line height**: 1.0 (extra line spacing causes horizontal gaps between blocks)
@@ -62,10 +62,24 @@ Holding a key works best where the terminal reports when it is released: on Wind
 
 ## Styles
 
-The setting **Style** decides what the game looks like. The screens and the keys are the same in both styles.
+The setting **Style** decides what the game looks and sounds like. The screens and the keys are the same in both styles.
 
-- **CLASSIC**: lines and blocks on the background of your terminal.
-- **FANCY**: boards that stand like towers in a landscape. Every mode has a place of its own, every level is another hour of the night, and the sun shows how far you have come. From 150 columns and 46 rows on, the blocks are twice as large. In windows with less than 80 columns or 24 rows, the classic style takes over.
+- **CLASSIC**: lines and blocks on the background of your terminal, with the sound of an old console.
+- **FANCY**: boards that stand like towers in a landscape. Every mode has a place of its own, every level is another hour of the night, and the sun shows how far you have come. Strings, bells and drums play in a wide room, and can already be heard from afar in the menus. In windows with at least 150 columns (158 in a match) and 46 rows, the blocks are twice as large. In windows with less than 80 columns or 24 rows, the classic look takes over.
+
+## Music
+
+Every mode has a tune of its own, and all of them are old enough to belong to everybody:
+
+| Mode     | Tune                                           |
+| -------- | ---------------------------------------------- |
+| Marathon | Korobeiniki, a Russian folk song               |
+| Sprint   | Edvard Grieg: In the Hall of the Mountain King |
+| Ultra    | Drunken Sailor, a sea shanty                   |
+| Endless  | Johann Sebastian Bach: Prelude in C major      |
+| Versus   | Wolfgang Amadeus Mozart: Turkish March         |
+
+The further a game has come, the faster the tune gets and the more instruments join in. When the stack is close to the top, everybody hurries. The sound effects are in harmony with what is being played. There are no sound files: everything is made while it plays.
 
 ## Versus Mode (LAN Multiplayer)
 
@@ -116,7 +130,7 @@ The screen shows the same about both players, as mirror images of each other. Be
 
 ## Menu Navigation
 
-All menus use **Up/Down** (or **Tab**) to navigate, **Left/Right** to change a value or to get to an item beside the current one, **Enter** to select, and **Esc** to go back. The bottom line of the screen shows the keys.
+All menus use **Up/Down** to navigate, **Left/Right** to change a value or to get to an item beside the current one, **Enter** to select, and **Esc** to go back. **Tab** visits one item after the other. The bottom line of the screen shows the keys.
 
 ```
 Main Menu
@@ -197,7 +211,7 @@ A game starts with the first key, or after a second. Rotating, holding and movin
 - **Line clear animation** (up to 1 s) and **entry delay** (up to 0.5 s), or none
 - **Guideline scoring** - T-Spin (Mini/Full), Back-to-Back, Combo, All Clear
 - **Guideline gravity** with level cap setting
-- **BGM & SFX** with polyphonic playback
+- **BGM & SFX** that follow the game (see [Music](#music))
 - **Leaderboard** - top 10 per mode, for games by the default rules only (see [Settings](#settings)). Kept in `rustris/records.json` in the data directory of your system, on Linux `~/.local/share`; a damaged file is set aside as `records.json.bak1`
 - **Two styles** to choose from (see [Styles](#styles))
 - **Automatic pause** when you switch to another window or make this one too small. After a pause, the game goes on after a second or with the next key, in Sprint and Ultra at once
@@ -221,7 +235,7 @@ Only games by the default rules enter the leaderboard. If the main menu says `Un
 | Next    | All but Versus    | 0-6               | 6       | Next queue preview count |
 | Ghost   | All but Versus    | ON / OFF          | ON      | Ghost piece visibility   |
 | Hold    | All but Versus    | ON / OFF          | ON      | Hold piece               |
-| Style   | All               | CLASSIC / FANCY   | CLASSIC | What the game looks like |
+| Style   | All               | CLASSIC / FANCY   | CLASSIC | Look and sound           |
 | BGM     | All               | ON / OFF          | ON      | Background music         |
 | SFX     | All               | ON / OFF          | ON      | Sound effects            |
 
@@ -297,6 +311,7 @@ src/
 │   ├── scoring.rs       T-Spin detection, line clears, points, levels
 │   ├── garbage.rs       Attack table, garbage queue, cancelling
 │   ├── history.rs       What has just happened, for as long as it leaves traces on the screen
+│   ├── progress.rs      How far a game has come
 │   ├── board.rs         Board queries, removing and inserting rows
 │   ├── piece.rs         Pieces, SRS data (rotation states, kick tables), 7-bag
 │   ├── settings.rs      Settings with their defaults, ranges and steps
@@ -312,12 +327,16 @@ src/
 │   ├── keyboard.rs      Which keys are down, as far as the terminal tells
 │   ├── signals.rs       Restores the terminal if the game gets killed
 │   └── stderr.rs        Keeps messages of sound libraries off the screen
-├── audio/
-│   ├── player.rs        BGM/SFX playback via rodio, never waits for the sound device
-│   ├── output.rs        Opens the sound device
-│   ├── synth.rs         Polyphonic synthesis (PolySource, SfxSource)
-│   ├── bgm.rs           BGM note/melody data, cycle assembly
-│   └── sfx.rs           Sfx enum, note sequences per sound effect
+├── audio/               Made while it plays, without waiting for the sound device
+│   ├── player.rs        Which song to play when, and how exciting it has to be
+│   ├── songs.rs         The tunes, written down
+│   ├── notation.rs      Reads what is written there
+│   ├── band.rs          Who plays the songs in each style, and how
+│   ├── instruments.rs   What the bands play on
+│   ├── sfx.rs           The effects, in harmony with the music
+│   ├── engine.rs        Mixes everything on the thread of the sound device
+│   ├── synth.rs         Waves, strings, filters and the echo of a room
+│   └── output.rs        Opens the sound device
 ├── net/                 Never waits for the network, whatever takes time is polled
 │   ├── protocol.rs      NetMessage, protocol version, format and checks of what is received
 │   ├── transport.rs     Connection: message framing, buffers, limits
@@ -327,7 +346,7 @@ src/
 │   └── error.rs         What can go wrong
 ├── storage/             JSON files, replaced in one step, damaged ones are set aside
 │   ├── records.rs       Leaderboards
-│   └── preferences.rs   Settings and sound switches
+│   └── preferences.rs   Settings, style and sound switches
 │
 ├── render/              Turns state into frames, in the style that the player has chosen
 │   ├── screen.rs        What there is to see, whatever it looks like
@@ -335,12 +354,11 @@ src/
 │   ├── board.rs         What a board shows: blocks, falling piece, ghost piece, full lines
 │   ├── duel.rs          What is known about the players of a match
 │   ├── news.rs          What a game calls out
-│   ├── progress.rs      How far a game has come
 │   ├── text.rs          How modes, settings, times, errors, ... are written
 │   ├── noise.rs         Numbers that look random, but stay the same
 │   ├── classic/         Lines and blocks on the background of the terminal
 │   │   ├── layout.rs    What all screens share: title, box, key hints
-│   │   ├── letters.rs   The letters of the title
+│   │   ├── letters.rs   Large letters
 │   │   ├── canvas.rs    Writes text into a part of the window
 │   │   ├── playfield.rs Board, next queue, hold: shared by solo.rs and duel.rs
 │   │   ├── palette.rs   Colours
@@ -375,7 +393,7 @@ src/
 
 - [crossterm](https://crates.io/crates/crossterm) - Terminal manipulation
 - [rand](https://crates.io/crates/rand) - Bag shuffling and random generation
-- [rodio](https://crates.io/crates/rodio) - Audio playback
+- [cpal](https://crates.io/crates/cpal) - Access to the sound device
 - [serde](https://crates.io/crates/serde) / [serde_json](https://crates.io/crates/serde_json) - Record, settings and network message serialization
 - [dirs](https://crates.io/crates/dirs) - Platform data and configuration directory resolution
 

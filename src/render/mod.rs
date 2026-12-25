@@ -11,7 +11,6 @@ mod fancy;
 mod news;
 mod noise;
 mod panel;
-mod progress;
 mod screen;
 #[cfg(test)]
 mod tests;

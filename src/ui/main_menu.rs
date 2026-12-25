@@ -24,6 +24,7 @@ pub fn run(console: &mut Console) -> io::Result<()> {
     let mut cursor = Item::Play;
     let mut address = None;
     loop {
+        console.audio.play_from_afar(mode);
         let keys = match cursor {
             Item::Play => "←→ Mode   ↓ More   Enter Play",
             _ => "←→ Select   ↑ Play   Enter Confirm",
@@ -112,6 +113,7 @@ fn show_records(console: &mut Console, records: &Records, mut mode: GameMode) ->
     }
     let page = Panel::new("").item((), "Back");
     loop {
+        console.audio.play_from_afar(mode);
         let screen = |_| Screen::Records(mode, records.list(mode));
         match console.ask_on(screen, &page, &mut ())? {
             (KeyCode::Esc | KeyCode::Enter, ()) => {

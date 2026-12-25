@@ -228,7 +228,7 @@ impl<T: Copy + PartialEq> Panel<T> {
         self.following(self.rows.iter().rev(), cursor)
     }
 
-    /// The first item of the row that comes after that of the cursor.
+    /// The first item of the row that comes after that of the cursor, if there is another one.
     fn following<'a>(&self, rows: impl Iterator<Item = &'a (usize, Vec<T>)> + Clone, cursor: T) -> T
     where
         T: 'a,
@@ -237,7 +237,18 @@ impl<T: Copy + PartialEq> Panel<T> {
         let first = ids.clone().next();
         let row = ids.by_ref().find(|ids| ids.contains(&cursor));
         let next = row.and_then(|_| ids.next()).or(first);
-        next.map_or(cursor, |ids| ids[0])
+        next.filter(|ids| !ids.contains(&cursor))
+            .map_or(cursor, |ids| ids[0])
+    }
+
+    /// The next item in reading order, or the one before. Wraps around as well.
+    pub fn next(&self, cursor: T, is_forward: bool) -> T {
+        let items: Vec<T> = self.rows.iter().flat_map(|(_, ids)| ids).copied().collect();
+        let Some(at) = items.iter().position(|id| *id == cursor) else {
+            return cursor;
+        };
+        let step = if is_forward { 1 } else { items.len() - 1 };
+        items[(at + step) % items.len()]
     }
 
     /// The next item to the left or right. Wraps around as well. `None` if there is no other.
@@ -282,6 +293,8 @@ mod tests {
             .beside(4, "four")
             .item(5, "five");
         assert_eq!([1, 2, 3, 4].map(|cursor| panel.below(cursor)), [2, 5, 5, 5]);
+        let step = |is_forward| [1, 2, 3, 5].map(|cursor| panel.next(cursor, is_forward));
+        assert_eq!([step(true), step(false)], [[2, 3, 4, 1], [5, 1, 2, 4]]);
         assert_eq!([5, 4, 3, 1].map(|cursor| panel.above(cursor)), [2, 1, 1, 5]);
         let right = |cursor| panel.next_to(cursor, true);
         let left = |cursor| panel.next_to(cursor, false);
@@ -289,5 +302,9 @@ mod tests {
         assert_eq!([2, 3, 4].map(left), [Some(4), Some(2), Some(3)]);
         assert_eq!(panel.at(3).selected(1), Some(1));
         assert_eq!([0, 2].map(|line| panel.at(3).selected(line)), [None, None]);
+        // Without another row, there is nowhere to go.
+        let panel = Panel::new("").item(1, "one").beside(2, "two");
+        assert_eq!([1, 2].map(|cursor| panel.below(cursor)), [1, 2]);
+        assert_eq!([1, 2].map(|cursor| panel.above(cursor)), [1, 2]);
     }
 }

@@ -480,20 +480,18 @@ pub fn draw_lobby(brush: &mut Brush, lobby: &Lobby, clock: &mut Clock) {
         "YOU",
         PAPER,
     );
-    if gate.name_size().is_some() {
-        draw_name(brush, &gate, (x, width), lobby.ip, look.sun);
-    }
+    // Nobody is there yet.
+    draw_name(brush, &gate, (x, width), "OPPONENT", look.faint());
     let mut row = gate.row + rows / 4;
+    let left = x + (width - length(lobby.error)) / 2;
+    brush.warning((left, row + 2), lobby.error);
     let mut write = |text: &str, color: Rgb, distance: i32| {
         brush.picture.write_centered((x, row), width, text, color);
         row += distance;
     };
-    write(text::WAITING, PAPER, 2);
-    write(lobby.error, ALERT, 2);
-    if gate.name_size().is_none() {
-        write(lobby.ip, look.sun, 1);
-    }
-    write(&format!("Port {}", lobby.port), PAPER, 3);
+    write(text::WAITING, PAPER, 4);
+    write(&format!("IP {}", lobby.ip), look.sun, 1);
+    write(&format!("Port {}", lobby.port), look.sun, 3);
     for line in text::FIREWALL_HINT {
         write(line, look.faint(), 1);
     }
@@ -542,7 +540,8 @@ mod tests {
         let opponent = game.snapshot();
         let menu = Panel::new("").item((), "Menu");
         let state = DuelState::Menu(menu.at(()));
-        let screen = Screen::Duel(&duel(&game, &opponent), state);
+        let duel = duel(&game, &opponent);
+        let screen = Screen::Duel(&duel, state);
         // The columns of both boards take turns in the same way, not the other way around.
         let [dark, light] = Look::of(GameMode::Versus, 1).wells().map(Color::from);
         let unshaded = |color| if color == light { dark } else { color };

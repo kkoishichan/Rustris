@@ -66,6 +66,7 @@ pub fn show_all(max_level: u32, mut show: impl FnMut(&Screen)) {
     let menu = Panel::toned("GAME OVER", Tone::Alert)
         .highlight("NEW RECORD! #3")
         .muted("Unranked settings")
+        .alert("Could not save it")
         .item(0, "Retry")
         .beside(1, "Menu")
         .choice(2, "BGM", Value::switch(true))
@@ -122,7 +123,7 @@ pub fn show_all(max_level: u32, mut show: impl FnMut(&Screen)) {
             }
         } else {
             for level in levels {
-                game.level = level;
+                (game.level, game.lines) = (level, 10 * level - 9);
                 show(&playing(&game));
                 let state = SoloState::Playing {
                     is_waiting: true,

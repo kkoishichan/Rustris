@@ -237,6 +237,72 @@ fn a_result_leaves_all_boards_in_sight() {
     }
 }
 
+/// Until the player presses a key, there has to be a reason why nothing moves.
+#[test]
+fn every_window_tells_that_a_game_waits() {
+    let game = Game::new(GameMode::Marathon, &Settings::default());
+    let state = |is_waiting| SoloState::Playing {
+        is_waiting,
+        keys: "",
+    };
+    for (size, is_large) in [((34, 23), false), ((80, 24), false), ((80, 30), true)] {
+        let says = |is_waiting| {
+            let mut frame = Frame::new(size);
+            draw(&mut frame, &Screen::Solo(&game, state(is_waiting)));
+            let text = frame.text().concat();
+            (text.contains("READY"), text.contains("█████╗ "))
+        };
+        assert_eq!(says(true), (!is_large, is_large));
+        assert!(!says(false).0);
+    }
+}
+
+#[test]
+fn news_are_shortened_if_that_makes_sense() {
+    let words = |lines: &[&str], width: usize| {
+        let news = News {
+            lines: lines.iter().map(|line| line.to_string()).collect(),
+            age: Duration::ZERO,
+            lasts: None,
+        };
+        let headline = layout::Headline::news(&news);
+        headline.words(width / 2, width).cloned()
+    };
+    let spin = ["T-SPIN", "DOUBLE"];
+    assert_eq!(words(&spin, 100).as_deref(), Some("T-SPIN DOUBLE"));
+    assert_eq!(words(&spin, 80).as_deref(), Some("T-SPIN"));
+    assert_eq!(words(&spin, 34), None);
+    assert_eq!(words(&["ALL", "CLEAR"], 40), None);
+}
+
+#[test]
+fn records_have_room_for_every_result() {
+    let record = |score, lines, level| ScoreRecord {
+        score,
+        lines,
+        level,
+        time: Some(6_000_000),
+        date: String::new(),
+    };
+    let records = [record(123_456_789, 9999, 15), record(1_204_500, 412, 5)];
+    let shown = |mode| columns(&text_of(&Screen::Records(mode, &records)))[0].concat();
+    let scores = shown(GameMode::Endless);
+    assert!(scores.contains(" 1 123456789 9999 15"));
+    assert!(scores.contains(" 2 1,204,500  412  5"));
+    assert!(shown(GameMode::Sprint).contains(" 2 100:00.00  412  5"));
+}
+
+/// Nothing gets drawn outside of the place for it.
+#[test]
+fn an_opponent_with_too_many_pieces_shows_only_some_of_them() {
+    let game = Game::new(GameMode::Versus, &Settings::default());
+    let mut opponent = game.snapshot();
+    let expected = text_of(&Screen::Duel(&duel(&game, &opponent), IN_A_MATCH));
+    opponent.queue.next.extend([1; 20]);
+    let lines = text_of(&Screen::Duel(&duel(&game, &opponent), IN_A_MATCH));
+    assert_eq!(lines, expected);
+}
+
 #[test]
 fn a_pause_hides_all_pieces() {
     let game = quiet_game(GameMode::Marathon);

@@ -3,10 +3,8 @@ use super::layout::{Area, Column, GAP, Headline, LEFT_WIDTH, PANEL_WIDTH, PIECE_
 use super::palette::{ACCENT, FAINT, MUTED, TEXT};
 use super::playfield::{draw_hold, field_area, next_area};
 use super::{keep, panel};
-use crate::game::{Game, GameMode};
+use crate::game::{Game, GameMode, Progress};
 use crate::render::board::Field;
-use crate::render::panel::Tone;
-use crate::render::progress::Progress;
 use crate::render::{SoloState, news, text};
 use crate::terminal::Frame;
 
@@ -14,6 +12,8 @@ use crate::terminal::Frame;
 /// place, so nothing jumps around. Below is the stage for whatever is going on.
 const HOLD_HEIGHT: usize = 5;
 const NUMBERS_HEIGHT: usize = 6;
+/// The column in which the numbers themselves begin.
+const VALUES_LEFT: usize = 6;
 
 pub fn draw(frame: &mut Frame, game: &Game, state: &SoloState, keys: &str) {
     let queue = &game.queue();
@@ -39,11 +39,14 @@ pub fn draw(frame: &mut Frame, game: &Game, state: &SoloState, keys: &str) {
         SoloState::Playing { is_waiting, .. } => {
             let shouted = news::headline(game, is_waiting);
             if let Some(news) = &shouted {
-                page.headline = Headline::new(news.lines.join(" "), Tone::Highlight);
+                page.headline = Headline::news(news);
             }
             let details = news::details(game);
             if !is_waiting {
                 keep(frame, game, [&shouted, &details]);
+            } else if !page.announces(frame.size()) {
+                // Otherwise the game would seem to be stuck.
+                page.columns[0].name = "READY";
             }
             stage = Box::new(move |canvas| {
                 for (row, line) in details.iter().flat_map(|news| &news.lines).enumerate() {
@@ -87,7 +90,8 @@ pub fn draw(frame: &mut Frame, game: &Game, state: &SoloState, keys: &str) {
 fn draw_numbers(canvas: &mut Canvas, game: &Game) {
     let time = game.time_remaining().unwrap_or(game.elapsed());
     let time = ("TIME", text::time(time));
-    let score = ("SCORE", text::grouped(game.score));
+    let room = canvas.width - VALUES_LEFT;
+    let score = ("SCORE", text::grouped_within(room, game.score));
     let lines = match game.goal() {
         Some(goal) => ("LINES", format!("{} / {goal}", game.lines)),
         None => ("LINES", game.lines.to_string()),
@@ -100,7 +104,7 @@ fn draw_numbers(canvas: &mut Canvas, game: &Game) {
     };
     for (row, (name, value)) in numbers.iter().enumerate() {
         canvas.put(row, 0, name, MUTED);
-        canvas.put(row, 6, value, bold(TEXT));
+        canvas.put(row, VALUES_LEFT, value, bold(TEXT));
     }
     if let Some(progress) = Progress::of(game).goal {
         let done = (progress * canvas.width as f32).round() as usize;

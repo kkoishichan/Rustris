@@ -55,6 +55,16 @@ impl Brush<'_> {
         }
     }
 
+    /// Something that went wrong. The sky can be as red as the text, so there is a dark label behind
+    /// it.
+    pub fn warning(&mut self, (x, row): (i32, i32), text: &str) {
+        if !text.is_empty() {
+            let size = (length(text) + 2, 1);
+            self.picture.fill((x - 1, row), size, self.look.ink);
+            self.picture.write(x, row, text, ALERT);
+        }
+    }
+
     /// An item. The cursor is a full line of blocks in the light of the sun.
     fn item(&mut self, (x, row): (i32, i32), width: i32, label: &str, is_selected: bool) {
         if is_selected {
@@ -196,9 +206,10 @@ impl Brush<'_> {
                 let word = Word::new(text, &colors, 1);
                 word.write(self.picture, (place, 2 * row));
                 if is_selected {
-                    // The next character goes here.
+                    // The next character goes above this line. A bar would look like the digit 1.
                     let end = place + word.width() + i32::from(!text.is_empty());
-                    self.picture.fill((end, row), (1, 3), self.look.ink);
+                    self.picture
+                        .paint((end, 2 * row + 5), (3, 1), self.look.ink);
                 }
             }
         }

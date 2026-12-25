@@ -1,4 +1,4 @@
-use crate::game::{Game, GameMode};
+use super::{Game, GameMode};
 
 /// How many lines it takes to reach the next level.
 const LINES_PER_LEVEL: u32 = 10;

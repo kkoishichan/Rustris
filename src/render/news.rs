@@ -13,6 +13,8 @@ const SHORT_HEADLINE_TIME: Duration = Duration::from_millis(900);
 /// How long the start of a game is announced.
 const GO_TIME: Duration = Duration::from_millis(700);
 
+const T_SPIN: &str = "T-SPIN";
+
 /// Something to be read for a while.
 #[derive(Debug, PartialEq)]
 pub struct News {
@@ -33,6 +35,12 @@ impl News {
             lasts: Some(lasts),
         })
     }
+
+    /// The first line, if it says enough without the second one.
+    pub fn in_short(&self) -> Option<&str> {
+        let first = self.lines.first()?;
+        (first == T_SPIN).then_some(first)
+    }
 }
 
 /// What goes into the largest letters that there are, in one or two lines. `is_waiting` tells whether
@@ -45,29 +53,40 @@ pub fn headline(game: &Game, is_waiting: bool) -> Option<News> {
             lasts: None,
         });
     }
-    let level_up = game.last_level_up();
-    let level_up = level_up.and_then(|age| {
-        // The clear that has led to it comes first.
-        let end = SHORT_HEADLINE_TIME + HEADLINE_TIME;
-        News::until(age, end, || vec![format!("LEVEL {}", game.level)])
-    });
-    let clear = game.last_action().and_then(|(action, age)| {
-        let end = match level_up {
-            Some(_) => SHORT_HEADLINE_TIME,
-            None => HEADLINE_TIME,
-        };
-        News::until(age, end, || clear_headline(action)).filter(|news| !news.lines.is_empty())
-    });
-    let start = || News::until(game.elapsed(), GO_TIME, || vec!["GO!".to_string()]);
-    clear.or(level_up).or_else(start)
+    let clear = game.last_action();
+    let clear = clear.map(|(action, age)| (clear_headline(action), age));
+    let news = event_headline(clear, game.level, game.last_level_up());
+    news.or_else(|| News::until(game.elapsed(), GO_TIME, || vec!["GO!".to_string()]))
+}
+
+/// Calls out the last clear, unless there are no words for it, and the last new level. The other times
+/// are how long ago they were.
+fn event_headline(
+    clear: Option<(Vec<String>, Duration)>,
+    level: u32,
+    level_up: Option<Duration>,
+) -> Option<News> {
+    let new_level = || vec![format!("LEVEL {level}")];
+    match (clear.filter(|(words, _)| !words.is_empty()), level_up) {
+        // The clear that has led to the level comes first and makes room for it.
+        (Some((words, age)), Some(since)) if since == age => {
+            let end = SHORT_HEADLINE_TIME + HEADLINE_TIME;
+            News::until(age, SHORT_HEADLINE_TIME, || words)
+                .or_else(|| News::until(age, end, new_level))
+        }
+        // A later one takes its place for good.
+        (Some((words, age)), _) => News::until(age, HEADLINE_TIME, || words),
+        (None, Some(age)) => News::until(age, HEADLINE_TIME, new_level),
+        (None, None) => None,
+    }
 }
 
 /// Only what is rare enough to be worth it.
 fn clear_headline(action: &ClearAction) -> Vec<String> {
     let lines = match (action.spin, action.lines) {
         _ if action.all_clear => vec!["ALL", "CLEAR"],
-        (Spin::Full, 0) => vec!["T-SPIN"],
-        (Spin::Full, lines) => vec!["T-SPIN", text::clear(lines)],
+        (Spin::Full, 0) => vec![T_SPIN],
+        (Spin::Full, lines) => vec![T_SPIN, text::clear(lines)],
         (_, 4) => vec!["TETRIS"],
         _ => vec![],
     };
@@ -100,6 +119,32 @@ mod tests {
             game.update(now);
         }
         assert_eq!(game.last_action().unwrap().1, DETAILS_TIME);
+    }
+
+    /// What is called out every 0.3 seconds after a clear, if there has been a new level some time
+    /// before that.
+    #[test]
+    fn old_news_do_not_come_back() {
+        let ms = Duration::from_millis;
+        let said = |clear: Option<&str>, level_up: Option<u64>| {
+            let mut said = Vec::new();
+            for age in (0..3000).step_by(300) {
+                let words = clear.map(|word| vec![word.to_string()]);
+                let clear = Some((words.unwrap_or_default(), ms(age)));
+                let level_up = level_up.map(|before| ms(before + age));
+                let news = event_headline(clear, 2, level_up);
+                said.push(news.map_or(String::new(), |news| news.lines.concat()));
+            }
+            said.dedup();
+            said
+        };
+        assert_eq!(said(None, None), [""]);
+        assert_eq!(said(Some("TETRIS"), None), ["TETRIS", ""]);
+        assert_eq!(said(None, Some(0)), ["LEVEL 2", ""]);
+        assert_eq!(said(Some("TETRIS"), Some(0)), ["TETRIS", "LEVEL 2", ""]);
+        for before in [300, 1200, 2000, 5000] {
+            assert_eq!(said(Some("TETRIS"), Some(before)), ["TETRIS", ""]);
+        }
     }
 
     #[test]

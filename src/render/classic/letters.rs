@@ -21,6 +21,14 @@ const LETTERS: &[(char, Letter)] = &[
         "██║ ██║",
         "╚═╝ ╚═╝",
     ]),
+    ('B', [
+        "█████╗ ",
+        "██╔═██╗",
+        "█████╔╝",
+        "██╔═██╗",
+        "█████╔╝",
+        "╚════╝ ",
+    ]),
     ('C', [
         " █████╗",
         "██╔═══╝",
@@ -313,7 +321,9 @@ mod tests {
             "READY",
             "GO!",
             "TETRIS",
-            "T-SPIN",
+            "T-SPIN SINGLE",
+            "T-SPIN DOUBLE",
+            "T-SPIN TRIPLE",
             "ALL CLEAR",
             "LEVEL 0123456789",
             "PAUSED",
@@ -328,7 +338,7 @@ mod tests {
             for symbol in words.chars().filter(|c| *c != ' ') {
                 assert!(
                     LETTERS.iter().any(|(known, _)| *known == symbol),
-                    "{symbol}"
+                    "{symbol} in {words}"
                 );
             }
         }

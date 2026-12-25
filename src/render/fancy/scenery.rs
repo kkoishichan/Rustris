@@ -494,7 +494,8 @@ impl View {
         let (base, unit, middle) = (self.horizon, self.unit, self.width as f32 / 2.0);
         let mut windows = Vec::new();
         for (seed, (tone, low, high, wide)) in (50..).step_by(10).zip(rows) {
-            let mut x = (middle - 150.0 * unit) as i32 - pick(seed, 0, 5) as i32;
+            let start = ((middle - 150.0 * unit) as i32).min(0);
+            let mut x = start - pick(seed, 0, 5) as i32;
             for i in 1.. {
                 if x >= self.width {
                     break;

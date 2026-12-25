@@ -7,6 +7,7 @@ mod garbage;
 mod history;
 mod movement;
 mod piece;
+mod progress;
 mod scoring;
 mod settings;
 mod snapshot;
@@ -29,12 +30,17 @@ pub use control::Action;
 pub use garbage::GarbageAttack;
 pub use history::HardDrop;
 pub use piece::{
-    BOARD_WIDTH, BUFFER_HEIGHT, EMPTY, GARBAGE_CELL, KIND_COUNT, PIECE_STATES, VISIBLE_HEIGHT,
+    BOARD_WIDTH, BUFFER_HEIGHT, EMPTY, GARBAGE_CELL, KIND_COUNT, MAX_NEXT_COUNT, PIECE_STATES,
+    VISIBLE_HEIGHT,
 };
+pub use progress::Progress;
 pub use scoring::{ClearAction, Spin};
 pub use settings::{Handling, Setting, Settings};
 pub use snapshot::{BoardSnapshot, Queue};
 pub use types::{Event, GameMode, Lock, Phase};
+
+/// Blocks in this many rows from the top are a danger.
+pub const DANGER_ROWS: usize = 5;
 
 const GARBAGE_ROW_TIME: Duration = Duration::from_millis(40);
 /// For how long drops that lock a piece are ignored after a lock delay has run out. They were meant
@@ -228,6 +234,12 @@ impl Game {
             _ => 0,
         };
         self.incoming.total_pending() + rising as u32
+    }
+
+    /// Whether the stack is so high that the game may be over soon.
+    pub fn is_in_danger(&self) -> bool {
+        let rows = &self.board.visible_rows()[..DANGER_ROWS];
+        rows.iter().flatten().any(|&cell| cell != EMPTY)
     }
 
     /// Whether the line goal of Marathon or Sprint was reached.

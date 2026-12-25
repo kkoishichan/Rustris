@@ -2,7 +2,7 @@
 
 use super::color::Rgb;
 use super::letters::Word;
-use super::look::PAPER;
+use super::look::{ALERT, PAPER};
 use super::motion::Clock;
 use super::picture::length;
 use super::tower::Brush;
@@ -32,6 +32,12 @@ impl Stage {
             let mut widths = lines.iter().map(|line| Word::new(line, &[], *size).width());
             height <= 2 * rows && widths.all(|width| width <= self.width)
         })
+    }
+
+    /// Whether there is room for these words in large letters, and for so many rows below them.
+    pub fn has_room(&self, words: &str, scale: i32, below: i32) -> bool {
+        let rows = self.rows.len() as i32 - below;
+        self.layout(words, scale, rows).is_some()
     }
 
     /// Calls something out. `letters` tells how many letters there are to see yet. So many rows are
@@ -84,7 +90,9 @@ impl Stage {
         } else {
             self.x
         };
-        if is_bold {
+        if color == ALERT {
+            brush.warning((x, row), text);
+        } else if is_bold {
             brush.picture.write_bold(x, row, text, color);
         } else {
             brush.picture.write(x, row, text, color);

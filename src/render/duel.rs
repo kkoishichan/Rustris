@@ -1,5 +1,5 @@
 use super::board::Field;
-use crate::game::{BoardSnapshot, Game, Queue};
+use crate::game::{BoardSnapshot, Game, MAX_NEXT_COUNT, Queue};
 
 /// Columns between a queue and its board, and of what both players share in the middle. The first one
 /// that fits into the window is used; the usual 80 columns are enough for the last one. The widths are
@@ -36,9 +36,12 @@ pub(super) struct Side {
 
 impl Side {
     fn new(player: &BoardSnapshot, field: Field) -> Self {
+        let mut queue = player.queue.clone();
+        // An opponent can claim anything.
+        queue.next.truncate(MAX_NEXT_COUNT as usize);
         Self {
             field,
-            queue: player.queue.clone(),
+            queue,
             score: player.score,
             lines: player.lines,
             pending_garbage: player.pending_garbage,

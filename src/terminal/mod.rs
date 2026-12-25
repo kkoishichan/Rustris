@@ -190,6 +190,12 @@ impl Terminal {
         Ok(())
     }
 
+    /// Whether it is time for the next frame, even if there is nothing new.
+    pub fn is_due(&self) -> bool {
+        let lasts = self.shown.lasts;
+        self.stale || lasts.is_some_and(|time| self.shown_at.elapsed() >= time)
+    }
+
     /// Waits for news, but not longer than `timeout` if there is one. A new size of the window may come
     /// without an event.
     fn next_event(&mut self, timeout: Option<Duration>) -> io::Result<Option<Event>> {
@@ -278,8 +284,12 @@ impl Terminal {
         stdout.flush()
     }
 
-    /// Whether the player can see the frame and type here. Terminals that cannot tell whether they
-    /// have the keyboard are assumed to have it.
+    /// Whether the player can type here. Terminals that cannot tell are assumed to have the keyboard.
+    pub fn has_focus(&self) -> bool {
+        self.focused
+    }
+
+    /// Whether the player can see the frame as well.
     pub fn is_usable(&self) -> bool {
         self.focused && too_small(self.shown.min_size, self.size).is_none()
     }
@@ -317,11 +327,14 @@ fn restore(out: &mut impl io::Write) -> io::Result<()> {
     #[cfg(unix)]
     execute!(
         out,
+        // A signal can end the game in the middle of a frame.
+        terminal::EndSynchronizedUpdate,
+        style::ResetColor,
         event::PopKeyboardEnhancementFlags,
-        crossterm::style::Print(RELEASE_MOUSE),
+        style::Print(RELEASE_MOUSE),
         // Some terminals have no alternate screen. There, the shell has to go on below the frame.
         cursor::MoveTo(0, 998),
-        crossterm::style::Print("\r\n"),
+        style::Print("\r\n"),
     )?;
     execute!(
         out,
