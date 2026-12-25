@@ -39,10 +39,10 @@ impl Note {
         }
     }
 
-    /// The same, but the last text always finds a place.
-    pub fn ending_with_a_fact(texts: &[&[&str]]) -> Self {
+    /// The same, but the first text always finds a place.
+    pub fn beginning_with_a_fact(texts: &[&[&str]]) -> Self {
         Self {
-            needed: texts.len().saturating_sub(1)..texts.len(),
+            needed: 0..1,
             ..Self::of(texts)
         }
     }

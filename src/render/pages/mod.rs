@@ -30,7 +30,7 @@ pub fn draw(u: &mut dyn Surface, screen: &Screen) {
         Screen::Records(slide, records, menu) => records::draw(u, *slide, records, *menu),
         Screen::Statistics(about, menu) => statistics::draw(u, about, *menu),
         Screen::Controls(menu, notes) => {
-            let note = Note::ending_with_a_fact(notes);
+            let note = Note::beginning_with_a_fact(notes);
             menu::draw(u, *menu, [None, Some(note)]);
         }
         Screen::Lobby(lobby, menu) => lobby::draw(u, lobby, *menu),

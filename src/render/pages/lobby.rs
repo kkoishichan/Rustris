@@ -16,7 +16,7 @@ fn heights(font: Font, (address, distance): (Font, i32)) -> [i32; 4] {
 
 /// How a window is divided, and whether there is room for the way back.
 fn divide(size: (i32, i32), ip: &str) -> Option<(Sheet, (Font, i32), bool)> {
-    let note = Note::ending_with_a_fact(&[&text::FIREWALL_HINT]);
+    let note = Note::beginning_with_a_fact(&[&text::FIREWALL_HINT]);
     let sheets = Sheet::all(size, [&Note::default(), &note]);
     let addresses = Font::ALL.into_iter();
     let addresses = addresses.filter(|font| font.width(ip) <= size.0 - 4);

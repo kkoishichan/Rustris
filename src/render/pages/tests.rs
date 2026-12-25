@@ -570,19 +570,20 @@ fn the_lobby_shows_the_way_back_if_there_is_room() {
     });
 }
 
-/// Players who want to meet have to know whether they have the same one.
+/// Players who want to meet have to know whether they have the same version, and those who look for a
+/// key in vain that there is none.
 #[test]
-fn there_is_always_room_for_the_version() {
+fn there_is_always_room_for_what_matters_most_about_the_keys() {
     show_all(&[1], |screen| {
         let Screen::Controls(_, notes) = screen else {
             return;
         };
-        let version = notes.last().unwrap().join(" ");
+        let note = notes[0].join(" ");
         for width in WIDTHS {
             for rows in [23, 27, 31, 34, 48, 63] {
                 let sketch = Sketch::of(screen, (width, rows));
-                let is_there = sketch.texts().iter().any(|(text, _)| *text == version);
-                assert!(is_there, "in {width} x {rows}");
+                let texts: Vec<&str> = sketch.texts().iter().map(|(text, _)| *text).collect();
+                assert!(texts.join(" ").contains(&note), "in {width} x {rows}");
             }
         }
     });
