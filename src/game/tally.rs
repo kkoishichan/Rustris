@@ -17,10 +17,17 @@ pub struct Tally {
     pub mini_t_spins: [u32; 3],
     pub t_spins: [u32; 4],
     pub all_clears: u32,
+    /// How many clears were back-to-back, and the most of them without an ordinary one in between.
+    pub back_to_backs: u32,
+    pub longest_back_to_back: u32,
     /// The most clears one after the other, not counting the first of them.
     pub longest_combo: u32,
     /// Lines of garbage for the opponent.
     pub sent: u32,
+    /// How many clears have been back-to-back since the last ordinary one. That only matters as long as
+    /// the game goes on.
+    #[serde(skip)]
+    back_to_back: u32,
 }
 
 impl Tally {
@@ -42,6 +49,14 @@ impl Tally {
         self.all_clears += u32::from(action.all_clear);
         self.longest_combo = self.longest_combo.max(action.combo);
         self.sent += action.sent;
+        if action.back_to_back {
+            self.back_to_backs += 1;
+            self.back_to_back += 1;
+            self.longest_back_to_back = self.longest_back_to_back.max(self.back_to_back);
+        } else if lines > 0 {
+            // A T-spin without lines does not end it.
+            self.back_to_back = 0;
+        }
     }
 
     /// Takes the games of another tally in as well.
@@ -55,9 +70,16 @@ impl Tally {
         add(&mut self.clears, &other.clears);
         add(&mut self.mini_t_spins, &other.mini_t_spins);
         add(&mut self.t_spins, &other.t_spins);
-        self.all_clears = self.all_clears.saturating_add(other.all_clears);
+        for (own, other) in [
+            (&mut self.all_clears, other.all_clears),
+            (&mut self.back_to_backs, other.back_to_backs),
+            (&mut self.sent, other.sent),
+        ] {
+            *own = own.saturating_add(other);
+        }
+        let longest = &mut self.longest_back_to_back;
+        *longest = other.longest_back_to_back.max(*longest);
         self.longest_combo = self.longest_combo.max(other.longest_combo);
-        self.sent = self.sent.saturating_add(other.sent);
     }
 
     /// How many pieces have locked.
@@ -65,12 +87,47 @@ impl Tally {
         total(&self.pieces)
     }
 
-    /// How many T-spins have cleared something, small ones included.
-    pub fn t_spin_clears(&self) -> u32 {
-        total(&self.mini_t_spins[1..]).saturating_add(total(&self.t_spins[1..]))
+    /// How many small T-spins there have been, whatever they have cleared.
+    pub fn total_mini_t_spins(&self) -> u32 {
+        total(&self.mini_t_spins)
     }
 }
 
 fn total(counts: &[u32]) -> u32 {
     counts.iter().fold(0, |sum, &n| sum.saturating_add(n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Games in which everything has happened so many times.
+    fn everything(n: u32) -> Tally {
+        Tally {
+            pieces: [n; KIND_COUNT],
+            clears: [n; 4],
+            mini_t_spins: [n; 3],
+            t_spins: [n; 4],
+            all_clears: n,
+            back_to_backs: n,
+            longest_back_to_back: n,
+            longest_combo: n,
+            sent: n,
+            back_to_back: 0,
+        }
+    }
+
+    #[test]
+    fn games_add_up_but_their_chains_do_not() {
+        let expected = Tally {
+            longest_back_to_back: 3,
+            longest_combo: 3,
+            ..everything(5)
+        };
+        for (first, second) in [(2, 3), (3, 2)] {
+            let mut all = everything(first);
+            all.add(&everything(second));
+            assert_eq!(all, expected);
+        }
+    }
 }

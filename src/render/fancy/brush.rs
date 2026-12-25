@@ -116,6 +116,16 @@ impl Surface for Brush<'_> {
         self.pane((x, y - margin), (width, font.height() + 2 * margin), ink);
     }
 
+    /// Pixels are half as high as a row, so its edges can also be in the middle of one.
+    fn share(&mut self, (x, y): (i32, i32), (width, pitch): (i32, i32), font: Font) {
+        let margin = ((pitch - font.height() - 1) / 2).clamp(0, font.margin());
+        self.pane(
+            (x, y - margin),
+            (width, font.height() + 2 * margin),
+            Ink::Normal,
+        );
+    }
+
     fn meter(&mut self, (x, y): (i32, i32), width: i32, part: f32, font: Font) {
         let done = (part * width as f32).round() as i32;
         if font == Font::Plain {

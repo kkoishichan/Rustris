@@ -36,17 +36,17 @@ pub fn margin(width: i32, modes: &[GameMode], font: Font) -> i32 {
     width / 2 - (widest / 2 + gap + small.half_columns(left)) / 2
 }
 
-/// Writes the name of the current one of several modes into the middle of the window. The triangles are
-/// where they belong beside it, even if it is still on its way.
+/// Writes the name of the current one of several modes, the middle of which is this many halves of a
+/// column and pixels away from the upper left corner. The triangles are where they belong beside it,
+/// even if it is still on its way.
 pub fn draw<T: Copy + PartialEq + Into<Option<GameMode>>>(
     u: &mut dyn Surface,
-    y: i32,
+    (middle, y): (i32, i32),
     modes: &[T],
     slide: Slide<T>,
     font: Font,
     ink: Ink,
 ) {
-    let (middle, _) = u.size();
     let name = name_of(slide.mode);
     let width = font.half_columns(name);
     let start = middle - width / 2;

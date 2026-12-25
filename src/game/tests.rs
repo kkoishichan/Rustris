@@ -197,6 +197,15 @@ impl Run {
         self.drop().action.expect("lines were cleared")
     }
 
+    /// Puts a piece into play that was turned on the floor, right below a block on its left.
+    fn turn_on_the_floor(&mut self, kind: usize) {
+        self.game.board = Board::new();
+        self.game.board[FLOOR - 1][3] = 1;
+        self.give(kind);
+        self.game.current.row = FLOOR as i32;
+        self.game.last_move = LastMove::Rotate { far_kick: false };
+    }
+
     /// Leaves an I lying somewhere it does not clear anything.
     fn miss(&mut self) -> Lock {
         self.game.board = Board::new();
@@ -282,6 +291,30 @@ fn an_empty_board_is_an_all_clear() {
     let action = run.drop().action.unwrap();
     assert!(action.all_clear);
     assert_eq!(action.points, 100 + 800);
+    assert_eq!(run.game.tally().all_clears, 1);
+}
+
+/// What is called out is also what the statistics tell apart.
+#[test]
+fn every_kind_of_clear_is_counted() {
+    let mut run = t_slot();
+    run.tap(Action::RotateCw);
+    run.drop();
+    run.clear(4);
+    // These two neither go on with the chain nor end it.
+    run.miss();
+    run.turn_on_the_floor(KIND_T);
+    assert_eq!(run.drop().action.unwrap().spin, Spin::Mini);
+    run.clear(4);
+    run.clear(3);
+    run.clear(4);
+    run.clear(4);
+    let tally = run.game.tally();
+    assert_eq!(tally.clears, [0, 0, 1, 4]);
+    assert_eq!(tally.t_spins, [0, 0, 1, 0]);
+    assert_eq!(tally.mini_t_spins, [1, 0, 0]);
+    assert_eq!((tally.back_to_backs, tally.longest_back_to_back), (3, 2));
+    assert_eq!((tally.longest_combo, tally.all_clears), (3, 0));
 }
 
 /// A slot for a T-Spin Double, with an upright T already inside.
@@ -308,13 +341,9 @@ fn a_t_rotated_into_its_slot_is_a_t_spin() {
     assert_eq!(lock.attack.unwrap().lines, 4);
 }
 
-/// A piece that was turned on the floor, right below a block on its left.
 fn turned_on_the_floor(kind: usize) -> Run {
     let mut run = Run::new(GameMode::Marathon, no_anim());
-    run.game.board[FLOOR - 1][3] = 1;
-    run.give(kind);
-    run.game.current.row = FLOOR as i32;
-    run.game.last_move = LastMove::Rotate { far_kick: false };
+    run.turn_on_the_floor(kind);
     run
 }
 

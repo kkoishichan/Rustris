@@ -538,6 +538,8 @@ fn the_lobby_shows_the_way_back_if_there_is_room() {
             ((34, 23), Font::Plain, true),
             ((80, 24), Font::Plain, true),
             ((100, 30), Font::Small, false),
+            ((120, 28), Font::Small, false),
+            ((120, 36), Font::Small, false),
             ((125, 31), Font::Small, true),
             ((251, 63), Font::Small, true),
         ] {

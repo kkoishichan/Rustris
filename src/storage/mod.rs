@@ -22,7 +22,7 @@ pub use preferences::{Preferences, PreferencesFile, Style};
 pub use records::{
     MAX_RECORDS, Placement, RANKED_MODES, Records, ScoreRecord, is_ranked, is_ranked_by_time,
 };
-pub use statistics::{SUMMARIES, Statistics, Summary};
+pub use statistics::{SUMMARIES, Statistics};
 
 /// Where a file of the game belongs, given the directory that the system has for its kind.
 fn path_in(dir: Option<PathBuf>, name: &str) -> PathBuf {

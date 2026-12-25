@@ -11,7 +11,7 @@ mod menu;
 mod records;
 mod slider;
 pub mod solo;
-mod statistics;
+pub mod statistics;
 #[cfg(test)]
 pub mod tests;
 
@@ -58,6 +58,13 @@ pub fn first_or_last<T>(
         }
     }
     last
+}
+
+/// Writes the title of a page into the middle of so many columns, in this font or in a smaller one.
+fn write_title(u: &mut dyn Surface, place: (i32, i32), width: i32, font: Font, menu: Menu) {
+    let (title, ink) = (&menu.content.title, Ink::from(menu.content.tone));
+    let font = Font::fitting(font.and_smaller(), title, width - 4);
+    u.write_centered(place, width, title, font, ink);
 }
 
 /// Where the last line of a window of this height is.
@@ -169,11 +176,9 @@ impl Sheet {
     }
 
     fn draw(&self, u: &mut dyn Surface, menu: Menu) {
-        let (title, ink) = (&menu.content.title, Ink::from(menu.content.tone));
         let (y, font) = self.title;
         let (width, _) = u.size();
-        let font = Font::fitting(font.and_smaller(), title, width - 4);
-        u.write_centered((0, y), width, title, font, ink);
+        write_title(u, (0, y), width, font, menu);
         for (y, rows) in &self.notes {
             menu::write_rows(u, *y, rows, self.font);
         }

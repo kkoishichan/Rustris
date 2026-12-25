@@ -212,7 +212,14 @@ pub fn draw(u: &mut dyn Surface, about: &MainMenu, menu: Menu) {
     } else {
         Ink::Normal
     };
-    slider::draw(u, room.mode, &GameMode::ALL, about.mode, large, ink);
+    slider::draw(
+        u,
+        (width, room.mode),
+        &GameMode::ALL,
+        about.mode,
+        large,
+        ink,
+    );
 
     if let Some(y) = room.row_of_alert(height) {
         u.write_centered((0, y), width, about.alert, font, Ink::Alert);

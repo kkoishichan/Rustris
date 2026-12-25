@@ -88,8 +88,9 @@ pub fn statistics() -> Statistics {
     let results = [120_480, 98_200, 251_060].repeat(10);
     let summary = format!(
         r#"{{"games": 1234, "wins": 567, "time": 356400000, "lines": 123456, "results": {results:?},
-        "tally": {{"pieces": [45678,45678,45678,45678,45678,45678,45678], "clears": [34567,12345,2345,12345],
-        "t_spins": [0,1234,0,0], "all_clears": 123, "longest_combo": 18, "sent": 123456}}}}"#
+        "tally": {{"pieces": [45678,45678,45678,45678,45678,45678,45678], "clears": [34567,12345,2345,9876],
+        "mini_t_spins": [12,345,6], "t_spins": [56,1234,789,124], "all_clears": 123, "back_to_backs": 4567,
+        "longest_back_to_back": 23, "longest_combo": 18, "sent": 98765}}}}"#
     );
     let modes =
         GameMode::ALL.map(|mode| format!(r#""{}": {summary}"#, text::mode(mode).to_lowercase()));
@@ -98,6 +99,15 @@ pub fn statistics() -> Statistics {
         modes.join(",")
     );
     serde_json::from_str(&all).unwrap()
+}
+
+/// The most parts that the page about the statistics can have.
+const PARTS: [usize; 4] = [0, 1, 2, 3];
+
+/// That page, with the cursor on any of them.
+pub fn statistics_page() -> Panel<usize> {
+    let page = PARTS.into_iter();
+    page.fold(Panel::new("STATS"), |page, part| page.item(part, ""))
 }
 
 /// Like the settings of a mode or the finer points of the rules, with everything that there can be to
@@ -280,9 +290,12 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
             ));
         }
     }
-    let page = Panel::new("STATS");
+    let page = statistics_page();
     for statistics in [Statistics::default(), statistics()] {
-        for mode in SUMMARIES {
+        for (mode, part) in SUMMARIES
+            .into_iter()
+            .flat_map(|mode| PARTS.map(|part| (mode, part)))
+        {
             let about = Overview {
                 slide: Slide {
                     mode,
@@ -291,7 +304,7 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
                 home: GameMode::Marathon,
                 statistics: &statistics,
             };
-            show(&Screen::Statistics(about, page.at(())));
+            show(&Screen::Statistics(about, page.at(part)));
         }
     }
     let versus = Panel::new("VERSUS")

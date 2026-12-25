@@ -15,12 +15,12 @@ pub enum Screen<'a> {
     Settings(GameMode, u32, Menu<'a>),
     /// The leaderboard of a mode, best result first. The menu has a title, but nothing to choose.
     Records(ModeSlide, &'a [ScoreRecord], Menu<'a>),
-    /// What the player has done so far. The same goes for the menu.
+    /// What the player has done so far. The items of the menu are the parts of the page.
     Statistics(Overview<'a>, Menu<'a>),
     /// What the keys do, and what else is good to know. Those texts come in parts, which are below each
     /// other in a narrow window.
     Controls(Menu<'a>, &'a [&'a [&'a str]]),
-    /// Waiting for somebody to join, with such a menu as well.
+    /// Waiting for somebody to join. The only item of the menu is the way back.
     Lobby(Lobby<'a>, Menu<'a>),
     /// A game for one player.
     Solo(&'a Game, SoloState<'a>),

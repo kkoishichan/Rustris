@@ -199,6 +199,13 @@ pub fn draw(u: &mut dyn Surface, slide: ModeSlide, records: &[ScoreRecord], menu
     };
     sheet.draw(u, menu);
     let y = sheet.place.middle(honours.height());
-    slider::draw(u, y, &RANKED_MODES, slide, sheet.font, Ink::Accent);
+    slider::draw(
+        u,
+        (size.0, y),
+        &RANKED_MODES,
+        slide,
+        sheet.font,
+        Ink::Accent,
+    );
     honours.draw(u, y, mode, records);
 }

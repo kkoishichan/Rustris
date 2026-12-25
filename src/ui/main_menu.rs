@@ -1,4 +1,5 @@
 use std::io;
+use std::ops::Range;
 use std::time::Instant;
 
 use crossterm::event::KeyCode;
@@ -146,10 +147,14 @@ fn best_result(records: &Records, mode: GameMode, settings: &Settings) -> String
 
 fn show_records(console: &mut Console, records: &Records, mode: GameMode) -> io::Result<()> {
     let modes = Modes::new(&RANKED_MODES, mode);
-    let page = Panel::new("RECORDS");
-    leaf_through(console, modes, mode, &page, |slide, menu| {
-        Screen::Records(slide, records.list(slide.mode), menu)
-    })
+    let page = |_, _, _| Panel::new("RECORDS");
+    leaf_through(
+        console,
+        (modes, mode),
+        records,
+        page,
+        |records, slide, menu| Screen::Records(slide, records.list(slide.mode), menu),
+    )
 }
 
 fn show_statistics(
@@ -158,38 +163,59 @@ fn show_statistics(
     home: GameMode,
 ) -> io::Result<()> {
     let modes = Modes::new(&SUMMARIES, None);
-    let page = Panel::new("STATS");
-    leaf_through(console, modes, home, &page, |slide, menu| {
-        let about = Overview {
-            slide,
-            home,
-            statistics,
-        };
-        Screen::Statistics(about, menu)
+    leaf_through(
+        console,
+        (modes, home),
+        statistics,
+        |size, mode, chart| page_of_statistics(size, chart, statistics.of(mode).games > 0),
+        |statistics, slide, menu| {
+            let about = Overview {
+                slide,
+                home,
+                statistics,
+            };
+            Screen::Statistics(about, menu)
+        },
+    )
+}
+
+/// In a window of this size, for a player who has come to this chart. Its items are the parts of the
+/// page, which Up and Down lead through. That is why nobody ever reads their names.
+fn page_of_statistics(size: (usize, usize), chart: usize, has_games: bool) -> Panel<usize> {
+    let is_here = |part: &Range<usize>| part.contains(&chart);
+    // Without any games, there is nothing to lead through.
+    let parts = render::parts_of_statistics(size).filter(|part| has_games || is_here(part));
+    parts.fold(Panel::new("STATS"), |page, part| {
+        // This chart can still be seen after the window has got another size.
+        page.item(if is_here(&part) { chart } else { part.start }, "")
     })
 }
 
 /// Shows a page about each of several modes until the player goes back to the main menu, where the mode
-/// `home` is selected.
-fn leaf_through<'m, T: Copy + PartialEq + Into<Option<GameMode>>>(
+/// `home` is selected. What it is about is in `data`. It depends on the size of the window, on the
+/// mode, and on the item that the player has come to.
+fn leaf_through<T: Copy + PartialEq + Into<Option<GameMode>>, D>(
     console: &mut Console,
-    mut modes: Modes<T>,
-    home: GameMode,
-    page: &'m Panel<()>,
-    screen: impl Fn(Slide<T>, Menu<'m>) -> Screen<'m>,
+    (mut modes, home): (Modes<T>, GameMode),
+    data: &D,
+    page: impl Fn((usize, usize), Option<GameMode>, usize) -> Panel<usize>,
+    screen: impl for<'a> Fn(&'a D, Slide<T>, Menu<'a>) -> Screen<'a>,
 ) -> io::Result<()> {
     // The press that has opened the page does not close it.
     console.settle_key(KeyCode::Enter);
+    let mut item = 0;
     loop {
         let mode = modes.mode().into();
         console.audio.play_from_afar(mode.unwrap_or(home));
-        let screen = |menu| screen(modes.slide(), menu);
-        match console.ask_on(screen, page, &mut ())? {
-            (KeyCode::Esc | KeyCode::Enter, ()) => {
+        let page = page(console.terminal.size(), mode, item);
+        let screen = |menu| screen(data, modes.slide(), menu);
+        match console.poll(screen, &page, &mut item, None)? {
+            None => {}
+            Some((KeyCode::Esc | KeyCode::Enter, _)) => {
                 console.audio.play(Sfx::MenuBack);
                 return Ok(());
             }
-            (key, ()) => modes.turn(key, &mut console.audio),
+            Some((key, _)) => modes.turn(key, &mut console.audio),
         }
     }
 }
@@ -216,6 +242,21 @@ mod tests {
         }
         for mode in [GameMode::Zen, GameMode::Versus] {
             assert_eq!(line(mode, &changed), "");
+        }
+    }
+
+    #[test]
+    fn up_and_down_lead_through_the_charts() {
+        let below = |size, has_games| {
+            let below = |chart| page_of_statistics(size, chart, has_games).below(chart);
+            [0, 1, 2, 3].map(below)
+        };
+        assert_eq!(below((125, 31), true), [1, 2, 3, 0]);
+        // Two of them are side by side.
+        assert_eq!(below((125, 63), true), [2, 2, 0, 0]);
+        // There is nowhere to go if all of them can be seen, or none at all.
+        for (size, has_games) in [((251, 63), true), ((125, 31), false)] {
+            assert_eq!(below(size, has_games), [0, 1, 2, 3]);
         }
     }
 }

@@ -225,9 +225,14 @@ pub trait Surface {
     }
 
     /// Shows how much there is of something as a pane behind its name and its number. The longer it is,
-    /// the more there is.
-    fn share(&mut self, place: (i32, i32), (width, pitch): (i32, i32), font: Font) {
-        self.mark(place, (width, pitch), font, Ink::Normal);
+    /// the more there is. Where there are rows between the lines, at least one of them stays free.
+    fn share(&mut self, (x, y): (i32, i32), (width, pitch): (i32, i32), font: Font) {
+        let margin = ((pitch - font.height() - 2) / 4 * 2).clamp(0, font.margin());
+        self.pane(
+            (x, y - margin),
+            (width, font.height() + 2 * margin),
+            Ink::Normal,
+        );
     }
 
     /// Writes the word that is to be read on a board.

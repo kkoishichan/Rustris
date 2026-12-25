@@ -21,6 +21,7 @@ mod surface;
 mod tests;
 pub mod text;
 
+use std::ops::Range;
 use std::time::Duration;
 
 use crate::storage::Style;
@@ -53,6 +54,13 @@ pub fn has_way_back(size: (usize, usize), ip: &str) -> bool {
 /// rows.
 pub fn items_side_by_side((width, height): (usize, usize)) -> usize {
     pages::main_menu::Room::new((width as i32, 2 * height as i32)).columns()
+}
+
+/// Which charts are on each part of the page about the statistics in such a window.
+pub fn parts_of_statistics(size: (usize, usize)) -> impl Iterator<Item = Range<usize>> {
+    let all = 0..pages::statistics::CHARTS;
+    let count = all.len() / pages::statistics::parts(size);
+    all.step_by(count).map(move |first| first..first + count)
 }
 
 /// Draws every screen in the style that the player has chosen.

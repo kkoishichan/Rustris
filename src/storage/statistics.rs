@@ -68,11 +68,6 @@ impl Summary {
         let old = self.results.len().saturating_sub(MAX_RESULTS);
         self.results.drain(..old);
     }
-
-    /// How many pieces the player places in a second.
-    pub fn speed(&self) -> f64 {
-        f64::from(self.tally.total_pieces()) * 1000.0 / self.time.max(1) as f64
-    }
 }
 
 /// The sum of all games in each mode.
@@ -199,7 +194,6 @@ mod tests {
         let marathon = statistics.of(Some(GameMode::Marathon));
         assert_eq!((marathon.games, marathon.lines), (3, 15));
         assert_eq!((marathon.tally.total_pieces(), marathon.time), (9, 9000));
-        assert_eq!(marathon.speed(), 1.0);
         // Only what can be compared has a result.
         assert_eq!(marathon.results, [500, 700]);
         assert_eq!(statistics.of(Some(GameMode::Sprint)), Summary::default());
@@ -210,6 +204,16 @@ mod tests {
         assert!(total.results.is_empty());
         // It is all there again the next time.
         assert_eq!(load::<Statistics>(&dir.file()), statistics);
+    }
+
+    #[test]
+    fn files_of_older_versions_can_be_read() {
+        let dir = TempDir::new("older");
+        let file =
+            r#"{"modes": {"zen": {"games": 3, "tally": {"pieces": [1, 2, 3, 4, 5, 6, 7]}}}}"#;
+        fs::write(dir.file(), file).unwrap();
+        let zen = load::<Statistics>(&dir.file()).of(Some(GameMode::Zen));
+        assert_eq!((zen.games, zen.tally.total_pieces()), (3, 28));
     }
 
     #[test]
