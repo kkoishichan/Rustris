@@ -435,8 +435,12 @@ fn show_result(
             let had_asked = rematch.they_asked;
             for message in conn.incoming() {
                 match message {
-                    // What comes next belongs to the next match.
-                    Ok(NetMessage::Rematch) if rematch.we_asked => return Ok(true),
+                    Ok(NetMessage::Rematch) if rematch.we_asked => {
+                        // Whoever waits for this may be in another window by now.
+                        console.terminal.ring()?;
+                        // What comes next belongs to the next match.
+                        return Ok(true);
+                    }
                     Ok(NetMessage::Rematch) => rematch.they_asked = true,
                     Ok(NetMessage::Ready) => rematch.unheard = None,
                     Ok(NetMessage::BoardState(board)) => end.opponent = Some(board),
