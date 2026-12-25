@@ -33,8 +33,8 @@ impl Song {
             GameMode::Marathon => &KOROBEINIKI,
             GameMode::Sprint => &TREPAK,
             GameMode::Ultra => &KALINKA,
-            GameMode::Endless => &MENUET,
-            GameMode::Classic => &KOROBEINIKI,
+            GameMode::Endless => &PASSACAILLE,
+            GameMode::Classic => &PEDDLER_ON_FOOT,
             GameMode::Zen => &GYMNOPEDIE,
             GameMode::Challenge => &MOUNTAIN_KING,
             GameMode::Versus => &SUMMER,
@@ -68,6 +68,220 @@ static PEDDLER_WAITS: Section = Section {
              c5:8 a4 | g#4 g#4 | a4:4 c5 e5:8 | e5:16",
     chords: "Am:16 | E7/g# | Am | E7/g# | Am | E7/g# | Am | E7/g#",
 };
+
+/// The song about the peddler once more, as an old console would play it. Only the tune is the folk
+/// song. Everything around it has been written for this game and is made out of the tune: he walks
+/// through the snow, somebody comes along, and by way of a valley, a frozen river and a hill they get
+/// to a fair.
+static PEDDLER_ON_FOOT: Song = Song {
+    tempo: [130.0, 174.0],
+    bar: 4.0,
+    sections: &[
+        &SNOWY_ROAD,
+        &COMPANY,
+        &DOWNHILL,
+        &VALLEY,
+        &WARM_WINDOWS,
+        &COMPANY,
+        &NORTHERN_LIGHTS,
+        &ON_THE_ICE,
+        &UPHILL,
+        &STEEPER,
+        &FAIR,
+        &VALLEY,
+        &OUT_OF_TOWN,
+        &FAR_AWAY,
+    ],
+};
+
+/// Where the tune holds a note, the other voice answers with its beginning, twice as fast.
+static SNOWY_ROAD: Section = Section {
+    second: "-:58 e4:1 f4 g4 a4:0.5 g4 f4:1 e4
+             d4:2 -:58 e4:1 f#4 g#4 b4",
+    chords: "E7:16 | Am:12 D7:4 | E7:16 | Am:8 A7 | Dm:16 | Am:12 D7/f#:4 | E7:16 | Am:12 E7:4",
+    ..PEDDLER
+};
+
+/// A second tune, which moves when the first one rests. When both come back, the first one is in the
+/// bass.
+static COMPANY: Section = Section {
+    second: "-:4 g#4 f4 d4 | c4 e4 a4:8 | a4:4 g#4 f#4 g#4 | a4:2 g4 f4 e4 d4 c#4 b3 c#4
+             d4 f4 a4:4 d5 b4 | c5 b4:2 a4 g4:4 a4 | a4 g#4 f#4 g#4 | a4 e4 c4 -",
+    chords: "E7:8 E7/g# | Am Am/c | E7:8 b2+d3+f#3:4 E7 | Am:12 A7/g:4
+             Dm/f:8 G7 | C Am:4 Dm | E7:8 b2+d3+f#3:4 E7 | Am:12 E7:4",
+    ..PEDDLER
+};
+
+/// The first bar goes down by a fifth, so it can go on from where it has arrived, again and again. The
+/// voices take turns.
+static DOWNHILL: Section = Section {
+    tune: "e5:4 b4:2 c5 d5 e5:1 d5 c5:2 b4 | a4:4 - b4:2 c#5:6
+           d5:4 a4:2 b4 c5 d5:1 c5 b4:2 a4 | g4:4 - a4:2 b4:6
+           c5:2 g4:1 a4 bb4 c5:0.5 bb4 a4:1 g4 f4:4 g4:2 a4
+           bb4:2 f4:1 g4 a4 bb4:0.5 a4 g4:1 f4 e4:4 e4:2 g4",
+    second: "-:8 f#4:2 g#4:6 | a4:4 e4:2 f#4 g4 a4:1 g4 f#4:2 e4
+             d4:4 - e4:2 f#4:6 | g4:4 d4:2 e4 f4 g4:1 f4 e4:2 d4
+             c4:4 d4:2 e4 f4 c4:1 d4 e4 f4:0.5 e4 d4:1 c4
+             bb3:4 c4:2 d4 e4 bb3:1 c4 d4 e4:0.5 d4 c4:1 bb3",
+    chords: "E7/g#:8 E7 | A7/c# A7 | D7/f# D7 | G7/b G7
+             C7/e:4 C7 F/a F | Bb/d Bb g2+bb2+d3+e3 e2+g2+bb2+d3",
+};
+
+/// The tune walks below the other one here. Later on, the same two voices change places.
+static VALLEY: Section = Section {
+    tune: "a4:4 e4:2 f4 g4 a4:1 g4 f4:2 e4 | d4:4 d4:2 f4 a4:4 g4:2 f4
+           e4:4 e4:2 f4 g4:4 a4 | f4 d4 d4:8
+           -:2 g4:4 bb4:2 d5:4 c5:2 bb4 | a4:6 f4:2 a4:4 g4:2 f4
+           e4:4 e4:2 f4 g4:4 a4 | f4 d4 d4 -",
+    second: "-:4 c#5 bb4 a4 | f4 a4 d5:8 | d5:4 c#5 b4 c#5 | d5:2 c5 bb4 a4 g4 f#4 e4 f#4
+             g4 bb4 d5:4 g5 e5 | f5 e5:2 d5 c5:4 d5 | d5 c#5 b4 c#5 | d5 a4 f4 -",
+    chords: "A7:8 A7/c# | Dm Dm/f:4 Gm | A7:8 e3+g3+b3:4 A7 | Dm:8 D7:4 D7/c
+             Gm/bb:8 C7 | F Dm:4 Gm | A7:8 e3+g3+b3:4 A7 | Dm:16",
+};
+
+/// Both halves of the tune fit together if one of them is in C major. They change places in the middle.
+static WARM_WINDOWS: Section = Section {
+    tune: "-:2 d5:4 f5:2 a5:4 g5:2 f5 | e5:6 c5:2 e5:4 d5:2 c5
+           b4:4 b4:2 c5 d5:4 e5 | c5 a4 a4 c5:1 d5 e5 f5
+           g5:4 d5:2 e5 f5 g5:1 f5 e5:2 d5 | c5:4 c5:2 e5 g5:4 f5:2 e5
+           d5:4 d5:2 e5 f5:4 g5 | e5 c5 c5:8",
+    second: "g4:4 d4:2 e4 f4 g4:1 f4 e4:2 d4 | c4:4 c4:2 e4 g4:4 f4:2 e4
+             d4:4 d4:2 e4 f4:4 g4 | e4 c4 c4:8
+             -:2 d4:4 f4:2 a4:4 g4:2 f4 | e4:6 c4:2 e4:4 d4:2 c4
+             b3:4 b3:2 c4 d4:4 e4 | c4 a3 a3:8",
+    chords: "G7:16 | C:12 Dm:4 | G7:12 C:4 | C F:12 | G7:16 | C:12 Dm:4 | G7:12 C:4 | C F:12",
+};
+
+/// The first half of the tune, twice as slow and far above, and below it nothing but broken chords.
+static NORTHERN_LIGHTS: Section = Section {
+    tune: "b5:8 f#5:4 g5 | a5 b5:2 a5 g5:4 f#5 | e5:8 e5:4 g5 | b5:8 a5:4 g5
+           f#5:8 f#5:4 g5 | a5:8 b5 | g5 e5 | e5:12 -:4",
+    second: "e4:2 b4 d5 e4 b4 d5 e4 b4 | d4 a4 e5 d4 a4 e5 d4 a4
+             c4 g4 b4 c4 g4 b4 c4 g4 | g3 d4 b4 g3 d4 b4 g3 d4
+             b3 f#4 d5 b3 f#4 d5 b3 d4 | d4 a4 e5 d4 a4 e5 d4 a4
+             c4 g4 b4 c4 g4 b4 c4 g4 | e4 b4 d5 e4 b4 d5 -:4",
+    chords: "Em:16 | D | C | G | Bm | D | C | Em",
+};
+
+/// Ice is a mirror: whenever the tune goes up, its image goes down.
+static ON_THE_ICE: Section = Section {
+    second: "a3:4 d4:2 c4 b3 a3:1 b3 c4:2 d4 | e4:4 e4:2 c4 a3:4 b3:2 c4
+             d4:4 d4:2 c4 b3:4 a3 | c4 e4 e4:8
+             -:2 b3:4 g3:2 e3:4 f3:2 g3 | a3:6 c4:2 a3:4 b3:2 c4
+             d4:4 d4:2 c4 b3:4 a3 | c4 e4 e4 -",
+    chords: "Am:4 G:12 | Am:16 | G:12 Am:4 | Am:16
+             G7:8 Am:4 G7/b | Am/c:12 Am:4 | G:12 Am/c:4 | Am f2+a2+c3+e3:12",
+    ..PEDDLER
+};
+
+/// The third bar of the tune, each time a step higher.
+static UPHILL: Section = Section {
+    tune: "-:16 | e4:4 e4:2 f4 g#4:4 a4 | f4 f4:2 g#4 a4:4 b4 | g#4 g#4:2 a4 b4:4 c5",
+    second: "b3:4 b3:2 c4 d4:4 e4 | c4 c4:2 d4 e4:4 f4 | d4 d4:2 e4 f4:4 g#4 | e4 e4:2 f4 g#4:4 a4",
+    chords: "E7:12 Am/e:4 | Am/e:8 E7:4 Dm/e | Dm/e:12 E7:4 | E7:12 Am/e:4",
+};
+
+/// The same twice as fast, and at the top four times.
+static STEEPER: Section = Section {
+    tune: "a4:2 a4:1 b4 c5:2 d5 b4 b4:1 c5 d5:2 e5 | c5 c5:1 d5 e5:2 f5 d5 d5:1 e5 f5:2 g#5
+           e5:1 e5 f5 g#5 f5 f5 g#5 a5 g#5 g#5 a5 b5 a5 a5 b5 c6 | b5:8 -",
+    second: "f4:2 f4:1 g#4 a4:2 b4 g#4 g#4:1 a4 b4:2 c5 | a4 a4:1 b4 c5:2 d5 b4 b4:1 c5 d5:2 e5
+             c5:1 c5 d5 e5 d5 d5 e5 f5 e5 e5 f5 g#5 f5 f5 g#5 a5 | g#5:8 -",
+    chords: "Am/e:8 E7 | Am/e E7 | E7:16 | E7",
+};
+
+/// Somebody plays the accordion, and in the second half, everybody sings along.
+static FAIR: Section = Section {
+    second: "-:58 e4:1 f4 g4 a4:0.5 g4 f4:1 e4
+             d4:2 d4:4 f4:2 a4:4 g4:2 f4 | e4:6 c4:2 e4:4 d4:2 c4
+             b3:4 b3:2 c4 d4:4 e4 | c4 a3 a3 a4:1 b4 c#5 e5",
+    chords: "E7:16 | Am | E7 | Am:8 A7 | Dm:12 G7/b:4 | C:8 Am:4 D7/f# | E7:16 | Am:12 A7:4",
+    ..PEDDLER
+};
+
+/// The accordion can still be heard for a while. From here on, the bass sinks step by step until the
+/// song begins again.
+static OUT_OF_TOWN: Section = Section {
+    tune: "e5:4 b4:2 c5 d5 e5:1 d5 c5:2 b4 | a4:4 a4:2 c5 e5:4 d5:2 c5
+           b4:4 b4:2 c5 d5:4 e5 | c5 a4 a4:8",
+    second: "",
+    chords: "E7/b:16 | Am | E7/g# | Am/g:8 D7/f#",
+};
+
+/// Two of them call each other. The one who answers last starts the song again.
+static FAR_AWAY: Section = Section {
+    tune: "-:2 d5:4 f5:2 a5:8 | -:16 | -:2 b4:4 d5:2 f5:8 | -:16",
+    second: "-:16 | -:2 c5:4 e5:2 g5:8 | -:16 | -:2 a4:4 c5:2 e5:4 e4:1 f#4 g#4 b4",
+    chords: "Dm/f:16 | C/e | d3+f3+b3 | Am/c:8 E7/b",
+};
+
+/// The tune in the bass, as if somebody had to carry it, and one more note on the way to the next
+/// section.
+const PACK: &str = "e3:4 b2:2 c3 d3 e3:1 d3 c3:2 b2 | a2:4 a2:2 c3 e3:4 d3:2 c3
+                    b2:4 b2:2 c3 d3:4 e3 | c3 a2 a2:8
+                    -:2 d3:4 f3:2 a3:4 g3:2 f3 | e3:6 c3:2 e3:4 d3:2 c3
+                    b2:4 b2:2 c3 d3:4 e3 | c3 a2 a2 b2";
+/// What the triangle plays in each of the sections: at first, it walks, and when it gets more exciting,
+/// it runs. In the northern lights, it leaves the deep and sings the tune.
+pub static WALKING: [&str; 14] = [
+    "e3:4 g#3 b3 g#3 | a3 e3 c3 d3 | e3 d3 b2 g#2 | a2 c3 e3 c#3
+     d3 a3 f3 d3 | a2 e3 a3 f#3 | g#3 e3 b2 g#2 | a2 e3 a3 g#3",
+    "e3:8 g#2 | a2 c3 | e3 b2:4 e3 | a2:12 g2:4
+     f2:8 g2 | c3 a2:4 d3 | e3:8 b2:4 e3 | a2:12 e3:4",
+    "g#3:8 e3 | c#3 a2 | f#3 d3 | b2 g2 | e3:4 c3 a2 f2 | d3 bb2 g2 e2",
+    "a2:8 c#3 | d3 f2:4 g2 | a2:8 e3:4 a2 | d3:8 d3:4 c3
+     bb2:8 c3 | f2 d3:4 g2 | a2:8 e3:4 a2 | d3:8 a2:4 b2",
+    "g2:4 d3 g2 b2 | c3 e3 c3 d3 | g2 d3 b2 c3 | e3 f3 c3 a2
+     g2 d3 g2 b2 | c3 e3 c3 d3 | g2 d3 b2 c3 | c3 f3 a3 f3",
+    PACK,
+    NORTHERN_LIGHTS.tune,
+    "-:16 | a2 | - | a2 | g2:8 a2:4 b2 | c3:12 a2:4 | g2:12 c3:4 | a2 f2:8 f2:4",
+    "e2:8 e2 | e2 e2 | e2:4 e2 e2 e2 | e2 e2 e2 e2",
+    "e2:2 e2 e2 e2 e2 e2 e2 e2 | e2 e2 e2 e2 e2 e2 e2 e2
+     e2 b2 e2 b2 e2 b2 e2 b2 | e3:4 d3 b2 g#2",
+    "e2:4 e3 b2 g#2 | a2 e3 c3 a2 | e3 g#2 b2 e2 | a2 c3 e3 c#3
+     d3 f3 d3 b2 | c3 e3 a2 f#2 | g#2 e3 b2 g#2 | a2 e3 a2 c#3",
+    "a2:4 e3 c#3 a2 | d3 a2 f2 g2 | a2 c#3 e3 a2 | d3 f3 d3 c3
+     bb2:8 c3:4 g2 | f2 c3 d3 g2 | a2 c#3 e3 a2 | d3 f3 d3 a3",
+    "b3:12 g#3:4 | a3:12 a3:4 | g#3:12 g#3:4 | g3:8 f#3",
+    "f3:6 -:10 | e3:6 -:10 | d3:6 -:10 | c3:6 -:2 b2:6 -:2",
+];
+pub static RUNNING: [&str; 14] = [
+    "e3:2 f#3 g#3 a3 b3 a3 g#3 e3 | a3 g3 e3 d3 c3 b2 a2 c3
+     e3 b2 d3 e3 b2 a2 g#2 b2 | a2 e3 c3 a2 e3 d3 c#3 a2
+     d3 f3 a3 g3 f3 e3 d3 c3 | a2 c3 e3 g3 a3 g3 f#3 a3
+     g#3 f#3 e3 d3 b2 a2 g#2 b2 | a2 c3 e3 c3 a3 e3 g#3 b3",
+    "e3:4 e3:2 d3 b2:4 g#2 | a2 a2:2 e3 c3:4 c3:2 d3 | e3:4 e3:2 d3 b2:4 e3 | a2 a2:2 e3 a2:4 g2
+     f2 f2:2 a2 g2:4 d3 | c3 c3:2 e3 a2:4 d3 | e3 e3:2 d3 b2:4 e3 | a2 a2:2 c3 e3 d3 c3 b2",
+    "g#3:2 g#3 g#3 g#3 e3 e3 e3 e3 | c#3 c#3 c#3 c#3 a2 a2 a2 a2
+     f#3 f#3 f#3 f#3 d3 d3 d3 d3 | b2 b2 b2 b2 g2 g2 g2 g2
+     e3 e3 c3 c3 a2 a2 f2 f2 | d3 d3 bb2 bb2 g2 g2 e2 e2",
+    "a2:2 a2 c#3:4 e3:2 e3 c#3:4 | d3:2 d3 a2:4 f2:2 f2 g2:4
+     a2:2 a2 c#3:4 e3:2 e3 a2:4 | d3:2 d3 f3:4 d3:2 d3 c3:4
+     bb2:2 bb2 bb2:4 c3:2 c3 g2:4 | f2:2 f2 a2:4 d3:2 d3 g2:4
+     a2:2 a2 c#3:4 e3:2 e3 a2:4 | d3:2 d3 f3:4 d3:2 d3 b2:4",
+    "g2:2 d3 b2 d3 g2 b2 d3 b2 | c3 g3 e3 g3 c3 g2 a2 d3
+     g2 d3 b2 d3 g2 b2 c3 d3 | e3 g3 f3 c3 a2 c3 f3 a2
+     g2 d3 b2 d3 g2 b2 d3 b2 | c3 g3 e3 g3 c3 g2 a2 d3
+     g2 d3 b2 d3 g2 b2 c3 g2 | c3 e3 f3 c3 f2 a2 c3 f3",
+    PACK,
+    NORTHERN_LIGHTS.tune,
+    "a2:2 -:6 a2:2 - a2 - | a2 -:6 a2:2 - a2 - | a2 -:6 a2:2 - a2 - | a2 -:6 a2:2 - a2 -
+     g2 -:6 a2:2 - b2 - | c3 -:6 c3:2 - a2 - | g2 -:6 g2:2 - c3 - | a2 -:6 f2:2 - f2 -",
+    "e2:4 e2 e2 e2 | e2 e2 e2 e2 | e2:2 e2 e2 e2 e2 e2 e2 e2 | e2 e2 e2 e2 e2 e2 e2 e2",
+    "e2:2 e2 a2 e2 e2 e2 b2 e2 | e2 e2 a2 e2 e2 e2 b2 e2
+     e2:1 e2 b2 e2 e2 e2 b2 e2 e2 e2 b2 e2 e2 e2 b2 e2 | e3:4 d3 b2 g#2",
+    "e2:2 b2 e3 g#3 e3 b2 e3 g#2 | a2 e3 a3 e3 c3 e3 a2 c3
+     e3 b2 g#2 e2 b2 g#2 e2 g#2 | a2 c3 e3 c3 a2 e3 c#3 a2
+     d3 d3 f3 a3 d3 f3 b2 d3 | c3 g2 c3 e3 a2 e2 f#2 a2
+     g#2 b2 e3 g#2 b2 e3 g#2 b2 | a2 e3 c3 a2 e2 e3 d3 c#3",
+    "a2:2 c#3 e3 c#3 g3 e3 a2 c#3 | d3 f3 d3 a2 f3 d3 bb2 g2
+     a2 e3 c#3 a2 e3 g3 a2 e3 | d3 a2 d3 a2 d3 d3 c3 a2
+     bb2 d3 g3 d3 c3 g2 bb2 g2 | f2 a2 c3 f3 d3 a2 bb2 g2
+     a2 e3 c#3 a2 e3 g3 a2 e3 | d3 f3 a3 f3 d3 f3 g3 a3",
+    "b3:4 b3:2 b3 b3:4 g#3 | a3 a3:2 a3 a3:4 a3 | g#3 g#3:2 g#3 g#3:4 g#3 | g3 g3:2 g3 f#3:4 f#3",
+    "f3:4 -:4 f3 -:2 f3 | e3:4 - e3 -:2 e3 | d3:4 - d3 -:2 d3 | c3:4 - b2 -:2 b2",
+];
 
 /// Pyotr Tchaikovsky, Trepak from The Nutcracker, 1892. A Russian dance that speeds up towards its end.
 /// In the score, the first theme returns an octave higher.
@@ -269,102 +483,162 @@ static BREATH: Section = Section {
     chords: "Gm:8",
 };
 
-/// Johann Sebastian Bach, Menuet and Trio from the French Suite No. 3 in B minor, BWV 814, about 1722.
-/// Two voices that never stand still, and three in the middle. The notes are those of the later of two
-/// versions, without the ornaments.
-static MENUET: Song = Song {
-    tempo: [108.0, 144.0],
-    bar: 3.0,
+/// George Frideric Handel, Passacaille from the Suite No. 7 in G minor, HWV 432, printed in 1720. Its
+/// four bars go round the circle of fifths and arrive where they began, so it could go on for ever.
+/// These are the theme and eleven of its 15 variations, without the ornaments. The last one is not
+/// among them: that is where the piece ends.
+static PASSACAILLE: Song = Song {
+    tempo: [84.0, 126.0],
+    bar: 4.0,
     sections: &[
-        &TWO_VOICES,
-        &AND_BACK,
-        &TWO_VOICES,
-        &AND_ON,
-        &VOICES_SWAP,
-        &VOICES_SWAP,
-        &THREE_VOICES,
-        &THREE_VOICES,
-        &THREE_GO_ON,
-        &THREE_GO_ON,
-        &TWO_VOICES,
-        &AND_ON,
-        &VOICES_SWAP,
+        &PROCESSION,
+        &PROCESSION,
+        &RIPPLES,
+        &RIPPLES_BELOW,
+        &STEPPING_STONES,
+        &STEPS_DOWN,
+        &CASCADES,
+        &CASCADES,
+        &PROCESSION,
+        &HORIZON,
+        &SPINDLE,
+        &SPINDLE,
+        &ARCHES,
+        &ARCHES,
+        &SINKING,
+        &SINKING_ABOVE,
+        &STRIDES,
+        &PROCESSION,
+        &PROCESSION,
+        &EDDY,
+        &HORIZON,
     ],
 };
 
-static TWO_VOICES: Section = Section {
-    tune: "d5:2 f#5 b5 f#5 c#5 f#5 | d5 f#5 b4 f#5 a#4 f#5 | b4 f#5 b5 f#5 c#5 f#5 | d5 f#5 b4 f#5 a#4 f#5
-           d5 f#5 d5 b4 g5 e5 | c#5 e5 c#5 a4 f#5 d5 | b4 f#5 e5 d5 c#5 b4 | a#4 f#4 a#4 c#5 f#5 e5
-           d5 f#5 b5 f#5 c#5 f#5 | d5 f#5 b4 f#5 a#4 f#5 | b4 f#5 b5 f#5 c#5 f#5 | d5 f#5 b4 f#5 a#4 f#5
-           d5 f#5 d5 b4 g5 e5 | c#5 e5 c#5 a4 a5 e5",
-    second: "b2:4 b3 a#3 | b3 d4 f#4 | d4 b3 a#3 | b3 d3 f#3
-             b2 b3 e3 | a2 a3 d3 | g2 g3 e3 | f#3:2 g3 f#3 e3 d3 c#3
-             b2:4 b3 a#3 | b3 d4 f#4 | d4 b3 a#3 | b3 d3 f#3
-             b2 b3 e3 | a2 a3 c#3",
-    chords: "Bm:8 F#/a#:4 | Bm:8 F#:4 | Bm/d Bm F#/a# | Bm:8 F#:4
-             Bm:8 Em:4 | A:8 D:4 | G Em:8 | F#:12
-             Bm:8 F#/a#:4 | Bm:8 F#:4 | Bm/d Bm F#/a# | Bm:8 F#:4
-             Bm:8 Em:4 | A:8 A/c#:4",
+/// The theme.
+static PROCESSION: Section = Section {
+    tune: "d5:3 eb5:1 c5:3 d5:1 eb5:3 eb5:1 d5:3 eb5:1 | c5:3 f5:1 eb5:3 f5:1 d5:3 d5:1 c5:3 d5:1
+           bb4:3 bb4:1 a4:3 bb4:1 c5:3 c5:1 bb4:3 c5:1 | a4:3 d5:1 c5:3 d5:1 bb4:2 a4 g4:4",
+    second: "bb4:3 c5:1 a4:3 bb4:1 c5:3 c5:1 bb4:3 c5:1 | a4:3 a4:1 g4:3 a4:1 bb4:3 bb4:1
+             a4:3 bb4:1 | g4:3 g4:1 f#4:3 g4:1 a4:3 a4:1 g4:3 a4:1 | f#4:3 f#4:1 e4:3 f#4:1 g4:4 -",
+    chords: "Gm:8 Cm/eb | F Bb | Eb c3+eb3+a3 | D Gm",
 };
 
-static AND_BACK: Section = Section {
-    tune: "f#5:2 a5 f#5 d5 a4 c#5 | d5:12",
-    second: "d3:4 f#3 a3 | d3:2 f#3 a3 f#3 d3 f#3",
-    chords: "D:8 A:4 | D:12",
+/// Always a fifth down or a fourth up. After seven steps it is back where it began.
+const CIRCLE: &str = "Gm:8 Cm | F Bb | Eb a2+c3+eb3 | D Gm";
+
+/// The second variation.
+static RIPPLES: Section = Section {
+    tune: "bb4:2 d5 g5 f5 eb5 d5 c5 bb4 | a4 c5 f5 eb5 d5 c5 bb4 a4
+           g4 bb4 eb5 d5 c5 bb4 a4 g4 | f#4 a4 d5 c5 bb4 a4 g4:4",
+    second: "g3:4 bb3 c4 eb3 | f3 a3 bb3 d3 | eb3 g3 a3 c3 | d3 f#3 g3 g2",
+    chords: CIRCLE,
 };
 
-static AND_ON: Section = Section {
-    tune: "f#5:2 a5 f#5 d5 a4 c#5 | d5:12",
-    second: "d3:4 f#3 a3 | d3 a2 d2",
-    chords: "D:8 A:4 | D:12",
+/// The third one. The left hand answers.
+static RIPPLES_BELOW: Section = Section {
+    tune: "g4:4 bb4 c5 eb4 | f4 a4 bb4 d4 | eb4 g4 a4 c4 | d4 f#4 g4 g3",
+    second: "bb2:2 d3 g3 f3 eb3 d3 c3 bb2 | a2 c3 f3 eb3 d3 c3 bb2 a2
+             g2 bb2 eb3 d3 c3 bb2 a2 g2 | f#2 a2 d3 c3 bb2 a2 g2:4",
+    chords: CIRCLE,
 };
 
-/// Now it is the lower one that runs.
-static VOICES_SWAP: Section = Section {
-    tune: "a5:2 g5 f#5 e5 d5 c#5 | d5 e5 f#5 d5 e5 g5 | f#5 g5 a5:4 c#5 | d5:2 e5 f#5:4 e5
-           f#5 b5 g#5 | b4:2 c#5 d5:4 c#5 | b4:2 a4 g#4 f#4 g#4 e#4 | f#4:12
-           a4:6 b4:1 c5 b4:4 | a4:2 g4 a4 f#4 g4 e4 | b4:6 c#5:1 d5 c#5:4 | b4:2 a#4 b4 g#4 a#4 f#4
-           c#5 a#4 f#4 a#4 c#5 e5 | g5 c#5 f#5 c#5 e5 c#5 | d5 c#5 b4 d5 f#5 b5 | f#5 b4 e5 b4 d5 b4
-           c#5 b4 d5 b4 e5 b4 | f#5 b4 g5 b4 e5 b4 | f#5:4 e5:2 d5 c#5 d5 | b4:12",
-    second: "f#3:2 a3 d4 a3 e3 a3 | f#3 a3 d3 a3 c#3 a3 | d3 a3 d4 a3 e3 a3 | f#3 a3 d3 a3 c#3 a3
-             d3 f#3 d3 b2 b3 g#3 | e#3 g#3 c#3 g#3 e#3 g#3 | f#3:4 c#4 c#3 | f#3:2 a3 c#4 a3 e3 a3
-             d#3 f#3 b2 f#3 d#3 f#3 | e3:12 | e#3:2 g#3 c#3 g#3 e#3 g#3 | f#3:12
-             f#3:4 c#3 a#2 | f#2 g#2 a#2 | b2 f#3 b3 | d4 c#4 b3
-             e3 f#3 g3 | d3 e3 c#3 | d3 e3 f#3 | b3 f#3 b2",
-    chords: "D/f#:8 A/e:4 | D/f#:8 A7/c#:4 | D:8 A/e:4 | D/f#:8 A/c#:4
-             D Bm/d g#3+b3+d4+f#4 | C#7/e#:12 | F#m:4 C#:8 | F#m:12
-             B7/d# | Em | C#7/e# | F# | F#:8 F#7/a#:4 | F#7:12 | Bm | Bm/d:4 Em/c# Bm
-             Em Bm/f# Em/g | Bm/d Em Em/c# | Bm/d Em F# | Bm:12",
+/// The fourth one. With almost every chord, the left hand leaps up an octave.
+static STEPPING_STONES: Section = Section {
+    tune: "bb4:2 d5 g5 f5 eb5 d5 c5 bb4 | a4 c5 f5 eb5 d5 c5 bb4 a4
+           g4 bb4 eb5 d5 c5 bb4 a4 g4 | f#4:4 d5 bb4:3 a4:1 g4:4",
+    second: "g2:2 g3 a3 bb3 c2 c3 d3 eb3 | f2 f3 g3 a3 bb2 bb3 c4 d4
+             eb2 eb3 f3 g3 a2 a3 bb3 c4 | d4 d3 e3 f#3 g3 bb2 c3 d3",
+    chords: CIRCLE,
 };
 
-static THREE_VOICES: Section = Section {
-    tune: "f#4:2 g4 a4:4 g4 | c5 b4 a4 | g4 b4:2 a4 g4 f#4 | a4 g4 f#4 g4 e4 g4
-           a#4 b4 c#5 a#4 b4 d5 | e5:1 f#5 g5:2 f#5:6 e5:2 | d5 c#5 e5 d5 c#5 b4 | f#5:12",
-    second: "b3:12 | d#3 | e3:4 a2 b2 | e2 b2 e3 | g3:12 | a#2 | b2:4 a2 g2 | f#2:12",
-    chords: "Bm:4 B7 Em/b | B7/d#:12 | Em:4 Am B | Em:12
-             g3+a#3+c#4+e4:8 G:4 | F#7/a#:12 | Bm:4 Bm/a G | F#:12",
+/// The seventh one.
+static STEPS_DOWN: Section = Section {
+    tune: "g5:3 f5:1 eb5:3 d5:1 c5:3 bb4:1 a4:3 g4:1 | f5:3 eb5:1 d5:3 c5:1 bb4:3 a4:1 g4:3 f4:1
+           eb5:3 d5:1 c5:3 bb4:1 a4:3 g4:1 f#4:3 g4:1 | d4:3 a4:1 d5:3 c5:1 bb4:3 a4:1 g4:3 d5:1",
+    second: "",
+    chords: "Gm:8 Cm/eb | F Bb/d | Eb c3+eb3+a3 | D Gm",
 };
 
-static THREE_GO_ON: Section = Section {
-    tune: "a5:4 f#5 e5 | d#5:12 | e5:4 f#5 g5 | c#5:2 b4 d5 c#5 b4 a4 | d5 e5 f#5 d5 e5 g5 | b5:4 a5 g5
-           f#5:2 e5 g5 f#5 e5 f#5 | d5:12 | a5:2 g5 f#5:4 g5 | e5 f#5 g5 | f#5 e5:2 d5 c#5 b4
-           b4 a#4 g#4 a#4 f#4 a#4 | c#5 d5 e5 c#5 d5 f#5 | g5:4 f#5 e5 | d5:2 c#5 e5 d5 c#5 d5 | b4:12",
-    second: "f#3:2 g3 a3:4 g3 | c4 b3 a3 | g3:2 f#3 a3 g3 f#3 e3 | a3:28 b3:4 c#4
-             d4 g3 a3 | d3 a2 d2 | d3:2 e3 f#3 e3 f#3 g3 | a3 b3 c#4 b3 a#3 c#4 | d3:4 g3 e3
-             f#3:28 g#3:4 a#3 | b3 e3 f#3 | b2:12",
-    chords: "F#m:4 a3+c4+e4+f#4 Em/g | c4+d#4+f#4+a4 B7 B7/a | Em/g:12 | A:8 A7:4 | D/a:8 A7:4 | A7 Bm A7/c#
-             D G A | D:12 | D:4 D/f# Em/g | A Bm a#3+c#4+e4+g4 | Bm/d G Em
-             F#:12 | F#:4 F#7 Bm/f# | Em/f# Bm/g# F#7/a# | Bm Em F# | Bm:12",
+/// The eighth one goes down the same steps, but twice as fast.
+static CASCADES: Section = Section {
+    tune: CASCADING,
+    ..STEPS_DOWN
+};
+pub const CASCADING: &str = "g5:1 f5 eb5 d5 c5 bb4 a4 g4 g5 f5 eb5 d5 c5 bb4 a4 g4
+                             f5 eb5 d5 c5 bb4 a4 g4 f4 f5 eb5 d5 c5 bb4 a4 g4 f4
+                             eb5 d5 c5 bb4 a4 g4 f4 eb4 eb5 d5 c5 bb4 a4 g4 f#4 g4
+                             d5 c5 bb4 a4 g4 f#4 e4 d4 d5 c5 bb4 a4 g4 f#4 e4 d4";
+
+/// Nobody has anything new to say. One hears what is far away.
+static HORIZON: Section = Section {
+    tune: "-:64",
+    second: "",
+    chords: CIRCLE,
 };
 
-/// What the voice in the middle has to say where there are three.
-pub const MIDDLE_VOICE: &str = "d4:4 d#4 e4 | f#4:12 | e4:8 d#4:4 | e4:8 -:4
-                                -:4 e4 d4 | -:6 c#5:2 f#4:4 | b4:12 | a#4";
-pub const MIDDLE_VOICE_GOES_ON: &str = "c#5:4 c5 b4 | b4:2 a4 a4 g4 g4 f#4 | b4:12 | -:4 e4 g4
-                                        f#4:2 g4 a4:4 g4:8 f#4:4 e4 | d4 d5 c#5 | d5:12
-                                        f#5:2 e5 d5:4 e5 | c#5 d5 e5:6 d5:2 c#5 b4 a#4 b4
-                                        -:4 b3 a#3:6 b3:2 c#4 a#3 b3 d4 | e4:4 d4 c#4
-                                        b3 b4 a#4 | b4:12";
+/// The tenth one. Every second note belongs to a line that goes down, and the second voice holds it.
+static SPINDLE: Section = Section {
+    tune: "g4:1 bb5 a5 bb5 g5 bb5 f5 bb5 eb5 bb5 d5 bb5 c5 bb5 bb4 bb5
+           a4 a5 g5 a5 f5 a5 eb5 a5 d5 a5 c5 a5 bb4 a5 a4 a5
+           g4 g5 f5 g5 eb5 g5 d5 g5 c5 g5 bb4 g5 a4 g5 g4 g5
+           a4 g5 f#5 e5 f#5 g5 e5 f#5 g5 d5 c5 d5 bb4 c5 a4 bb4",
+    second: "g4:2 a5 g5 f5 eb5 d5 c5 bb4 | a4 g5 f5 eb5 d5 c5 bb4 a4
+             g4 f5 eb5 d5 c5 bb4 a4 g4 | a4 f#5 f#5 e5 g5 c5 bb4 a4",
+    chords: CIRCLE,
+};
+
+/// The 14th one goes up again, chord by chord.
+static ARCHES: Section = Section {
+    tune: ARCHING,
+    second: "",
+    chords: "Gm:8 Cm | F7 Bb | Eb c3+eb3+g3+a3 | D7 Gm",
+};
+pub const ARCHING: &str = "d4:1 g4 bb4 d5 d4 g4 bb4 d5 eb4 g4 bb4 eb5 eb4 g4 bb4 eb5
+                           f4 a4 c5 eb5 f4 a4 c5 eb5 d4 f4 bb4 d5 d4 f4 bb4 d5
+                           g4 bb4 eb5 g5 g4 bb4 eb5 g5 a4 c5 eb5 g5 a4 c5 eb5 g5
+                           a4 c5 d5 f#5 a4 c5 d5 f#5 g4 bb4 d5 g5 g4 bb4 d5 g5";
+
+/// The eleventh one. Only here, and in the next one, the bass leaves the circle and sinks by semitones.
+static SINKING: Section = Section {
+    tune: "g4:1 d5 bb4 d5 g4 d5 bb4 d5 g4 c#5 bb4 c#5 g4 c#5 bb4 c#5
+           f4 c5 a4 c5 f4 c5 a4 c5 f4 b4 ab4 b4 f4 b4 ab4 b4
+           e4 bb4 g4 bb4 e4 bb4 g4 bb4 d4 a4 f#4 a4 d4 bb4 g4 bb4
+           eb4 a4 g4 a4 d4 a4 f#4 a4 bb4 g4 f#4 e4 d4 c4 bb3 a3",
+    second: "g3:8 e3 | eb3 d3 | c#3 c3:4 bb2 | c3 d3 g3:8",
+    chords: "Gm:8 e3+g3+bb3+c#4 | eb3+f3+a3+c4 d3+f3+ab3+b3
+             c#3+e3+g3+bb3 c3+d3+f#3+a3:4 bb2+d3+g3 | c3+eb3+g3+a3 D7 Gm:8",
+};
+
+static SINKING_ABOVE: Section = Section {
+    tune: "d5:1 bb5 g5 bb5 d5 bb5 g5 bb5 c#5 bb5 g5 bb5 c#5 bb5 g5 bb5
+           c5 a5 f5 a5 c5 a5 f5 a5 b4 ab5 f5 ab5 b4 ab5 f5 ab5
+           bb4 g5 e5 g5 bb4 g5 e5 g5 a4 f#5 d5 f#5 bb4 g5 d5 g5
+           a4 g5 eb5 g5 a4 f#5 c5 f#5 g5 d5 c5 d5 bb4 c5 a4 bb4",
+    ..SINKING
+};
+
+/// The first one. The bass does not stand still any more.
+static STRIDES: Section = Section {
+    tune: "d5:6 d5:2 eb5:6 d5:2 | c5:6 c5:2 d5:6 c5:2 | bb4:6 bb4:2 c5:6 bb4:2 | a4:4 d5 bb4:3 a4:1 g4:4",
+    second: STRIDING,
+    chords: CIRCLE,
+};
+/// What goes along with its tune a third lower.
+pub const THIRDS_BELOW: &str = "bb4:6 bb4:2 c5:6 bb4:2 | a4:6 a4:2 bb4:6 a4:2
+                                g4:6 g4:2 a4:6 g4:2 | f#4:4 -:12";
+pub const STRIDING: &str = "g3:2 f3 eb3 d3 c3 d3 eb3 c3 | f3 eb3 d3 c3 bb2 c3 d3 bb2
+                            eb4 d4 c4 bb3 a3 bb3 c4 a3 | d4 c4 bb3 a3 g3 d3 bb2 d3";
+
+/// The fifth one goes down for two octaves, with three notes to every beat.
+static EDDY: Section = Section {
+    tune: "-:1.333 d5 c5:1.334 bb4:1.333 c5 d5:1.334 eb5:1.333 f5 g5:1.334 c5:1.333 d5 eb5:1.334
+           a4:1.333 bb4 c5:1.334 f4:1.333 f5 eb5:1.334 d5:1.333 eb5 f5:1.334 bb4:1.333 c5 d5:1.334
+           g4:1.333 a4 bb4:1.334 eb4:1.333 f4 g4:1.334 c4:1.333 d4 eb4:1.334 a3:1.333 bb3 c4:1.334
+           f#3:1.333 g3 a3:1.334 d3:1.333 d4 c4:1.334 bb3:1.333 c4 d4:1.334 g3:4",
+    second: "g2:8 c3 | f3 bb2 | eb3 a2:4 c3 | d3 d2 g2 bb2:1.333 c3 d3:1.334",
+    chords: "Gm:8 Cm | F Bb | Eb a2+c3+eb3+g3 | D Gm",
+};
 
 /// Erik Satie, Gymnopédie No. 1, 1888. It never hurries, whatever happens.
 static GYMNOPEDIE: Song = Song {

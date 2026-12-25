@@ -1,11 +1,14 @@
 //! Who plays the songs, and how. There are two bands: one out of an old console, and one that goes with
 //! a landscape at night.
 
+use std::f32::consts::PI;
 use std::sync::OnceLock;
 
 use super::instruments::*;
 use super::notation::{self, Chord, Timed};
-use super::songs::{BEAT, MIDDLE_VOICE, MIDDLE_VOICE_GOES_ON, Section, Song};
+use super::songs::{
+    ARCHING, BEAT, CASCADING, RUNNING, STRIDING, Section, Song, THIRDS_BELOW, WALKING,
+};
 use super::synth::Instrument;
 use crate::game::GameMode;
 
@@ -24,8 +27,14 @@ enum Line {
     /// The tune or what goes along with it, this many octaves higher than it is written.
     Tune(i32),
     Second(i32),
-    /// Notes that nobody else has, written like a tune.
-    Own(&'static str),
+    /// Notes that nobody else has, written like a tune, this many octaves higher.
+    Own(&'static str, i32),
+    /// The same with other notes for each section of the song. All of them are equally loud, since a
+    /// console has one voice that knows only one loudness.
+    Each(&'static [&'static str]),
+    /// Two voices of their own in all octaves at once, of which the highest and the lowest can hardly
+    /// be heard. When they go down all the time, nobody notices that they never get anywhere.
+    Endless([&'static str; 2]),
     /// The notes of the chord one after the other. Each character is a sixteenth: a digit starts a
     /// note, see `Chord::step`, `-` holds it, and `.` is a rest. The number is the lowest pitch.
     Steps(&'static str, i32),
@@ -37,6 +46,8 @@ enum Line {
     Strokes(&'static str, i32),
     /// The whole chord for as long as it lasts.
     Chords(i32),
+    /// A single voice at every `x` that jumps between the notes of the chord, from this pitch on.
+    Flutter(&'static str, i32),
     /// A drum of this pitch: `X`, `x` and `o` are loud, normal and soft strokes.
     Beat(&'static str, i32),
 }
@@ -48,15 +59,21 @@ struct Part {
     gain: f32,
     /// From -1 on the left to 1 on the right.
     pan: f32,
-    /// How exciting it has to get until this part joins in, from 0 to 1.
+    /// How exciting it has to get until this part joins in, from 0 to 1, and until it gives way to
+    /// another one.
     from: f32,
+    until: f32,
     /// An `x` for every section of the song in which it plays. It plays in all of them if this is
     /// empty.
     during: &'static str,
     /// Beats behind the others, for an echo.
     late: f32,
-    /// Whether there is a little silence after each of its notes.
-    is_detached: bool,
+    /// How much of the length of a note is heard. The rest is silence.
+    held: f32,
+    /// Only the notes that begin at an `x` are played, or all of them if this is empty.
+    only: &'static str,
+    /// Notes are struck again after this many sixteenths, as on a balalaika, but not if this is 0.
+    strumming: f32,
 }
 
 const fn part(player: &'static Instrument, line: Line, gain: f32, pan: f32) -> Part {
@@ -66,15 +83,22 @@ const fn part(player: &'static Instrument, line: Line, gain: f32, pan: f32) -> P
         gain,
         pan,
         from: 0.0,
+        until: f32::INFINITY,
         during: "",
         late: 0.0,
-        is_detached: false,
+        held: 1.0,
+        only: "",
+        strumming: 0.0,
     }
 }
 
 impl Part {
     const fn from(self, from: f32) -> Self {
         Self { from, ..self }
+    }
+
+    const fn until(self, until: f32) -> Self {
+        Self { until, ..self }
     }
 
     const fn during(self, during: &'static str) -> Self {
@@ -85,15 +109,22 @@ impl Part {
         Self { late, ..self }
     }
 
-    const fn detached(self) -> Self {
-        Self {
-            is_detached: true,
-            ..self
-        }
+    const fn held(self, held: f32) -> Self {
+        Self { held, ..self }
+    }
+
+    const fn only(self, only: &'static str) -> Self {
+        Self { only, ..self }
+    }
+
+    const fn strumming(self, strumming: f32) -> Self {
+        Self { strumming, ..self }
     }
 }
 
-use Line::{Above, Beat, Chords, Own, Pieces, Second, Steps, Strokes, Tune};
+use Line::{
+    Above, Beat, Chords, Each, Endless, Flutter, Own, Pieces, Second, Steps, Strokes, Tune,
+};
 
 /// The pitches of a large and a smaller drum. For what hisses it does not matter.
 const LOW: i32 = 33;
@@ -337,77 +368,206 @@ static KALINKA_NIGHT: &[Part] = &[
         .during("......xx..x.x."),
 ];
 
-/// The steps of a menuet take two bars.
-const MENUET_STEPS: &str = "x.......x... x...x.......";
+/// The thirds and the sevenths of the chords in the circle of fifths. The two voices take turns in
+/// going down a step. When the bass has come round, each of them goes on where the other one has
+/// stopped, and after two rounds, they have sunk by an octave. This is the line that never ends.
+const FALLING: [&str; 2] = ["bb4:16 | a4 | g4 | f#4:8 f4", "f4:8 eb4:16 d4 c4 bb3:8"];
+/// The same where the bass goes down by semitones. There, an octave takes only one round.
+const DIVING: [&str; 2] = [
+    "d5:8 c#5 | c5 b4 | bb4 a4:4 g4:8 f#4:4 f4:8",
+    "bb4:16 | a4:8 ab4 | g4 f#4:4 d4 | c4:8 bb3",
+];
+/// The rhythm of the theme is also that of a heart.
+const HEARTBEAT: &str = "x..o....x..o....";
+/// Up during one chord and down during the next one.
+const WIDE_ARCH: &str = "0.2.3.4.5.4.3.2.";
+/// Up and down during every chord.
+const ARCH: &str = "02345432";
+/// In the duet that Johan Halvorsen made out of this piece, the viola breaks the chords like this.
+const VIOLA: &str = "0212";
 
-/// Whatever comes again sounds a little different, as on a harpsichord with many stops.
-static MENUET_CHIPS: &[Part] = &[
-    part(&CHIP_PLUCK, Tune(0), 1.3, 0.0).during("xx..x........"),
-    part(&CHIP_ALTO, Tune(0), 0.45, -0.5).during("xxxxxx....xxx"),
-    part(&CHIP_LEAD, Tune(0), 1.0, 0.0).during("..xx.x......."),
-    part(&CHIP_LEAD, Tune(0), 0.85, 0.0).during("..........xxx"),
-    part(&CHIP_PLUCK, Tune(0), 0.35, 0.6)
+static PASSACAILLE_CHIPS: &[Part] = &[
+    part(&CHIP_PLUCK, Tune(0), 0.7, -0.1).during("x...................."),
+    part(&CHIP_ALTO, Tune(0), 0.95, -0.1).during("x...................."),
+    part(&CHIP_PLUCK, Second(0), 0.45, 0.3).during("x...................."),
+    part(&CHIP_LEAD, Tune(0), 0.95, -0.1).during(".x..xx........x.xxx.."),
+    part(&CHIP_ALTO, Second(0), 0.75, 0.35).during(".xx..............xx.."),
+    part(&CHIP_PLUCK, Tune(0), 0.9, 0.0).during("..x...xx....xx.....x."),
+    part(&CHIP_ALTO, Tune(0), 0.55, -0.35).during("..x...xx.....x.x...x."),
+    part(&CHIP_LEAD, Tune(0), 1.0, 0.1).during("...x................."),
+    part(&CHIP_PLUCK, Second(0), 0.45, -0.3).during("...xx................"),
+    part(&CHIP_ALTO, Tune(0), 1.15, 0.0).during("........x............"),
+    part(&CHIP_PLUCK, Tune(0), 0.7, 0.05).during("..........xx...x....."),
+    part(&CHIP_ALTO, Second(0), 0.8, -0.3).during("...........x........."),
+    part(&CHIP_PLUCK, Steps(VIOLA, 51), 0.3, 0.4).during("...........x........."),
+    part(&CHIP_ALTO, Own(THIRDS_BELOW, 0), 0.75, 0.35).during("................x...."),
+    part(&CHIP_PLUCK, Own(ARCHING, 0), 0.28, 0.45).during(".................xx.."),
+    part(&CHIP_PLUCK, Own(CASCADING, 1), 0.25, -0.5).during("..................x.."),
+    // There are no walls here, so every echo is a part of its own.
+    part(&CHIP_PLUCK, Tune(0), 0.3, 0.7)
         .late(0.5)
-        .during("xx........xx."),
-    part(&CHIP_LEAD, Tune(0), 0.28, 0.6)
+        .during("xx......x........xx.."),
+    part(&CHIP_PLUCK, Tune(0), 0.22, 0.7)
         .late(0.5)
-        .during("..xx........."),
-    part(&CHIP_ALTO, Tune(0), 1.6, -0.15).during("......xxxx..."),
-    part(&CHIP_ALTO, Own(MIDDLE_VOICE), 0.95, 0.4).during("......xx....."),
-    part(&CHIP_ALTO, Own(MIDDLE_VOICE_GOES_ON), 0.95, 0.4).during("........xx..."),
-    part(&CHIP_PLUCK, Tune(0), 0.35, -0.15).during(".......x.xxxx"),
-    part(&CHIP_BASS, Second(0), 0.68, 0.0).detached(),
-    part(&CHIP_PLUCK, Tune(1), 0.35, 0.4).during("..........xxx"),
-    part(&CHIP_PLUCK, Tune(1), 0.35, 0.4)
-        .from(0.3)
-        .during("..xx.x......."),
-    part(&CHIP_HAT, Beat("....x...x...", 60), 1.4, 0.2)
-        .from(0.45)
-        .during("xxxxxx....xxx"),
-    part(&CHIP_KICK, Beat(MENUET_STEPS, 38), 0.6, 0.0)
-        .from(0.6)
-        .during("xxxxxx....xxx"),
-    part(&CHIP_HAT, Beat("..o...o...o.", 60), 1.4, 0.2)
-        .from(0.8)
-        .during("xxxxxx....xxx"),
-    part(&CHIP_HAT, Beat("....o...o...", 60), 1.4, 0.2)
-        .from(0.8)
-        .during("......xxxx..."),
+        .during(".......x..xxxxxxx...."),
+    part(&CHIP_LEAD, Tune(0), 0.25, 0.75)
+        .late(16.0)
+        .during(".x.x.x..............."),
+    part(&CHIP_PLUCK, Tune(0), 0.35, -0.75)
+        .late(16.0)
+        .during("..x.x..x............."),
+    part(&CHIP_PLUCK, Tune(0), 0.6, -0.65)
+        .late(16.0)
+        .during("........x..........x."),
+    part(&CHIP_BASS, Endless(FALLING), 0.35, 0.02).during("xxxxxxxxxxxxxx..xxxxx"),
+    part(&CHIP_BASS, Endless(DIVING), 0.35, 0.02).during("..............xx....."),
+    part(&CHIP_ALTO, Endless(FALLING), 0.75, 0.1).during(".........x..........x"),
+    part(&CHIP_ALTO, Endless(FALLING), 0.35, 0.05).during(".......x.....x...xx.."),
+    part(&CHIP_ALTO, Endless(DIVING), 0.35, 0.05).during("..............xx....."),
+    part(&CHIP_BASS, Steps("0-------", 33), 0.65, 0.0).during("xxxxxxxxxxxxxx......x"),
+    part(&CHIP_BASS, Second(-1), 0.65, 0.0).during("..............xxx...."),
+    part(&CHIP_BASS, Own(STRIDING, -1), 0.65, 0.0).during(".................xx.."),
+    part(&CHIP_BASS, Second(0), 0.65, 0.0).during("...................x."),
+    part(&CHIP_PLUCK, Steps(WIDE_ARCH, 48), 0.3, 0.4)
+        .from(0.08)
+        .during("xx...x..xx..........x"),
+    part(&CHIP_HAT, Beat("..x...x...x...x.", 60), 1.0, 0.2)
+        .from(0.14)
+        .during(".xxxxxxx..xxxxxxxxx.."),
+    part(&CHIP_KICK, Beat("x.......x.......", 38), 0.8, 0.0)
+        .from(0.22)
+        .during(".xxxxxxx...xxxxxxxxx."),
+    part(&CHIP_BASS, Steps("..0...0...0...0.", 45), 0.6, 0.05)
+        .from(0.28)
+        .during("..xxxxxx...xxx......."),
+    part(&CHIP_PLUCK, Tune(1), 0.25, 0.35)
+        .from(0.36)
+        .during(".xx.xxxx....xx..xx..."),
+    part(&CHIP_KICK, Beat(HEARTBEAT, 38), 0.45, 0.0)
+        .from(0.42)
+        .during("x.......xxx.........x"),
+    part(&CHIP_SNARE, Beat("....x.......x...", 60), 1.0, 0.0)
+        .from(0.5)
+        .during("....xxxx....xxxxxxx.."),
+    part(&CHIP_PLUCK, Steps(ARCH, 60), 0.22, 0.5)
+        .from(0.58)
+        .during("xxxxxx...x......x...x"),
+    part(&CHIP_SNARE, Beat(ROLL, 60), 0.8, 0.05)
+        .from(0.64)
+        .during("...x.x.....x.x.x.x..."),
+    part(&CHIP_KICK, Beat("....x.......x...", 38), 0.7, 0.05)
+        .from(0.72)
+        .during("....xxxx....xxxxxxxx."),
+    part(&CHIP_HAT, Beat("xoxoxoxoxoxoxoxo", 60), 0.8, -0.2)
+        .from(0.86)
+        .during("......xx.....xxxxxx.."),
 ];
 
-/// Plucked strings come in pairs, one for each ear. In the middle, fiddles and a whistle take over.
-static MENUET_NIGHT: &[Part] = &[
-    part(&LUTE, Tune(0), 1.4, 0.6).during("xx........xx."),
-    part(&LUTE, Tune(0), 1.4, -0.6).during("xx........xx."),
-    part(&CELESTA, Tune(0), 0.5, 0.1).during("xx..........."),
-    part(&BALALAIKA, Tune(0), 0.7, 0.6).during("..xx.x......x"),
-    part(&BALALAIKA, Tune(0), 0.7, -0.6).during("..xx.x......x"),
-    part(&FIDDLE, Tune(0), 0.65, 0.1).during("..xx.x......x"),
-    part(&WHISTLE, Tune(0), 1.1, 0.1).during("....x........"),
-    part(&LUTE, Tune(0), 0.5, 0.1).during("....x........"),
-    part(&FIDDLE, Tune(0), 1.0, -0.15).during("......x.x...."),
-    part(&WHISTLE, Tune(0), 1.0, -0.15).during(".......x.x..."),
-    part(&FIDDLE, Own(MIDDLE_VOICE), 0.55, 0.4).during("......xx....."),
-    part(&FIDDLE, Own(MIDDLE_VOICE_GOES_ON), 0.55, 0.4).during("........xx..."),
-    part(&LUTE, Second(0), 0.8, -0.25).detached(),
-    part(&DEEP, Second(0), 0.6, 0.0).detached(),
-    part(&WHISTLE, Tune(0), 0.4, 0.1).during("............x"),
-    part(&CELESTA, Tune(1), 0.6, 0.35).during("..........xxx"),
-    part(&CELESTA, Tune(1), 0.6, 0.35)
-        .from(0.3)
-        .during("..xx.x......."),
-    part(&SHAKER, Beat("....x...x...", 60), 1.4, 0.3)
-        .from(0.45)
-        .during("xxxxxx....xxx"),
-    part(&FRAME_DRUM, Beat(MENUET_STEPS, MIDDLE), 0.6, 0.0)
-        .from(0.6)
-        .during("xxxxxx....xxx"),
-    part(&HAT, Beat("..o...o...o.", 60), 1.1, 0.25)
-        .from(0.8)
-        .during("xxxxxx....xxx"),
-    part(&SHAKER, Beat("....o...o...", 60), 1.4, 0.3)
-        .from(0.8)
-        .during("......xxxx..."),
+static PASSACAILLE_NIGHT: &[Part] = &[
+    // First, a celesta and a harp have the theme, then two fiddles, and from there on the tune wanders.
+    part(&CELESTA, Tune(0), 2.0, -0.1).during("x...................."),
+    part(&CELESTA, Tune(0), 0.6, 0.7)
+        .late(0.5)
+        .during("x...................."),
+    part(&HARP, Tune(0), 0.9, -0.1).during("x...................."),
+    part(&HARP, Second(0), 0.65, 0.3).during("x...................."),
+    part(&FIDDLE, Tune(0), 0.9, -0.3).during(".x..x................"),
+    part(&FIDDLE, Second(0), 0.5, 0.35).during(".xx.................."),
+    part(&HARP, Tune(0), 1.5, -0.15).during("..x................x."),
+    part(&HARP, Tune(0), 1.25, -0.1).during(".......x.....x......."),
+    part(&WHISTLE, Tune(0), 0.85, 0.1).during("...x................."),
+    part(&HARP, Second(0), 0.75, -0.25).during("...x................."),
+    part(&PIZZICATO, Second(0), 0.55, 0.25).during("....x...........x...."),
+    part(&ORGAN, Tune(0), 0.9, 0.0).during(".....x..............."),
+    part(&ORGAN, Tune(-1), 0.3, 0.0).during(".....x..............."),
+    part(&BALALAIKA, Tune(0), 0.9, -0.15).during("......x........x....."),
+    part(&HARP, Tune(0), 0.6, 0.15).during("......x.....x..x....."),
+    part(&FAR_HARP, Tune(0), 1.1, 0.1).during("........x............"),
+    part(&FAR_HARP, Second(0), 0.6, 0.1).during("........x............"),
+    part(&HARP, Tune(0), 1.0, 0.1).during("..........xx........."),
+    part(&CELESTA, Second(0), 1.0, -0.3).during("...........x........."),
+    part(&HARP, Steps(VIOLA, 51), 0.4, 0.45).during("...........x........."),
+    part(&NEON, Tune(0), 0.7, -0.1).during("............x........"),
+    part(&NEON, Tune(0), 0.4, 0.2).during(".......x.....x......."),
+    part(&HARP, Tune(-1), 0.55, 0.35).during(".............x......."),
+    part(&FIDDLE, Tune(0), 1.15, 0.1).during("..............x......"),
+    part(&BRASS, Second(0), 0.55, 0.0).during("..............xx....."),
+    part(&BRASS, Tune(0), 1.35, -0.2).during("................xxx.."),
+    part(&BRASS, Own(THIRDS_BELOW, 0), 0.65, 0.3).during("................x...."),
+    part(&BRASS, Second(0), 0.65, 0.3).during(".................xx.."),
+    part(&HARP, Own(ARCHING, 0), 0.45, 0.45).during(".................xx.."),
+    part(&PIZZICATO, Own(STRIDING, 0), 0.45, -0.4).during(".................xx.."),
+    part(&HARP, Own(CASCADING, 1), 0.45, -0.5).during("..................x.."),
+    // Some of what has been said comes back from afar when the bass has come round.
+    part(&FAR_HARP, Tune(0), 0.4, 0.75)
+        .late(16.0)
+        .during(".x.x.x..............."),
+    part(&FAR_HARP, Tune(0), 0.4, -0.75)
+        .late(16.0)
+        .during("..x.x..x............."),
+    part(&FAR_HARP, Tune(0), 0.6, -0.65)
+        .late(16.0)
+        .during("........x..........x."),
+    // The line without an end is always in the mist, and at times in front.
+    part(&MIST, Endless(FALLING), 1.2, 0.0).during("xxxxxxxxxxxxxx..xxxxx"),
+    part(&MIST, Endless(DIVING), 1.2, 0.0).during("..............xx....."),
+    part(&ORGAN, Endless(FALLING), 0.45, 0.1).during(".........x..........x"),
+    part(&ORGAN, Endless(FALLING), 0.3, 0.05).during(".......x.....x...xx.."),
+    part(&ORGAN, Endless(DIVING), 0.3, 0.05).during("..............xx....."),
+    part(&SURF, Beat(TIDE, 60), 1.0, -0.7).during("xxxx....xxxx.......xx"),
+    part(&SURF, Beat(TIDE, 60), 1.0, 0.7)
+        .late(8.0)
+        .during("xxxx....xxxx.......xx"),
+    part(&DEEP, Steps("0-------", 33), 0.75, 0.0).during("xxxxxxxxxxxxxx......x"),
+    part(&DEEP, Second(-1), 0.75, 0.0).during("..............xxx...."),
+    part(&DEEP, Own(STRIDING, -1), 0.75, 0.0).during(".................xx.."),
+    part(&DEEP, Second(0), 0.75, 0.0).during("...................x."),
+    // The drums come and go like the waves. In between, there is only a heart.
+    part(&HARP, Steps(WIDE_ARCH, 36), 0.4, 0.4)
+        .from(0.08)
+        .during("xx...x..xx..........x"),
+    part(&SHAKER, Beat("x.o.x.o.x.o.x.o.", 60), 1.0, 0.3)
+        .from(0.14)
+        .during(".xxxxxxx..xxxxxxxxx.."),
+    part(&FRAME_DRUM, Beat(HEARTBEAT, MIDDLE), 1.0, 0.0)
+        .from(0.22)
+        .during(".xxxxxxx...xxxxxxxx.."),
+    part(&ENGINE, Steps("..0...0...0...0.", 33), 0.8, 0.0)
+        .from(0.28)
+        .during("..xxxxxx...xxx......."),
+    part(&CELESTA, Tune(1), 0.7, 0.3)
+        .from(0.36)
+        .during(".xx.xx..........xx..."),
+    part(&KICK, Beat("x.......x.......", LOW), 1.0, 0.0)
+        .from(0.42)
+        .during("..xxxxxx...xxxxxxxxx."),
+    part(&KICK, Beat(HEARTBEAT, LOW), 0.5, 0.0)
+        .from(0.42)
+        .during("xx......xxx.........x"),
+    part(&HAT, Beat("..x...x...x...x.", 60), 1.0, 0.25)
+        .from(0.5)
+        .during("....xxxx....xxxxxxx.."),
+    part(&NEON, Steps(ARCH, 48), 0.35, 0.55)
+        .from(0.58)
+        .during("xxxxxx...x......x...x"),
+    part(&SNARE, Beat("....x.......x...", 60), 1.0, 0.0)
+        .from(0.64)
+        .during("....xxxx....xxxxxxx.."),
+    part(&SNARE, Beat(ROLL, 60), 0.8, 0.05)
+        .from(0.64)
+        .during("...x.x.....x.x.x.x..."),
+    part(&KICK, Beat("....x.......x...", LOW), 0.9, 0.05)
+        .from(0.72)
+        .during("....xxxx....xxxxxxxx."),
+    part(&FIDDLE, Tune(0), 0.45, 0.05)
+        .from(0.78)
+        .during("..xx..xx....xx.x.xx.."),
+    part(&HAT, Beat("xoxoxoxoxoxoxoxo", 60), 0.8, -0.25)
+        .from(0.86)
+        .during("......xx.....xxxxxx.."),
+    part(&BRASS, Endless(FALLING), 0.3, 0.0)
+        .from(0.92)
+        .during("......xx....xx......."),
 ];
 
 const ONE_BASS_NOTE: &str = "0-----------";
@@ -566,6 +726,341 @@ static SUMMER_NIGHT: &[Part] = &[
         .during("xxxx..x..xx"),
 ];
 
+/// Chords in the holes that the tune leaves: whenever it holds a note, one of them answers.
+const ANSWERING: &str = "..x-............ ..x-......x-.... ..x-......x-..x- ..x-..x-........
+                         ....x-....x-.... ..x-x-....x-.... ..x-......x-..x- ..x-..x-..x-....";
+/// At the top of the hill, there is a single chord. It comes from an accordion at the fair, which can
+/// still be heard on the way out of town.
+const BREATHLESS: &str = "................ ................ ................ ........x-------";
+const SQUEEZING: &str = "..x-..x-..x-..x- ..x-..x-..x-..x- ..x-..x-..x-..x- ..x-..x-........
+                         ................ ................ ................ ................";
+/// Two people call each other, and each time, the other side of the valley repeats it.
+const FROM_THE_RIGHT: &str = "-:8 d5:4 f5:2 a5 | -:16 | -:8 b4:4 d5:2 f5 | -:16";
+const FROM_THE_LEFT: &str = "-:16 | -:8 c5:4 e5:2 g5 | -:32";
+
+/// Steps in the snow. Downhill, they get faster, and at the end of the hill, louder.
+const HURRYING: &str = "x...o...x...o... x...o...x...o... x...o...x...o...
+                        x...o...x...o... x...o.o.x...o.o. x...o.o.x...o.o.";
+const CLIMBING: &str = "x...x...x...x... x...x...x...x... x.o.x.o.x.o.x.o. X.......x.o.oxxX";
+const GUSTS: &str = "x-----------.... ................";
+/// Something rattles between them. The last beat of a section belongs to a roll.
+const RATTLING_ALONG: &str = "..x...x...x...x. ..x...x...x...x. ..x...x...x...x. ..x...x...x...x.
+                              ..x...x...x...x. ..x...x...x...x. ..x...x...x...x. ..x...x...x.....";
+const RATTLING_DOWNHILL: &str = "..x...x...x...x. ..x...x...x...x. ..x...x...x...x.
+                                 ..x...x...x...x. ..x.......x..... ..x.......x.....";
+const TUMBLING: &str = "................ ................ ................ ................
+                        ................ ................ ................ .............oxX";
+/// People clap on two and four, and once there are more of them, some are too early.
+const CLAPPING: &str = "....x-......x-.. ....x-......x-.. ....x-......x-.. ....x-......x-..
+                        ....x-......x-.. ....x-......x-.. ....x-......x-.. ....x-......x...";
+const CROWDED: &str = "....x-......x-.. ....x-......x-.x ....x-......x-.. ....x-......x-.x
+                       ....x-......x-.. ....x-......x-.x ....x-......x-.. ....x-......x...";
+const CLAPPING_DOWNHILL: &str = "....x-......x-.. ....x-......x-.. ....x-......x-..
+                                 ....x-......x-.. ....x.x.....x.x. ....x.x.....x.x.";
+const HAMMERING: &str = "x...x...x...x... x...x...x...x... x.x.x.x.x.x.x.x. X.......x.x.xxXX";
+/// In a hopak, they do it between the beats.
+const HOPAK: &str = "..x...x...x...x. ..x...x...x...x. ..x...x...x...x. ..x...x...x...x.
+                     ..x...x...x...x. ..x...x...x...x. ..x...x...x...x. ..x...x...x.x...";
+
+/// There is only one voice for all kinds of noise, so each of them ends before another one can begin.
+const fn noise(
+    player: &'static Instrument,
+    pattern: &'static str,
+    pitch: i32,
+    gain: f32,
+    pan: f32,
+) -> Part {
+    part(player, Beat(pattern, pitch), gain, pan).held(0.9)
+}
+
+/// Two pulses, a triangle and noise: at any moment, there is at most one note for each of them. Both
+/// bands play the same, but one of them stands outside.
+const fn on_a_console(console: &'static Console) -> [Part; 72] {
+    let mut parts = [
+        // The first pulse has the tune, unless the triangle has it.
+        part(&console.square, Tune(0), 1.15, -0.05)
+            .held(0.75)
+            .during("x............."),
+        part(&console.narrow, Tune(0), 0.95, -0.1)
+            .held(0.92)
+            .during(".x............"),
+        part(&console.narrow, Tune(0), 1.0, -0.2)
+            .held(0.85)
+            .during("..xx.....x...."),
+        part(&console.square, Tune(0), 1.1, -0.2)
+            .held(0.85)
+            .during("....x........."),
+        part(&console.square, Second(0), 0.65, -0.2)
+            .held(0.6)
+            .during(".....x........"),
+        part(&console.frost, Second(0), 0.75, -0.45)
+            .until(0.55)
+            .held(0.5)
+            .during("......x......."),
+        part(&console.frost, Second(0), 0.66, -0.45)
+            .from(0.55)
+            .strumming(1.0)
+            .held(0.8)
+            .during("......x......."),
+        part(&console.thin, Tune(0), 1.0, -0.3)
+            .held(0.85)
+            .during(".......xx....."),
+        part(&console.narrow, Tune(0), 1.15, -0.1)
+            .until(0.95)
+            .held(0.88)
+            .during("..........x..."),
+        part(&console.narrow, Tune(0), 1.2, -0.1)
+            .from(0.95)
+            .strumming(2.0)
+            .held(0.88)
+            .during("..........x..."),
+        part(&console.square, Tune(1), 1.1, -0.1)
+            .until(0.95)
+            .held(0.85)
+            .during("...........x.."),
+        part(&console.square, Tune(1), 1.15, -0.1)
+            .from(0.95)
+            .strumming(2.0)
+            .held(0.88)
+            .during("...........x.."),
+        part(&console.narrow, Tune(0), 0.85, -0.15)
+            .held(0.88)
+            .during("............x."),
+        part(&console.call, Tune(0), 0.95, -0.4)
+            .held(0.95)
+            .during(".............x"),
+        part(&console.call, Own(FROM_THE_LEFT, 0), 0.28, -0.4)
+            .held(0.95)
+            .during(".............x"),
+        // The second one answers, and later strums like a balalaika.
+        part(&console.thin, Flutter(ANSWERING, 57), 0.7, 0.35)
+            .until(0.55)
+            .held(0.8)
+            .during("x............."),
+        part(&console.thin, Flutter(ANSWERING, 57), 0.7, 0.35)
+            .from(0.55)
+            .strumming(1.0)
+            .held(0.8)
+            .during("x............."),
+        part(&console.narrow, Second(0), 0.6, 0.35)
+            .held(0.85)
+            .during("x............."),
+        part(&console.square, Second(0), 0.65, 0.3)
+            .until(0.55)
+            .held(0.9)
+            .during(".x............"),
+        part(&console.square, Second(0), 0.7, 0.3)
+            .from(0.55)
+            .strumming(2.0)
+            .held(0.8)
+            .during(".x............"),
+        part(&console.narrow, Second(0), 0.55, 0.3)
+            .until(0.55)
+            .held(0.9)
+            .during("....x......x.."),
+        part(&console.narrow, Second(0), 0.6, 0.3)
+            .from(0.55)
+            .strumming(2.0)
+            .held(0.8)
+            .during("....x......x.."),
+        part(&console.narrow, Second(0), 0.8, 0.3)
+            .held(0.85)
+            .during("..x..........."),
+        part(&console.square, Second(0), 0.5, 0.3)
+            .until(0.55)
+            .held(0.9)
+            .during("...x.........."),
+        part(&console.square, Second(0), 0.55, 0.3)
+            .from(0.55)
+            .strumming(2.0)
+            .held(0.8)
+            .during("...x.........."),
+        part(&console.square, Tune(-2), 1.3, 0.15)
+            .until(0.55)
+            .held(0.9)
+            .during(".....x........"),
+        part(&console.square, Tune(-2), 1.55, 0.15)
+            .from(0.55)
+            .strumming(1.0)
+            .held(0.8)
+            .during(".....x........"),
+        part(&console.frost, Second(0), 0.4, 0.55)
+            .until(0.55)
+            .late(0.75)
+            .held(0.4)
+            .during("......x......."),
+        part(&console.frost, Second(0), 0.35, 0.55)
+            .from(0.55)
+            .late(0.75)
+            .strumming(1.0)
+            .held(0.8)
+            .during("......x......."),
+        part(&console.square, Second(0), 0.65, 0.35)
+            .held(0.9)
+            .during(".......x......"),
+        part(&console.thin, Second(0), 0.7, 0.35)
+            .held(0.9)
+            .during("........x....."),
+        part(&console.narrow, Second(0), 0.7, 0.2)
+            .held(0.8)
+            .during(".........x...."),
+        part(&console.thin, Flutter(BREATHLESS, 64), 0.6, 0.2)
+            .held(0.9)
+            .during(".........x...."),
+        part(&console.thin, Flutter(SQUEEZING, 57), 1.0, 0.2)
+            .held(0.8)
+            .during("..........x..."),
+        part(&console.square, Second(0), 0.85, 0.2)
+            .until(0.55)
+            .held(0.88)
+            .during("..........x..."),
+        part(&console.square, Second(0), 0.85, 0.2)
+            .from(0.55)
+            .strumming(1.0)
+            .held(0.8)
+            .during("..........x..."),
+        part(&console.thin, Flutter("..x...x...x...x.", 64), 0.7, 0.4)
+            .held(0.7)
+            .during("............x."),
+        part(&console.call, Second(0), 0.72, 0.55)
+            .held(0.95)
+            .during(".............x"),
+        part(&console.call, Own(FROM_THE_RIGHT, 0), 0.3, 0.55)
+            .held(0.95)
+            .during(".............x"),
+        // The triangle walks, and later runs and drums at the same time. Twice, it has the tune.
+        part(&console.triangle, Each(&WALKING), 1.0, 0.0)
+            .held(0.92)
+            .during(".....x........"),
+        part(&console.flute, Each(&WALKING), 1.0, 0.0)
+            .held(0.95)
+            .during("......x......."),
+        part(&console.triangle, Each(&WALKING), 1.0, 0.0)
+            .until(0.15)
+            .held(0.65)
+            .during("xxxxx..xxxxxxx"),
+        part(&console.drum, Each(&WALKING), 1.0, 0.0)
+            .from(0.15)
+            .until(0.35)
+            .held(0.65)
+            .during("xxxxx..xxxxxxx"),
+        part(&console.drum, Each(&RUNNING), 1.0, 0.0)
+            .only("x.......")
+            .from(0.35)
+            .until(0.75)
+            .held(0.8)
+            .during("xxxxx..xxxxxxx"),
+        part(&console.triangle, Each(&RUNNING), 1.0, 0.0)
+            .only(".xxxxxxx")
+            .from(0.35)
+            .until(0.75)
+            .held(0.8)
+            .during("xxxxx..xxxxxxx"),
+        part(&console.drum, Each(&RUNNING), 1.0, 0.0)
+            .only("x...")
+            .from(0.75)
+            .held(0.8)
+            .during("xxxxx..xxxxxxx"),
+        part(&console.triangle, Each(&RUNNING), 1.0, 0.0)
+            .only(".xxx")
+            .from(0.75)
+            .held(0.8)
+            .during("xxxxx...xxxxxx"),
+        // There is snow on the road. In the valley, it is deeper, and in front of the windows, a clock
+        // ticks.
+        noise(&console.snow, "x...o...", 72, 1.0, 0.1)
+            .until(0.25)
+            .during("xx...x..x...xx"),
+        noise(&console.snow, "x...............", 72, 1.0, 0.1).during("...x.........."),
+        noise(&console.snow, "........o.......", 72, 1.0, 0.1)
+            .until(0.25)
+            .during("...x.........."),
+        noise(&console.snow, HURRYING, 72, 1.0, 0.1)
+            .until(0.25)
+            .during("..x..........."),
+        noise(&console.snow, CLIMBING, 72, 1.0, 0.1)
+            .until(0.25)
+            .during(".........x...."),
+        noise(&console.snow, "x.......", 72, 1.0, 0.1)
+            .until(0.25)
+            .during("..........xx.."),
+        noise(&console.snow, "x.......", 72, 1.0, 0.1)
+            .from(0.25)
+            .during("xxx.xx..x.xxxx"),
+        noise(&console.tick, "x...o...", 100, 1.0, 0.2)
+            .until(0.25)
+            .during("....x........."),
+        // Everything else joins in on the way.
+        noise(&console.tick, RATTLING_ALONG, 100, 1.0, 0.2)
+            .from(0.05)
+            .until(0.85)
+            .during("xx.xxx....xxx."),
+        noise(&console.tick, RATTLING_DOWNHILL, 100, 1.0, 0.2)
+            .from(0.05)
+            .until(0.85)
+            .during("..x..........."),
+        noise(&console.clap, "....x-..", 84, 0.6, 0.0)
+            .until(0.25)
+            .during("..........xx.."),
+        noise(&console.clap, CLAPPING, 84, 1.0, 0.0)
+            .from(0.25)
+            .until(0.45)
+            .during("xx..xx......x."),
+        noise(&console.clap, CROWDED, 84, 1.0, 0.0)
+            .from(0.45)
+            .until(0.85)
+            .during("xx..xx......x."),
+        noise(&console.clap, CROWDED, 84, 1.0, 0.0)
+            .from(0.25)
+            .until(0.85)
+            .during("..........xx.."),
+        noise(&console.clap, CLAPPING_DOWNHILL, 84, 1.0, 0.0)
+            .from(0.25)
+            .until(0.85)
+            .during("..x..........."),
+        noise(&console.clap, "........x-......", 84, 1.0, 0.0)
+            .from(0.25)
+            .until(0.85)
+            .during("...x.........."),
+        noise(&console.clap, "....x-..", 84, 1.0, 0.0)
+            .from(0.25)
+            .during("........x....."),
+        noise(&console.clap, HAMMERING, 84, 1.0, 0.0)
+            .from(0.25)
+            .during(".........x...."),
+        noise(&console.clap, TUMBLING, 84, 1.0, 0.0)
+            .from(0.25)
+            .during("xx.xx.....xx.."),
+        noise(&console.tick, ".o.o...o.o.o....", 100, 1.0, 0.2)
+            .from(0.65)
+            .during("xxx.xxxx..xxx."),
+        noise(&console.clap, HOPAK, 84, 1.0, 0.0)
+            .from(0.85)
+            .during("xxxxxx....xxx."),
+        noise(&console.wind, GUSTS, 90, 1.0, 0.3)
+            .until(0.25)
+            .during("......x......."),
+        noise(&console.tick, "..x...x...x...x.", 100, 0.7, 0.2)
+            .from(0.25)
+            .during("......x......x"),
+        noise(&console.tick, "....x...", 100, 0.8, 0.2)
+            .until(0.45)
+            .during(".......x......"),
+        noise(&console.clap, "....x...", 84, 0.5, 0.0)
+            .from(0.45)
+            .during(".......x......"),
+    ];
+    let mut i = 0;
+    while i < parts.len() {
+        parts[i].pan *= console.width;
+        i += 1;
+    }
+    parts
+}
+
+static PEDDLER_CHIPS: &[Part] = &on_a_console(&CONSOLE);
+static PEDDLER_NIGHT: &[Part] = &on_a_console(&CONSOLE_OUTSIDE);
+
 fn parts(mode: GameMode, band: Band) -> &'static [Part] {
     match (mode, band) {
         (GameMode::Marathon, Band::Chips) => KOROBEINIKI_CHIPS,
@@ -574,10 +1069,10 @@ fn parts(mode: GameMode, band: Band) -> &'static [Part] {
         (GameMode::Sprint, Band::Night) => TREPAK_NIGHT,
         (GameMode::Ultra, Band::Chips) => KALINKA_CHIPS,
         (GameMode::Ultra, Band::Night) => KALINKA_NIGHT,
-        (GameMode::Classic, Band::Chips) => KOROBEINIKI_CHIPS,
-        (GameMode::Classic, Band::Night) => KOROBEINIKI_NIGHT,
-        (GameMode::Endless, Band::Chips) => MENUET_CHIPS,
-        (GameMode::Endless, Band::Night) => MENUET_NIGHT,
+        (GameMode::Classic, Band::Chips) => PEDDLER_CHIPS,
+        (GameMode::Classic, Band::Night) => PEDDLER_NIGHT,
+        (GameMode::Endless, Band::Chips) => PASSACAILLE_CHIPS,
+        (GameMode::Endless, Band::Night) => PASSACAILLE_NIGHT,
         (GameMode::Zen, Band::Chips) => GYMNOPEDIE_CHIPS,
         (GameMode::Zen, Band::Night) => GYMNOPEDIE_NIGHT,
         (GameMode::Challenge, Band::Chips) => MOUNTAIN_KING_CHIPS,
@@ -594,18 +1089,19 @@ const GAP: f32 = 0.5;
 type Stroke = (i32, f32);
 
 impl Part {
-    /// All that it plays in a section with these chords.
-    fn play(&self, section: &Section, chords: &[Timed<Chord>]) -> Vec<Timed<Stroke>> {
+    /// All that it plays in the section with this number and these chords.
+    fn play(
+        &self,
+        number: usize,
+        section: &Section,
+        chords: &[Timed<Chord>],
+    ) -> Vec<Timed<Stroke>> {
         let end = chords.last().map_or(0.0, |last| last.at + last.length);
-        let chord_at = |at: f32| {
-            let index = chords.partition_point(|chord| chord.at <= at);
-            &chords[index.saturating_sub(1)].what
-        };
         // Every character of a pattern can stand for any number of pitches.
         let follow = |pattern, pitches: &dyn Fn(usize, &Chord) -> Vec<i32>| {
             let strokes = marks(pattern, end).into_iter().flat_map(|mark| {
                 let step = mark.what.to_digit(10).unwrap_or(0) as usize;
-                let pitches = pitches(step, chord_at(mark.at));
+                let pitches = pitches(step, chord_at(chords, mark.at));
                 pitches
                     .into_iter()
                     .map(move |pitch| mark.with((pitch, accent(mark.at))))
@@ -620,20 +1116,27 @@ impl Part {
                     notes[i - 1].length -= GAP;
                 }
             }
-            if self.is_detached {
-                for note in &mut notes {
-                    // A quarter of the note, but not more than a sixteenth.
-                    note.length -= (note.length / 4.0).min(1.0);
-                }
-            }
             let notes = notes.into_iter();
             let notes = notes.map(|note| note.with((note.what + 12 * octaves, accent(note.at))));
-            notes.collect()
+            notes.collect::<Vec<_>>()
         };
-        match self.line {
+        let mut notes: Vec<Timed<Stroke>> = match self.line {
             Tune(octaves) => sing(section.tune, octaves),
             Second(octaves) => sing(section.second, octaves),
-            Own(notes) => sing(notes, 0),
+            Own(notes, octaves) => sing(notes, octaves),
+            Each(voices) => sing(voices[number], 0)
+                .into_iter()
+                .map(|note| note.with((note.what.0, 1.0)))
+                .collect(),
+            Endless(voices) => (-OCTAVES..=OCTAVES)
+                .flat_map(|octaves| voices.map(|voice| sing(voice, octaves)))
+                .flatten()
+                .map(|note| {
+                    let (pitch, gain) = note.what;
+                    note.with((pitch, gain * share(pitch)))
+                })
+                .filter(|note| note.what.1 > UNHEARD)
+                .collect(),
             Steps(pattern, lowest) => {
                 follow(pattern, &|step, chord| vec![chord.step(step, lowest)])
             }
@@ -648,6 +1151,7 @@ impl Part {
                 chord.written.iter().skip(1).copied().collect()
             }),
             Strokes(pattern, lowest) => follow(pattern, &|_, chord| chord.within(lowest)),
+            Flutter(pattern, lowest) => follow(pattern, &|_, chord| vec![chord.rung(0, lowest)]),
             Chords(lowest) => chords
                 .iter()
                 .flat_map(|chord| {
@@ -666,8 +1170,64 @@ impl Part {
                     mark.with((pitch, gain))
                 })
                 .collect(),
+        };
+        if !self.only.is_empty() {
+            let chosen = marks(self.only, end);
+            notes.retain(|note| chosen.iter().any(|mark| mark.at == note.at.floor()));
+        }
+        if self.strumming > 0.0 {
+            notes = notes
+                .iter()
+                .flat_map(|note| strum(note, self.strumming))
+                .collect();
+        }
+        for note in &mut notes {
+            note.length *= self.held;
+        }
+        notes
+    }
+
+    /// The intervals between which its notes jump when this is the chord.
+    fn jumps(&self, chord: &Chord) -> [f32; 4] {
+        match self.line {
+            Flutter(_, lowest) => {
+                [0, 1, 2, 3].map(|rung| (chord.rung(rung, lowest) - chord.rung(0, lowest)) as f32)
+            }
+            _ => [0.0; 4],
         }
     }
+}
+
+fn chord_at(chords: &[Timed<Chord>], at: f32) -> &Chord {
+    let index = chords.partition_point(|chord| chord.at <= at);
+    &chords[index.saturating_sub(1)].what
+}
+
+/// Many short strokes instead of a long one. The first of them is the loudest.
+fn strum(note: &Timed<Stroke>, every: f32) -> impl Iterator<Item = Timed<Stroke>> {
+    let (start, length, (pitch, gain)) = (note.at, note.length, note.what);
+    (0..(length / every).ceil() as usize).map(move |i| {
+        let since = i as f32 * every;
+        Timed {
+            at: start + since,
+            length: every.min(length - since),
+            what: (pitch, if i == 0 { gain } else { 0.7 * gain }),
+        }
+    })
+}
+
+/// Lines without an end are loudest at this pitch, and silent from so many semitones away from it on.
+/// To fill these three octaves, every note is tried so many octaves higher and lower.
+const LOUDEST: i32 = 62;
+const REACH: i32 = 18;
+const OCTAVES: i32 = 3;
+/// Notes of such a line that are even softer are not worth playing.
+const UNHEARD: f32 = 0.05;
+
+/// How loud such a line is at a pitch. All octaves of a note together are always equally loud.
+fn share(pitch: i32) -> f32 {
+    let distance = (pitch - LOUDEST).abs().min(REACH) as f32 / REACH as f32;
+    0.5 + 0.5 * (PI * distance).cos()
 }
 
 /// Notes on the beat are a little louder than those in between.
@@ -695,15 +1255,19 @@ fn marks(pattern: &str, end: f32) -> Vec<Timed<char>> {
 }
 
 /// A note of a song. All times are in beats.
+#[derive(Debug)]
 pub struct Cue {
     pub at: f32,
     pub length: f32,
-    /// How exciting it has to get until it is played.
+    /// How exciting it has to get until it is played, and until it is not any more.
     pub from: f32,
+    pub until: f32,
     pub instrument: &'static Instrument,
     pub pitch: f32,
     pub gain: f32,
     pub pan: f32,
+    /// See `Note`.
+    pub jumps: [f32; 4],
 }
 
 /// Everything that a band makes of a song.
@@ -741,15 +1305,17 @@ impl Score {
             let chords = notation::chords(section.chords);
             let plays = |part: &&Part| part.during.chars().nth(i).is_none_or(|mark| mark == 'x');
             for part in parts(mode, band).iter().filter(plays) {
-                let notes = part.play(section, &chords).into_iter();
+                let notes = part.play(i, section, &chords).into_iter();
                 score.cues.extend(notes.map(|note| Cue {
                     at: start + note.at / BEAT + part.late,
                     length: note.length / BEAT,
                     from: part.from,
+                    until: part.until,
                     instrument: part.player,
                     pitch: note.what.0 as f32,
                     gain: part.gain * note.what.1,
                     pan: part.pan,
+                    jumps: part.jumps(chord_at(&chords, note.at)),
                 }));
             }
             let chords = chords.into_iter();
@@ -769,6 +1335,7 @@ impl Score {
 
 #[cfg(test)]
 mod tests {
+    use super::super::synth::Wave;
     use super::*;
 
     const BANDS: [Band; 2] = [Band::Chips, Band::Night];
@@ -789,12 +1356,20 @@ mod tests {
     fn notes_of_their_own_are_as_long_as_the_section() {
         for mode in GameMode::ALL {
             for part in BANDS.iter().flat_map(|band| parts(mode, *band)) {
-                let Own(notes) = part.line else { continue };
-                let words = notes.split_whitespace();
-                let count = words.filter(|word| !word.starts_with(['|', '-'])).count();
-                assert_eq!(notation::notes(notes).len(), count, "{notes}");
                 for (i, section) in Song::of(mode).sections.iter().enumerate() {
-                    if part.during.chars().nth(i) != Some('.') {
+                    if part.during.chars().nth(i) == Some('.') {
+                        continue;
+                    }
+                    let voices = match part.line {
+                        Own(notes, _) => vec![notes],
+                        Each(voices) => vec![voices[i]],
+                        Endless(voices) => voices.to_vec(),
+                        _ => vec![],
+                    };
+                    for notes in voices {
+                        let words = notes.split_whitespace();
+                        let count = words.filter(|word| !word.starts_with(['|', '-'])).count();
+                        assert_eq!(notation::notes(notes).len(), count, "{notes}");
                         let length = notation::length(section.chords);
                         assert_eq!(notation::length(notes), length, "{notes}");
                     }
@@ -804,15 +1379,30 @@ mod tests {
     }
 
     #[test]
-    fn detached_notes_do_not_touch_each_other() {
-        for mode in GameMode::ALL {
-            for part in BANDS.iter().flat_map(|band| parts(mode, *band)) {
-                for section in Song::of(mode).sections {
-                    let notes = part.play(section, &notation::chords(section.chords));
-                    let gap = |notes: &[Timed<Stroke>]| notes[1].at - notes[0].at - notes[0].length;
-                    assert!(!part.is_detached || notes.windows(2).all(|two| gap(two) > 0.0));
-                }
-            }
+    fn lines_without_an_end_are_always_equally_loud() {
+        for pitch in 0..12 {
+            let shares = (0..10).map(|octave| share(pitch + 12 * octave));
+            assert!((shares.sum::<f32>() - 1.5).abs() < 0.001, "{pitch}");
+        }
+        // They come out of nowhere at one end and disappear at the other one.
+        assert_eq!([share(LOUDEST - REACH), share(LOUDEST + REACH)], [0.0; 2]);
+        assert_eq!(share(LOUDEST), 1.0);
+    }
+
+    #[test]
+    fn lines_without_an_end_only_go_down() {
+        // The voices of the first line take turns, those of the other one go on by themselves.
+        let falling = FALLING.join(" ");
+        for (voice, most) in [(falling.as_str(), 2), (DIVING[0], 3), (DIVING[1], 4)] {
+            let notes = notation::notes(voice);
+            let mut line: Vec<_> = notes.iter().map(|note| note.what).collect();
+            // In the end, it begins again an octave lower.
+            line.push(line[0] - 12);
+            assert!(
+                line.windows(2)
+                    .all(|two| (0..=most).contains(&(two[0] - two[1]))),
+                "{voice}"
+            );
         }
     }
 
@@ -853,7 +1443,7 @@ mod tests {
                         if part.during.chars().nth(i) == Some('.') {
                             continue;
                         }
-                        let notes = part.play(section, &notation::chords(section.chords));
+                        let notes = part.play(i, section, &notation::chords(section.chords));
                         let is_empty = |line| match line {
                             Tune(_) => notation::notes(section.tune).is_empty(),
                             Second(_) => section.second.is_empty(),
@@ -862,6 +1452,61 @@ mod tests {
                         assert!(is_empty(part.line) || !notes.is_empty());
                     }
                 }
+            }
+        }
+    }
+
+    /// Which voice of a console plays this: one of the two pulses, the triangle or the noise.
+    fn console_voice(wave: Wave) -> usize {
+        match wave {
+            Wave::Pulse(_) => 0,
+            Wave::Steps => 1,
+            Wave::Gravel => 2,
+            _ => panic!("A console has no {wave:?}"),
+        }
+    }
+
+    #[test]
+    fn a_console_never_needs_more_than_its_four_voices() {
+        for band in BANDS {
+            let score = Score::new(GameMode::Classic, band);
+            // Faster than it ever gets, even in danger, since notes always need some time to end.
+            let beats_per_second = 1.2 * score.tempo[1] / 60.0;
+            for step in 0..=100 {
+                let tension = step as f32 / 100.0;
+                // When each of them is free again.
+                let free: [&mut [f32]; 3] = [&mut [0.0; 2], &mut [0.0], &mut [0.0]];
+                // At its end, the song begins again.
+                for start in [0.0, score.length] {
+                    for cue in &score.cues {
+                        if !(cue.from..cue.until).contains(&tension) {
+                            continue;
+                        }
+                        let (at, instrument) = (start + cue.at, cue.instrument);
+                        let length = cue.length + beats_per_second * instrument.release;
+                        let mut voices = free[console_voice(instrument.wave)].iter_mut();
+                        let voice = voices.find(|free| **free <= at);
+                        assert!(voice.is_some(), "{band:?} {tension}: {cue:?}");
+                        *voice.unwrap() = at + length;
+                        // Others can take over at the beginning of every bar.
+                        assert!(
+                            cue.at % score.bar + length <= score.bar,
+                            "{band:?}: {cue:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_triangle_of_a_console_is_always_equally_loud() {
+        for band in BANDS {
+            let score = Score::new(GameMode::Classic, band);
+            let cues = score.cues.iter();
+            for cue in cues.filter(|cue| console_voice(cue.instrument.wave) == 1) {
+                let loudness = [cue.gain, cue.instrument.sustain, cue.instrument.level];
+                assert_eq!(loudness, [1.0, 1.0, CONSOLE.triangle.level], "{cue:?}");
             }
         }
     }

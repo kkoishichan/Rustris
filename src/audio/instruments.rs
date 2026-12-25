@@ -60,6 +60,153 @@ pub static CHIP_HAT: Instrument = Instrument {
     ..CHIP_SNARE
 };
 
+/// The four voices of a console as they really were, for the mode Classic: two pulses, one voice that
+/// goes up and down in steps and always has the same loudness, and noise. Their notes end exactly when
+/// they should, so that the next one can begin on the same voice.
+pub struct Console {
+    /// Pulses of an eighth, a quarter and half a cycle. The shorter they are, the sharper they sound.
+    pub thin: Instrument,
+    pub narrow: Instrument,
+    pub square: Instrument,
+    /// One that sounds as if it was plucked, and one that slides up to its notes like somebody who
+    /// calls.
+    pub frost: Instrument,
+    pub call: Instrument,
+    pub triangle: Instrument,
+    /// The same voice, which strikes a drum on its way to the note, or which sings.
+    pub drum: Instrument,
+    pub flute: Instrument,
+    /// Steps in the snow, a rattle, a stroke on a drum, and the wind.
+    pub snow: Instrument,
+    pub tick: Instrument,
+    pub clap: Instrument,
+    pub wind: Instrument,
+    /// How far apart all of them are.
+    pub width: f32,
+}
+
+pub static CONSOLE: Console = {
+    const PULSE: Instrument = Instrument {
+        wave: Wave::Pulse(0.25),
+        decay: 0.5,
+        sustain: 0.6,
+        release: 0.003,
+        vibrato: 0.12,
+        level: 0.133,
+        ..PLAIN
+    };
+    const TRIANGLE: Instrument = Instrument {
+        wave: Wave::Steps,
+        release: 0.005,
+        level: 0.182,
+        ..PLAIN
+    };
+    const NOISE: Instrument = Instrument {
+        wave: Wave::Gravel,
+        sustain: 0.05,
+        release: 0.003,
+        ..PLAIN
+    };
+    Console {
+        thin: Instrument {
+            wave: Wave::Pulse(0.125),
+            level: 0.135,
+            ..PULSE
+        },
+        narrow: PULSE,
+        square: Instrument {
+            wave: Wave::Pulse(0.5),
+            level: 0.104,
+            ..PULSE
+        },
+        frost: Instrument {
+            wave: Wave::Pulse(0.125),
+            decay: 0.25,
+            sustain: 0.2,
+            vibrato: 0.0,
+            level: 0.208,
+            ..PULSE
+        },
+        call: Instrument {
+            fall: (-1.0, 0.045),
+            ..PULSE
+        },
+        triangle: TRIANGLE,
+        drum: Instrument {
+            fall: (17.0, 0.03),
+            ..TRIANGLE
+        },
+        // Without a filter, its steps would whistle this far up.
+        flute: Instrument {
+            filter: Filter::Below(4000.0),
+            attack: 0.012,
+            fall: (-1.0, 0.06),
+            vibrato: 0.18,
+            ..TRIANGLE
+        },
+        snow: Instrument {
+            filter: Filter::Around(1500.0),
+            attack: 0.008,
+            decay: 0.08,
+            level: 0.22,
+            ..NOISE
+        },
+        tick: Instrument {
+            filter: Filter::Above(6000.0),
+            decay: 0.03,
+            level: 0.15,
+            ..NOISE
+        },
+        clap: Instrument {
+            filter: Filter::Above(700.0),
+            decay: 0.1,
+            fall: (12.0, 0.04),
+            level: 0.16,
+            ..NOISE
+        },
+        wind: Instrument {
+            filter: Filter::Around(700.0),
+            sweep: (1.2, 1.5),
+            attack: 0.6,
+            decay: 0.5,
+            level: 0.1,
+            ..NOISE
+        },
+        width: 1.0,
+    }
+};
+
+/// The same out in the snow. The cold swallows the sharp edge of every note after a moment, and the
+/// walls of the houses answer.
+pub static CONSOLE_OUTSIDE: Console = {
+    const fn outside(player: Instrument, below: f32, room: f32) -> Instrument {
+        Instrument {
+            filter: Filter::Below(below),
+            sweep: (1.2, 0.2),
+            room,
+            ..player
+        }
+    }
+    const fn far(player: Instrument, room: f32) -> Instrument {
+        Instrument { room, ..player }
+    }
+    Console {
+        thin: outside(CONSOLE.thin, 2800.0, 0.28),
+        narrow: outside(CONSOLE.narrow, 2800.0, 0.28),
+        square: outside(CONSOLE.square, 2800.0, 0.28),
+        frost: outside(CONSOLE.frost, 3400.0, 0.4),
+        call: outside(CONSOLE.call, 2800.0, 0.4),
+        triangle: outside(CONSOLE.triangle, 1600.0, 0.08),
+        drum: outside(CONSOLE.drum, 1600.0, 0.08),
+        flute: outside(CONSOLE.flute, 2600.0, 0.25),
+        snow: far(CONSOLE.snow, 0.15),
+        tick: far(CONSOLE.tick, 0.1),
+        clap: far(CONSOLE.clap, 0.25),
+        wind: far(CONSOLE.wind, 0.4),
+        width: 1.5,
+    }
+};
+
 // Strings, bells and drums.
 
 pub static BALALAIKA: Instrument = Instrument {
@@ -76,10 +223,11 @@ pub static HARP: Instrument = Instrument {
     room: 0.4,
     ..PLAIN
 };
-/// Its strings are damped at the end of a note, and it does not fill the room.
-pub static LUTE: Instrument = Instrument {
-    release: 0.1,
-    room: 0.25,
+/// The same at the other end of the room: dull, and more echo than string.
+pub static FAR_HARP: Instrument = Instrument {
+    wave: Wave::String(0.12, 3.2),
+    level: 0.14,
+    room: 1.6,
     ..HARP
 };
 pub static PIZZICATO: Instrument = Instrument {
@@ -149,6 +297,17 @@ pub static NEON: Instrument = Instrument {
     spread: 0.13,
     level: 0.26,
     room: 0.25,
+    ..PLAIN
+};
+/// Pipes, which are as loud at the end of a note as at the beginning.
+pub static ORGAN: Instrument = Instrument {
+    wave: Wave::Pulse(0.5),
+    filter: Filter::Below(1000.0),
+    attack: 0.04,
+    release: 0.22,
+    spread: 0.07,
+    level: 0.072,
+    room: 0.6,
     ..PLAIN
 };
 pub static CELESTA: Instrument = Instrument {

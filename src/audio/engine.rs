@@ -191,7 +191,7 @@ impl Playback {
         loop {
             while let Some(cue) = self.score.cues.get(self.next).filter(|cue| cue.at < end) {
                 self.next += 1;
-                if cue.from > self.tension {
+                if !(cue.from..cue.until).contains(&self.tension) {
                     continue;
                 }
                 *seed = seed.wrapping_add(1);
@@ -202,6 +202,7 @@ impl Playback {
                     length: cue.length / beats_per_second,
                     gain: cue.gain,
                     pan: cue.pan,
+                    jumps: cue.jumps,
                 };
                 self.voices.push(Voice::new(note, *seed, rate));
             }
@@ -414,10 +415,12 @@ mod tests {
             at,
             length: 0.2,
             from,
+            until: f32::INFINITY,
             instrument: &TONE,
             pitch,
             gain: 0.5,
             pan: 0.0,
+            jumps: [0.0; 4],
         };
         Score {
             cues: vec![cue(0.0, 0.0), cue(2.0, 0.5)],
@@ -490,6 +493,19 @@ mod tests {
         assert_eq!(count_notes(1.4), 0);
         // From now on there are two notes in a bar, and at least 150 beats in a minute.
         assert!(count_notes(4.0) >= 5);
+    }
+
+    #[test]
+    fn players_give_way_to_others_at_the_beginning_of_a_bar() {
+        let (mut engine, remote) = Engine::new(RATE);
+        let mut song = song(69.0);
+        song.tempo = [120.0; 2];
+        song.cues[0].until = 0.5;
+        remote.music(start(song, false));
+        assert_eq!(picture(&listen(&mut engine, 0.5)), "#...");
+        remote.music(mood(0.5));
+        let expected = "....................#.......";
+        assert_eq!(picture(&listen(&mut engine, 3.5)), expected);
     }
 
     #[test]

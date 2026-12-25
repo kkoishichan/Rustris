@@ -25,6 +25,10 @@ const CROSSING: f32 = 0.3;
 const DAMPING: f32 = 1.2;
 /// Seconds until a note is silent that has to make way.
 const STOP_TIME: f32 = 0.02;
+/// How many times a second a note can jump. Consoles do so once for every picture on the screen.
+const JUMP_RATE: f32 = 60.0;
+/// How many times in every cycle gravel goes somewhere else.
+const GRAINS: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Wave {
@@ -39,6 +43,8 @@ pub enum Wave {
     /// A string that is plucked once: how bright it sounds, and for how many seconds.
     String(f32, f32),
     Noise,
+    /// Noise as consoles make it: up or down at random. The lower the note, the rougher it is.
+    Gravel,
 }
 
 /// Which frequencies are left of a wave.
@@ -105,6 +111,8 @@ pub struct Note {
     pub gain: f32,
     /// From -1 on the left to 1 on the right.
     pub pan: f32,
+    /// The intervals between which it keeps jumping. This is so fast that they sound like a chord.
+    pub jumps: [f32; 4],
 }
 
 fn frequency(pitch: f32) -> f32 {
@@ -166,7 +174,8 @@ impl Noise {
 /// Something that goes round and round.
 #[derive(Clone, Copy, Default)]
 struct Oscillator {
-    /// How much of the round is over, from 0 to 1. Bells have another wave that pushes them.
+    /// How much of the round is over, from 0 to 1. Bells have another wave that pushes them. With
+    /// gravel, that is where it is right now.
     phase: f32,
     pusher: f32,
 }
@@ -208,6 +217,17 @@ impl Oscillator {
                 self.pusher = pusher;
             }
             Wave::Noise => self.go(output, step, |_| noise.next()),
+            Wave::Gravel => {
+                let step = (GRAINS * step).min(1.0);
+                let mut grain = self.pusher;
+                self.go(output, step, |phase| {
+                    if phase < step {
+                        grain = noise.next().signum();
+                    }
+                    grain
+                });
+                self.pusher = grain;
+            }
             Wave::String(..) => {}
         }
     }
@@ -439,7 +459,8 @@ impl Voice {
         let trembling = instrument.vibrato
             * ((age - VIBRATO_DELAY) * 4.0).clamp(0.0, 1.0)
             * (2.0 * PI * VIBRATO_RATE * age).sin();
-        let pitch = self.note.pitch + fading(instrument.fall) + trembling;
+        let jump = self.note.jumps[(age * JUMP_RATE) as usize % self.note.jumps.len()];
+        let pitch = self.note.pitch + jump + fading(instrument.fall) + trembling;
         let push = (-BELL_DECAY * age).exp();
         let shape = instrument.filter.shape(fading(instrument.sweep), rate);
 
@@ -604,6 +625,7 @@ mod tests {
             length: 0.5,
             gain: 1.0,
             pan: 0.0,
+            jumps: [0.0; 4],
         }
     }
 
@@ -623,7 +645,16 @@ mod tests {
     fn every_instrument_is_in_tune() {
         static SINE: Instrument = Instrument::PLAIN;
         for instrument in [
-            &SINE, &CHIP_LEAD, &CHIP_BASS, &BALALAIKA, &HARP, &PIZZICATO, &CELESTA, &DEEP,
+            &SINE,
+            &CHIP_LEAD,
+            &CHIP_BASS,
+            &CONSOLE.thin,
+            &CONSOLE.triangle,
+            &BALALAIKA,
+            &HARP,
+            &PIZZICATO,
+            &CELESTA,
+            &DEEP,
         ] {
             for pitch in [45.0, 69.0, 81.0] {
                 let samples = play(note(instrument, pitch));
@@ -638,11 +669,23 @@ mod tests {
 
     #[test]
     fn every_note_ends() {
-        for instrument in [&FIDDLE, &HARP, &KICK, &SURF, &CHIP_LEAD] {
+        for instrument in [&FIDDLE, &HARP, &KICK, &SURF, &CHIP_LEAD, &CONSOLE.wind] {
             let samples = play(note(instrument, 60.0));
             assert!(samples.len() < 10 * RATE as usize, "{instrument:?}");
             assert!(samples.iter().all(|sample| sample.abs() <= 1.0));
             assert!(samples.last().unwrap().abs() < 0.001, "{instrument:?}");
+        }
+    }
+
+    #[test]
+    fn a_note_that_jumps_sounds_like_a_chord() {
+        let samples = play(Note {
+            jumps: [0.0, 4.0, 7.0, 12.0],
+            ..note(&CONSOLE.triangle, 57.0)
+        });
+        let share = |interval: f32| part(&samples, frequency(57.0 + interval));
+        for interval in [0.0, 4.0, 7.0, 12.0] {
+            assert!(share(interval) > 2.0 * share(9.5), "{interval}");
         }
     }
 

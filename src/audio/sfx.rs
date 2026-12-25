@@ -81,6 +81,7 @@ impl Sheet<'_> {
             length,
             gain,
             pan,
+            jumps: [0.0; 4],
         });
     }
 
