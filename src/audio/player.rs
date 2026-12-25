@@ -1,8 +1,9 @@
+use std::sync::{Mutex, Weak};
 use std::time::Instant;
 
 use super::Sfx;
 use super::band::Band;
-use super::engine::{Effects, Mood, Music, Remote};
+use super::engine::{Effects, Engine, Mood, Music, Remote};
 use super::output;
 use super::score::Score;
 use crate::game::{Game, GameMode, Progress};
@@ -27,7 +28,9 @@ pub enum Channel {
 
 /// Background music and sound effects. Without a sound device nothing in here does anything.
 pub struct Audio {
-    device: Option<Remote>,
+    remote: Remote,
+    /// It goes away if there is no device.
+    engine: Weak<Mutex<Engine>>,
     band: Band,
     /// The mode whose song is playing or on pause.
     song: Option<GameMode>,
@@ -63,17 +66,20 @@ impl Mood {
 
 impl Audio {
     pub fn new(band: Band) -> Self {
-        Self::with_device(output::open(), band)
+        let (remote, engine) = output::open();
+        Self::with_device(remote, engine, band)
     }
 
     #[cfg(test)]
     pub fn without_device() -> Self {
-        Self::with_device(None, Band::default())
+        let (_, remote) = Engine::new(44_100);
+        Self::with_device(remote, Weak::new(), Band::default())
     }
 
-    fn with_device(device: Option<Remote>, band: Band) -> Self {
+    fn with_device(remote: Remote, engine: Weak<Mutex<Engine>>, band: Band) -> Self {
         Self {
-            device,
+            remote,
+            engine,
             band,
             song: None,
             mood: Mood::default(),
@@ -84,20 +90,10 @@ impl Audio {
         }
     }
 
-    fn change_music(&self, order: Music) {
-        if let Some(device) = &self.device {
-            device.music(order);
-        }
-    }
-
-    fn change_effects(&self, order: Effects) {
-        if let Some(device) = &self.device {
-            device.effects(order);
-        }
-    }
-
+    /// Whether there is one, as far as anybody knows. The sound system may take its time to say that
+    /// there is none.
     pub fn has_device(&self) -> bool {
-        self.device.is_some()
+        self.engine.strong_count() > 0
     }
 
     /// Whether the player wants to hear a channel, with or without a device.
@@ -116,7 +112,7 @@ impl Audio {
         match channel {
             Channel::Bgm => {
                 self.bgm_on = on;
-                self.change_music(Music::Pause(self.is_paused()));
+                self.remote.music(Music::Pause(self.is_paused()));
             }
             Channel::Sfx => {
                 self.sfx_on = on;
@@ -146,7 +142,7 @@ impl Audio {
         if self.mood.is_far {
             self.begin(mode);
         } else {
-            self.change_music(Music::Replace(Score::of(mode, band)));
+            self.remote.music(Music::Replace(Score::of(mode, band)));
         }
     }
 
@@ -159,7 +155,7 @@ impl Audio {
     pub fn set_focus(&mut self, has_focus: bool) {
         if self.has_focus != has_focus {
             self.has_focus = has_focus;
-            self.change_music(Music::Pause(self.is_paused()));
+            self.remote.music(Music::Pause(self.is_paused()));
         }
     }
 
@@ -186,9 +182,9 @@ impl Audio {
         self.song = Some(mode);
         self.bgm_paused = false;
         if self.mood.is_far && self.band == Band::Chips {
-            self.change_music(Music::Stop);
+            self.remote.music(Music::Stop);
         } else {
-            self.change_music(Music::Start {
+            self.remote.music(Music::Start {
                 score: Score::of(mode, self.band),
                 is_paused: self.is_paused(),
             });
@@ -198,7 +194,7 @@ impl Audio {
     fn set_mood(&mut self, mood: Mood) {
         if self.mood != mood {
             self.mood = mood;
-            self.change_music(Music::Mood(mood));
+            self.remote.music(Music::Mood(mood));
         }
     }
 
@@ -209,17 +205,17 @@ impl Audio {
 
     pub fn pause_bgm(&mut self) {
         self.bgm_paused = true;
-        self.change_music(Music::Pause(self.is_paused()));
+        self.remote.music(Music::Pause(self.is_paused()));
     }
 
     pub fn resume_bgm(&mut self) {
         self.bgm_paused = false;
-        self.change_music(Music::Pause(self.is_paused()));
+        self.remote.music(Music::Pause(self.is_paused()));
     }
 
     pub fn stop_bgm(&mut self) {
         self.song = None;
-        self.change_music(Music::Stop);
+        self.remote.music(Music::Stop);
     }
 
     pub fn play(&mut self, sfx: Sfx) {
@@ -230,21 +226,21 @@ impl Audio {
     pub fn play_all(&mut self, sfx: &[Sfx]) {
         if self.sfx_on && !sfx.is_empty() {
             let order = Effects::Play(sfx.to_vec(), self.band, Instant::now());
-            self.change_effects(order);
+            self.remote.effects(order);
         }
     }
 
     /// Cuts off all effects, such as the last notes of a game when the next one begins.
     pub fn hush(&mut self) {
-        self.change_effects(Effects::Hush);
+        self.remote.effects(Effects::Hush);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
-    use super::super::engine::Engine;
     use super::*;
     use crate::game::{Action, Settings};
 
@@ -259,14 +255,17 @@ mod tests {
 
     /// What a sound device would get to play: whether there is something to hear after so many seconds.
     fn listen(band: Band) -> (Audio, impl FnMut(f32) -> bool) {
-        let (mut engine, remote) = Engine::new(RATE);
+        let (engine, remote) = Engine::new(RATE);
+        let engine = Arc::new(Mutex::new(engine));
+        let audio = Audio::with_device(remote, Arc::downgrade(&engine), band);
         let hear = move |seconds: f32| {
+            let mut engine = engine.lock().unwrap();
             for _ in 0..(seconds * RATE as f32) as u32 {
                 engine.next();
             }
             (0..RATE).any(|_| engine.next().iter().any(|sample| sample.abs() > 0.001))
         };
-        (Audio::with_device(Some(remote), band), hear)
+        (audio, hear)
     }
 
     #[test]
@@ -333,7 +332,10 @@ mod tests {
 
     #[test]
     fn without_a_device_everything_is_off() {
-        let mut audio = Audio::without_device();
+        let (mut audio, hear) = listen(Band::Night);
+        assert!(audio.is_on(Channel::Bgm));
+        // It may take a while until it is known that there is none, and then the engine goes away.
+        drop(hear);
         audio.start_bgm(&game(GameMode::Marathon));
         audio.play(Sfx::Move);
         for channel in [Channel::Bgm, Channel::Sfx] {
