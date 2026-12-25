@@ -13,7 +13,7 @@ mod stderr;
 
 use std::env;
 use std::fmt;
-use std::io::{self, Write as _};
+use std::io::{self, IsTerminal as _, Write as _};
 use std::mem;
 use std::panic;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -78,6 +78,8 @@ pub fn is_quit(error: &io::Error) -> bool {
 
 pub struct Terminal {
     events: Events,
+    /// Whether the keys come from stdin. If that is something else, crossterm opens the terminal itself.
+    reads_stdin: bool,
     /// Columns and rows of the window.
     size: (usize, usize),
     size_checked: Instant,
@@ -130,6 +132,7 @@ impl Terminal {
         }
         let mut terminal = Self {
             events: Events::start(),
+            reads_stdin: io::stdin().is_terminal(),
             size: USUAL_SIZE,
             size_checked: Instant::now(),
             shown: Frame::default(),
@@ -229,6 +232,11 @@ impl Terminal {
             }
             if event.is_some() || next_check <= left {
                 self.update_size();
+                // If the terminal does not control the game, as after `su -c`, no signal comes when it goes
+                // away. crossterm would try to read from it for ever, without a break.
+                if self.reads_stdin && !io::stdin().is_terminal() {
+                    return Err(io::Error::other(Quit));
+                }
             }
             if event.is_some() || self.stale || left <= next_check {
                 return Ok(event);
