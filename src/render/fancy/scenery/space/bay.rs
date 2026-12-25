@@ -326,10 +326,10 @@ mod tests {
             let river = River::new(size, horizon, &hole, landscape.space.ford);
             let light: HashSet<_> = river.ribbon().flat_map(|it| it.pixels()).collect();
             let end = light.iter().map(|(x, _)| *x).max().unwrap();
-            let (picture, sky) = (landscape.at_rest(size).picture, sky(&landscape, size, &[]));
+            let (picture, sky) = (landscape.at_rest(size).picture, sky(&landscape, size));
             let places = (0..horizon).flat_map(|y| (0..size.0).map(move |x| (x, y)));
             let land = places.filter(|&(x, y)| {
-                let is_sky = picture.color_at(x, y) == Some(sky[(y * size.0 + x) as usize]);
+                let is_sky = picture.color_at(x, y) == sky.color_at(x, y);
                 !is_sky && !light.contains(&(x, y)) && hole::part_at(&hole, (x, y)).is_none()
             });
             let columns: Vec<i32> = land.map(|(x, _)| x).collect();

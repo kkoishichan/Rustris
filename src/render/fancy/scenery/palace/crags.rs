@@ -204,7 +204,6 @@ impl View {
 #[cfg(test)]
 mod tests {
     use crate::render::fancy::duel;
-    use crate::render::fancy::scenery::Lands;
     use crate::render::pages::duel::Room;
 
     #[test]
@@ -218,8 +217,9 @@ mod tests {
             (251, 150),
         ];
         for size in sizes {
-            let mut lands = Lands::default();
-            duel::palace(1, size).paint(size, 0, &[], &mut lands);
+            let mut scene = None;
+            duel::palace(1, size).paint(size, 0, &[], &mut scene);
+            let lands = scene.unwrap().view.lands;
             let room = Room::new(size);
             let boards = room.boards.map(|left| left..left + room.board_width());
             let has_land = |rows: std::ops::Range<i32>| {

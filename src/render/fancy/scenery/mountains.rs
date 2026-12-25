@@ -7,7 +7,7 @@ use super::clouds::{Cloud, depth_in_mist};
 use super::plants::Wood;
 use super::terrain::{Spot, Terrain};
 use super::water::Water;
-use super::{Place, Star, View, haze, opposite};
+use super::{Motion, Place, View, haze, opposite};
 use crate::render::noise::{cloud, hill};
 
 const CLOUDS: [Cloud; 4] = [
@@ -36,9 +36,15 @@ const WOODS: [Wood; 2] = [
     },
 ];
 
+const LAKE: Water = Water {
+    dark: [0.42, 0.86],
+    rough: [0.7, 2.9],
+    glitter: 0.9,
+};
+
 impl View {
-    /// Returns the lights of the cabin.
-    pub(super) fn mountains(&mut self, words: &[Place], drift: i32) -> Vec<Star> {
+    /// Its lights are the ones of the cabin.
+    pub(super) fn mountains(&mut self, words: &[Place], drift: i32) -> Motion {
         self.clouds(&CLOUDS, drift);
         // The highest one is opposite the sun, which goes down in a valley.
         let summit = opposite(&self.sun, self.width);
@@ -70,18 +76,19 @@ impl View {
             self.wood(wood);
         }
         let cabin = summit - (3.0 * self.unit) as i32;
-        let mut lights = self.cabin(cabin, words);
-        self.water(&Water {
-            dark: [0.42, 0.86],
-            rough: [0.7, 2.9],
-            glitter: 0.9,
-        });
-        let lamp = self.jetty(cabin - (5.0 * self.unit) as i32, words);
-        self.lamplight(&lights, 0.55);
-        self.lamplight(&[lamp], 1.0);
-        self.reeds((2.0 * self.unit) as i32, [15.0, 17.0]);
-        lights.push(lamp);
-        lights
+        let (windows, chimney) = self.cabin(cabin, words);
+        self.still_water(&LAKE);
+        let words = words.to_vec();
+        Box::new(move |view| {
+            let smoke = view.smoke_above(chimney);
+            view.reflect(&LAKE, &view.picture.clone(), smoke);
+            view.waves(&LAKE);
+            let lamp = view.jetty(cabin - (5.0 * view.unit) as i32, &words);
+            view.lamplight(&windows, 0.55);
+            view.lamplight(&[lamp], 1.0);
+            view.reeds((2.0 * view.unit) as i32, [15.0, 17.0]);
+            [&*windows, &[lamp]].concat()
+        })
     }
 
     /// So far away that only their outline is left.

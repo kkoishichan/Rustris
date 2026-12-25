@@ -22,12 +22,9 @@ impl Rgb {
 
     /// With light of another colour on top of it.
     pub fn lit(self, light: Self) -> Self {
-        let mut sum = self.0;
-        for (channel, light) in sum.iter_mut().zip(light.0) {
-            let dark = u32::from(255 - *channel) * u32::from(255 - light);
-            *channel = 255 - ((dark + 127) / 255) as u8;
-        }
-        Self(sum)
+        let mut sum = [self.0];
+        light_row(&mut sum, &[light.0]);
+        Self(sum[0])
     }
 
     /// How bright it looks, from 0 to 1.
@@ -64,6 +61,15 @@ pub fn mix_rows(row: &mut [[u8; 3]], other: &[[u8; 3]], part: f32) {
         let (start, end) = (f32::from(*from), f32::from(*to));
         // `round` would be a call of a function on most computers, for every channel of every pixel.
         *from = (start + (end - start) * part + 0.5) as u8;
+    }
+}
+
+/// Adds light to every colour of a row in the same way.
+pub fn light_row(row: &mut [[u8; 3]], light: &[[u8; 3]]) {
+    let channels = row.as_flattened_mut().iter_mut();
+    for (channel, light) in channels.zip(light.as_flattened()) {
+        let dark = u32::from(255 - *channel) * u32::from(255 - light);
+        *channel = 255 - ((dark + 127) / 255) as u8;
     }
 }
 

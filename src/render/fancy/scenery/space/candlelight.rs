@@ -16,10 +16,10 @@ const RISE: f32 = 0.0015;
 /// Right behind something to read, no light is as strong as this.
 const CALM: f32 = 0.42;
 
-impl Fleet<'_> {
+impl Fleet {
     /// The light that leaves the water and rises to the disc, and its image.
     fn rise(&self, light: &mut Layer, tick: i32, clear: &Layer) {
-        let river = self.river;
+        let river = &self.river;
         let [first, most] = LIGHTS;
         let lights = first + (most - first) * (self.lines as f32 / BRIGHT).min(1.0);
         for i in 0..(lights * river.length()) as usize {

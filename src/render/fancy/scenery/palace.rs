@@ -11,7 +11,7 @@ use super::clouds::Cloud;
 use super::light::WARM;
 use super::stars::PALACE_CALM;
 use super::water::Water;
-use super::{Landscape, Star, Sun, View, WINDOW_LIGHTS};
+use super::{Landscape, Motion, Star, Sun, View, WINDOW_LIGHTS};
 use causeway::EMBER;
 
 /// Its windows in the order in which they are lit: how far each one is away from the middle and from
@@ -43,6 +43,11 @@ const WINDOWS: [[f32; 2]; 21] = [
 /// Openings in the steepest roofs. Nobody lives there, so they are always dark.
 const DORMERS: [[f32; 2]; 3] = [[-0.2, 0.355], [0.0, 0.47], [0.2, 0.355]];
 
+const LAKE: Water = Water {
+    dark: [0.38, 0.78],
+    rough: [0.7, 2.1],
+    glitter: 0.1,
+};
 /// How much of the light of a window can be seen behind the glass between the boards and close to
 /// words.
 const INSIDE: f32 = 0.85;
@@ -58,8 +63,8 @@ fn panes(window: &Star) -> impl Iterator<Item = Star> + use<> {
 }
 
 impl View {
-    /// Returns its lights: windows, and torches.
-    pub(super) fn palace(&mut self, landscape: &Landscape, drift: i32) -> Vec<Star> {
+    /// Its lights are windows and torches.
+    pub(super) fn palace(&mut self, landscape: &Landscape, drift: i32) -> Motion {
         if !landscape.is_eclipsed {
             self.seas();
         }
@@ -68,31 +73,24 @@ impl View {
         self.mist(63, 5.0, 0.55);
         self.mist(71, 3.5, 0.5);
         let mut torches = Vec::from_iter(self.spurs());
-        self.moonlit_lake();
-        torches.extend(self.mason().stronghold());
-        self.gleam(&torches, EMBER, 1.0);
-        let windows = self.lit_windows(landscape);
-        if !self.is_between_boards() {
-            self.gleam(&windows, WARM, 0.75);
-        }
-        self.dark_windows();
-        self.light_inside(&windows);
-        torches.extend(windows.iter().flat_map(panes));
-        torches
-    }
-
-    /// The palace casts its shadow on it, but is not there itself yet.
-    fn moonlit_lake(&mut self) {
         let sky = self.picture.clone();
         self.mason().for_water().stronghold();
-        self.water(&Water {
-            dark: [0.38, 0.78],
-            rough: [0.7, 2.1],
-            glitter: 0.1,
-        });
-        self.moonlight(&sky);
-        let horizon = self.horizon;
-        self.picture.keep(&sky, |_, y| y < horizon);
+        let image = std::mem::replace(&mut self.picture, sky.clone());
+        self.reflect(&LAKE, &image, 0..self.width);
+        torches.extend(self.mason().stronghold());
+        let windows = self.lit_windows(landscape);
+        Box::new(move |view| {
+            view.waves(&LAKE);
+            view.moonlight(&sky, &image);
+            view.gleam(&torches, EMBER, 1.0);
+            if !view.is_between_boards() {
+                view.gleam(&windows, WARM, 0.75);
+            }
+            view.dark_windows();
+            view.light_inside(&windows);
+            let panes = windows.iter().flat_map(panes);
+            torches.iter().copied().chain(panes).collect()
+        })
     }
 
     /// Then, the palace is in the middle between the boards. As every light stands for a bot that has

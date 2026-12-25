@@ -16,11 +16,9 @@ use super::clouds::Cloud;
 use super::layer::Layer;
 use super::light::{WARM, warmth};
 use super::water::Water;
-use super::{Landscape, Place, Star, View};
+use super::{Landscape, Motion, Place, View};
 use crate::render::pages::duel::Room;
 use bridge::Bridge;
-use houses::Block;
-use roofs::Mast;
 
 /// One more begins beside the title of the main page.
 const CLOUDS: [Cloud; 3] = [
@@ -29,16 +27,25 @@ const CLOUDS: [Cloud; 3] = [
     Cloud::new(174, [0.06, 0.12], [22.0, 3.0]),
 ];
 
+const RIVER: Water = Water {
+    dark: [0.38, 0.84],
+    rough: [0.7, 2.7],
+    glitter: 0.8,
+};
+
 impl View {
-    /// `drift` is how far the clouds have come. Returns its lights.
-    pub(super) fn city(&mut self, landscape: &Landscape, drift: i32) -> Vec<Star> {
+    /// `drift` is how far the clouds have come.
+    pub(super) fn city(&mut self, landscape: &Landscape, drift: i32) -> Motion {
         let words = self.words_on(landscape);
         let near = Layer::around(&words, (self.width, self.height));
         let bridge = Bridge::new(self, landscape, &words, &near);
         self.clouds(&self.clouds_of_city(&bridge), drift);
         self.skylines(&bridge);
         let far = self.picture.clone();
-        let (halves, masts) = self.banks_and_river(&bridge, &far);
+        let (halves, masts) = self.halves(&bridge);
+        self.quay(bridge.banks());
+        let image = self.image_for_river(&bridge, &far);
+        self.reflect(&RIVER, &image, 0..self.width);
         let mut tips = self.masts(&masts);
         if !bridge.is_hidden {
             self.bridge(&bridge);
@@ -54,23 +61,28 @@ impl View {
         let halves = windows.iter().zip(landscape.windows);
         let front = &landscape.front;
         let lit = halves.flat_map(|(windows, count)| self.lit(windows, &posts, front, count));
-        let mut lights: Vec<_> = lit.collect();
-        let mut warm = Layer::new((self.width, self.height));
-        self.shimmer(&lights, &mut warm);
-        warm.fade(&near, 0.85);
-        lights.extend(self.street_lamps(&posts, &mut warm));
-        let ferry = self.place_of_ferry(&bridge, &words);
-        if let Some(place) = ferry {
-            self.image_of_ferry(place, &mut warm);
-        }
-        lights.extend(self.lamps_of_bridge(&bridge, &near, &mut warm));
-        self.light_up(&warm, WARM, warmth);
-        lights.extend(self.red_lamps(&tips, &near));
-        // It is in front of the light on the water.
-        if let Some(place) = ferry {
-            self.ferry(place);
-        }
-        lights
+        let lit: Vec<_> = lit.collect();
+        Box::new(move |view| {
+            view.waves(&RIVER);
+            view.foot_of_quay(bridge.banks());
+            let mut lights = lit.clone();
+            let mut warm = Layer::new((view.width, view.height));
+            view.shimmer(&lights, &mut warm);
+            warm.fade(&near, 0.85);
+            lights.extend(view.street_lamps(&posts, &mut warm));
+            let ferry = view.place_of_ferry(&bridge, &words);
+            if let Some(place) = ferry {
+                view.image_of_ferry(place, &mut warm);
+            }
+            lights.extend(view.lamps_of_bridge(&bridge, &near, &mut warm));
+            view.light_up(&warm, WARM, warmth);
+            lights.extend(view.red_lamps(&tips, &near));
+            // It is in front of the light on the water.
+            if let Some(place) = ferry {
+                view.ferry(place);
+            }
+            lights
+        })
     }
 
     /// The bright side of a cloud has the colour of letters, which would look like something else in
@@ -91,27 +103,16 @@ impl View {
         ]
     }
 
-    /// The houses, the quay and the water. Returns what is still missing there: whatever is too small
-    /// for the water, where it would only be noise. `far` is what there is behind the river.
-    fn banks_and_river(&mut self, bridge: &Bridge, far: &Picture) -> ([Vec<Block>; 2], Vec<Mast>) {
-        let houses = self.halves(bridge);
-        self.quay(bridge.banks());
-        // Only for the water.
+    /// What the river mirrors. Whatever is not there yet is too small for it, and would only be noise.
+    /// `far` is what there is behind the houses.
+    fn image_for_river(&mut self, bridge: &Bridge, far: &Picture) -> Picture {
         let above = self.picture.clone();
         self.redden_sun(far);
         if !bridge.is_hidden {
             self.image_of_bridge(bridge);
             self.gates(bridge);
         }
-        self.water(&Water {
-            dark: [0.38, 0.84],
-            rough: [0.7, 2.7],
-            glitter: 0.8,
-        });
-        let horizon = self.horizon;
-        self.picture.keep(&above, |_, y| y < horizon);
-        self.foot_of_quay(bridge.banks());
-        houses
+        std::mem::replace(&mut self.picture, above)
     }
 
     /// Water makes everything darker, so the image of a sun that is almost white would be grey. `far`

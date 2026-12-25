@@ -163,6 +163,15 @@ impl Picture {
         self.wipe(y / 2, columns);
     }
 
+    /// Moves a row of pixels so far to the left. The last ones go on where nothing comes after them.
+    pub fn shift(&mut self, y: i32, by: i32) {
+        let row = self.row(y).to_vec();
+        let last = self.width - 1;
+        self.change((0, y), (self.width, 1), |x, _, _| {
+            Rgb(row[(x + by).clamp(0, last) as usize])
+        });
+    }
+
     /// Puts tinted glass in front of a rectangle of pixels, through which nothing can be seen clearly.
     /// Only makes it anew if something has changed behind it.
     pub fn frost(
@@ -446,12 +455,16 @@ mod tests {
     fn whole_rows_are_cut_off_as_well() {
         let pixels = (0..8).map(|i| Rgb([i; 3])).collect();
         let mut picture = Picture::new(4, pixels);
+        // Where nothing comes after it, the last pixel goes on.
+        picture.shift(0, 1);
+        picture.shift(1, -2);
         let row = |picture: &Picture, y: i32| picture.row(y).iter().map(|pixel| pixel[0]).collect();
         let rows = |picture: &Picture| [0, 1].map(|y| -> Vec<u8> { row(picture, y) });
+        assert_eq!(rows(&picture), [[1, 2, 3, 3], [4, 4, 4, 5]]);
         for (x, y) in [(-1, 0), (3, 1), (0, 2), (-2, 1), (4, 0)] {
             picture.put((x, y), &[[9; 3]; 2]);
         }
-        assert_eq!(rows(&picture), [[9, 1, 2, 3], [4, 5, 6, 9]]);
+        assert_eq!(rows(&picture), [[9, 2, 3, 3], [4, 4, 4, 9]]);
     }
 
     /// So the terminal sees at once that nothing has to be sent for them.

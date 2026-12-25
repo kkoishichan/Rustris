@@ -3,10 +3,10 @@
 mod cathedral;
 mod rocket;
 
-use super::super::color::Rgb;
+use super::super::color::{Rgb, light_row, mix_rows};
 use super::super::look::{Look, northern_lights};
 use super::light::Light;
-use super::{Landscape, Place, Star, Sun, View, WINDOW_LIGHTS, opposite};
+use super::{Landscape, Motion, Place, Star, Sun, View, WINDOW_LIGHTS, opposite};
 use crate::render::noise::{cloud, noise, pick};
 use cathedral::STONE;
 pub use cathedral::Site;
@@ -42,8 +42,31 @@ impl Winter {
 }
 
 impl View {
-    /// Paints everything but the sky, and returns its lights.
-    pub(super) fn winter(&mut self, landscape: &Landscape) -> Vec<Star> {
+    /// Northern lights never rest, and there are some behind everything else.
+    pub(super) fn winter(&mut self, landscape: &Landscape) -> Motion {
+        let landscape = landscape.clone();
+        let snow = self.snow_on_ice(self.snow(landscape.level));
+        Box::new(move |view| {
+            let Winter {
+                lights, cathedral, ..
+            } = &landscape.winter;
+            // They come from behind the horizon beside the cathedral.
+            let start = cathedral.x - (1.64 * cathedral.height) as i32;
+            view.aurora(start, northern_lights(landscape.level), *lights);
+            view.look_behind_stars(landscape.stars);
+            view.disc(&landscape);
+            if !landscape.is_eclipsed {
+                view.seas();
+            }
+            let mut lights = view.far_bank_in_snow(&landscape);
+            view.ice(&snow);
+            lights.extend(view.lamps(cathedral));
+            lights
+        })
+    }
+
+    /// The other bank of the river, and everything behind it. Returns its lights.
+    fn far_bank_in_snow(&mut self, landscape: &Landscape) -> Vec<Star> {
         let Winter {
             cathedral: site,
             rocket,
@@ -61,8 +84,6 @@ impl View {
         lights.extend(self.houses(site, &light));
         lights.extend(self.cathedral(site, &light));
         self.firs_beside(site, &light);
-        self.ice(snow);
-        lights.extend(self.lamps(site));
         lights
     }
 
@@ -201,37 +222,48 @@ impl View {
         lamps
     }
 
-    /// Ice mirrors what is above it, but not as clearly as water. The wind has blown snow over it.
-    fn ice(&mut self, snow: Rgb) {
-        let Look { ink, night, .. } = self.look;
+    /// Ice mirrors what is above it, but not as clearly as water. `snow` is the light of what lies on it.
+    fn ice(&mut self, snow: &[Vec<[u8; 3]>]) {
+        let ink = vec![self.look.ink.0; self.width as usize];
         let rows = (self.height - self.horizon) as f32;
-        for y in self.horizon..self.height {
+        for (y, snow) in (self.horizon..).zip(snow) {
             let depth = (y - self.horizon) as f32;
             let part = depth / rows;
             // Rows run into each other, more and more the closer they are.
             let source = self.horizon as f32 - 1.0 - 1.25 * depth;
             let blur = (0.5 + 3.2 * part) * self.unit;
-            let sources = [-1.0, 1.0, -0.5, 0.5, 0.0].map(|shift| {
+            let [low, high, lower, upper, middle] = [-1.0, 1.0, -0.5, 0.5, 0.0].map(|shift| {
                 let row = (source + shift * blur).round() as i32;
-                row.clamp(0, self.horizon - 1)
+                self.picture.row(row.clamp(0, self.horizon - 1))
             });
+            let [mut image, mut near] = [low, lower].map(<[_]>::to_vec);
+            mix_rows(&mut image, high, 0.5);
+            mix_rows(&mut near, upper, 0.5);
+            mix_rows(&mut image, &near, 0.6);
+            mix_rows(&mut image, middle, 0.2);
+            mix_rows(&mut image, &ink, 0.4 + 0.45 * part);
+            light_row(&mut image, snow);
+            self.picture.put((0, y), &image);
+        }
+    }
+
+    /// The wind has blown snow over the ice. Returns the light of that for each row.
+    fn snow_on_ice(&self, snow: Rgb) -> Vec<Vec<[u8; 3]>> {
+        let rows = (self.height - self.horizon) as f32;
+        let row = |y: i32| {
+            let depth = (y - self.horizon) as f32;
             // How far away it is, and how much there is to see of the snow.
             let away = 26.0 * self.unit / (depth + 2.0);
-            let covered = 0.11 * (1.0 - 0.7 * part);
-            for x in 0..self.width {
-                let above = sources.map(|row| self.picture.color_at(x, row).unwrap_or(night));
-                let image = above[0].mix(above[1], 0.5);
-                let image = image
-                    .mix(above[2].mix(above[3], 0.5), 0.6)
-                    .mix(above[4], 0.2);
+            let covered = 0.11 * (1.0 - 0.7 * (depth / rows));
+            let light = |x: i32| {
                 let place = self.away(x) * away / 26.0;
                 let drift = 0.6 * cloud(51, [place / 9.0, 2.2 * away])
                     + 0.4 * cloud(52, [place / 3.4, 5.0 * away]);
                 let drift = (14.0 * (drift - 0.52)).clamp(0.0, 2.0).round() / 2.0;
-                let light = Rgb::BLACK.mix(snow, covered * drift);
-                let color = image.mix(ink, 0.4 + 0.45 * part).lit(light);
-                self.picture.dot(x, y, color);
-            }
-        }
+                Rgb::BLACK.mix(snow, covered * drift).0
+            };
+            (0..self.width).map(light).collect()
+        };
+        (self.horizon..self.height).map(row).collect()
     }
 }

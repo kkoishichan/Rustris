@@ -13,9 +13,9 @@ const BETWEEN: f32 = 0.4;
 const IN_THE_SHADOW: f32 = 0.05;
 
 impl View {
-    /// `sky` is what there is without the palace. Wherever something is in front of that, it casts its
-    /// shadow.
-    pub(super) fn moonlight(&mut self, sky: &Picture) {
+    /// `sky` is what there is without the palace, and `image` what the water mirrors. Wherever something
+    /// is in front of the sky, it casts its shadow.
+    pub(super) fn moonlight(&mut self, sky: &Picture, image: &Picture) {
         let Look { sun, glow, .. } = self.look;
         let rows = (self.height - self.horizon) as f32;
         for y in self.horizon + 1..self.height {
@@ -31,7 +31,7 @@ impl View {
                 let here = waves.iter().filter(|(columns, _)| columns.contains(&x));
                 let bright = here.fold(BETWEEN, |most, (_, bright)| most.max(*bright));
                 let near = hill((x - self.sun.x) as f32, wide);
-                let is_shadow = sky.color_at(x, source) != self.picture.color_at(x, source);
+                let is_shadow = sky.color_at(x, source) != image.color_at(x, source);
                 let rest = if is_shadow { IN_THE_SHADOW } else { 1.0 };
                 self.picture
                     .blend(x, y, color, strength * near * bright * rest);

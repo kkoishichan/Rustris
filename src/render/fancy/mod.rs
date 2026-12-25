@@ -19,6 +19,7 @@ mod solo;
 mod tests;
 mod title;
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use super::{DuelState, Screen, SoloState, pages};
@@ -28,7 +29,7 @@ use brush::Brush;
 use motion::{Clock, Phase};
 use outline::Outline;
 use picture::{Glass, Shown};
-use scenery::{FLIGHT_STEPS, Lands, Landscape, Painting, Ring};
+use scenery::{FLIGHT_STEPS, Landscape, Painting, Ring, Scene};
 use solo::Standing;
 
 /// Columns and rows of the smallest window that has enough room.
@@ -238,14 +239,13 @@ struct Backdrop {
     landscape: Phase<Landscape>,
     /// Where the sun goes, and where it was when it started.
     sun: Phase<i32>,
-    /// The last picture and what it was made from. Copying it takes much less time than painting it
-    /// again, and while somebody plays, it hardly ever changes.
-    painted: Option<(View, Painting)>,
+    /// The last picture and what it was made from. While somebody plays, it hardly ever changes.
+    painted: Option<(View, Rc<Painting>)>,
     /// The same for the landscape before it, at a step of its clouds and waves.
     old: Option<(i32, Painting)>,
-    /// The land of both.
-    lands: Lands,
-    old_lands: Lands,
+    /// What stands still in both.
+    scene: Option<Scene>,
+    old_scene: Option<Scene>,
 }
 
 /// Everything that a picture of a landscape depends on: the landscape, a step of the clouds and waves,
@@ -262,8 +262,8 @@ impl Backdrop {
             sun,
             painted: None,
             old: None,
-            lands: Lands::default(),
-            old_lands: Lands::default(),
+            scene: None,
+            old_scene: None,
         }
     }
 
@@ -296,7 +296,7 @@ impl Backdrop {
             self.sun = Phase::new(next.sun.y, clock.now);
             self.landscape.change(next, clock.now);
             self.old = None;
-            self.old_lands = std::mem::take(&mut self.lands);
+            self.old_scene = self.scene.take();
         } else {
             if next.sun.y != self.sun.current {
                 let from = self.sun_at(clock);
@@ -307,16 +307,16 @@ impl Backdrop {
         }
     }
 
-    fn paint(&mut self, rings: Vec<Ring>, clock: &mut Clock) -> Painting {
+    fn paint(&mut self, rings: Vec<Ring>, clock: &mut Clock) -> Rc<Painting> {
         let mut landscape = self.landscape.current.clone();
         landscape.sun.y = self.sun_at(clock);
         let tick = clock.drift();
         let view = (landscape, tick, rings);
         let mut painting = match self.painted.take() {
             Some((last, painting)) if last == view => painting,
-            _ => view.0.paint(self.size, tick, &view.2, &mut self.lands),
+            _ => Rc::new(view.0.paint(self.size, tick, &view.2, &mut self.scene)),
         };
-        self.painted = Some((view, painting.clone()));
+        self.painted = Some((view, Rc::clone(&painting)));
         let wave = self.landscape.before.as_ref().zip(self.wave_step(clock));
         if let Some((before, step)) = wave {
             let (width, height) = self.size;
@@ -325,9 +325,9 @@ impl Backdrop {
             let is_old = |x, y| before.sun.distance(x, y) >= radius;
             let old = match self.old.take() {
                 Some((last, old)) if last == tick => old,
-                _ => before.paint(self.size, tick, &[], &mut self.old_lands),
+                _ => before.paint(self.size, tick, &[], &mut self.old_scene),
             };
-            painting.keep(old.clone(), is_old);
+            Rc::make_mut(&mut painting).keep(&old, is_old);
             self.old = Some((tick, old));
         } else {
             self.old = None;

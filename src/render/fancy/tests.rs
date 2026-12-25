@@ -795,10 +795,9 @@ fn every_game_has_the_same_sky() {
             for (screen, now) in screens {
                 style.draw(&mut Frame::new(size), screen, now);
             }
-            let ((landscape, ..), Painting { picture, .. }) =
-                style.backdrop.unwrap().painted.unwrap();
+            let ((landscape, ..), painting) = style.backdrop.unwrap().painted.unwrap();
             let sky = ((0, 0), (size.0 as i32, landscape.horizon));
-            picture.colors_in(sky).collect::<Vec<_>>()
+            painting.picture.colors_in(sky).collect::<Vec<_>>()
         });
         for sky in &skies[1..] {
             let pairs = skies[0].iter().zip(sky);

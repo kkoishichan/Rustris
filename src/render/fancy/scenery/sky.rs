@@ -3,6 +3,7 @@
 use super::super::color::Rgb;
 use super::super::hole::nearness;
 use super::super::look::gas;
+use super::super::picture::Picture;
 use super::{HORIZON, Landscape, View};
 use crate::game::GameMode;
 
@@ -85,8 +86,8 @@ fn sunlight(landscape: &Landscape, y: i32, height: i32) -> Rgb {
     look.sun.mix(look.glow, haze * (5.0 * low).round() / 5.0)
 }
 
-/// The pixels of a sky, in which the sun has a halo of flat rings.
-pub fn sky(landscape: &Landscape, (width, height): (i32, i32), rings: &[Ring]) -> Vec<Rgb> {
+/// A clear sky, in which the sun has a halo of flat rings.
+pub fn sky(landscape: &Landscape, (width, height): (i32, i32)) -> Picture {
     let Landscape {
         look, sun, horizon, ..
     } = landscape;
@@ -99,16 +100,13 @@ pub fn sky(landscape: &Landscape, (width, height): (i32, i32), rings: &[Ring]) -
     let pixels = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
     let color = |(x, y)| {
         let distance = sun.distance(x, y) - sun.radius as f32;
-        let tone = match edges.iter().filter(|edge| distance > **edge).count() {
+        match edges.iter().filter(|edge| distance > **edge).count() {
             0 => look.glow.mix(sunlight(landscape, y, height), 0.3),
             1 => look.glow,
             ring => outer[ring - 2],
-        };
-        let is_on = |ring: &&Ring| (0.0..2.2).contains(&(distance - ring.distance));
-        let ring = rings.iter().find(is_on);
-        ring.map_or(tone, |ring| tone.mix(look.sun, ring.strength))
+        }
     };
-    pixels.map(color).collect()
+    Picture::new(width, pixels.map(color).collect())
 }
 
 /// How far from the middle of a sun with this radius nothing bright can be read, if so many rings of
@@ -125,6 +123,26 @@ pub fn opposite(sun: &Sun, width: i32) -> i32 {
 }
 
 impl View {
+    /// The light of cleared lines on its way through the sky.
+    pub(super) fn light_of_lines(&mut self, rings: &[Ring]) {
+        const WIDTH: f32 = 2.2;
+        let far = rings.iter().map(|ring| ring.distance + WIDTH);
+        let Some(far) = far.reduce(f32::max) else {
+            return;
+        };
+        let (sun, light) = (self.sun, self.look.sun);
+        // It has not come any further than this.
+        let up = far.ceil() as i32 + sun.radius;
+        let side = (HALO_WIDTH * up as f32).ceil() as i32;
+        let (corner, size) = ((sun.x - side, sun.y - up), (2 * side + 1, 2 * up + 1));
+        self.picture.change(corner, size, |x, y, behind| {
+            let distance = sun.distance(x, y) - sun.radius as f32;
+            let is_on = |ring: &&Ring| (0.0..WIDTH).contains(&(distance - ring.distance));
+            let ring = rings.iter().find(is_on);
+            ring.map_or(behind, |ring| behind.mix(light, ring.strength))
+        });
+    }
+
     /// While the game is paused, the sun is eclipsed. If it has hardly risen, there is only its light,
     /// as its dark edge would be nothing but a black spot on the land.
     pub(super) fn disc(&mut self, landscape: &Landscape) {
@@ -185,6 +203,26 @@ impl View {
 mod tests {
     use super::super::*;
     use crate::render::fancy::solo;
+
+    /// Nothing of it is cut off on any side.
+    #[test]
+    fn the_light_of_a_line_is_a_whole_ring() {
+        let size = (120, 100);
+        let landscape = Landscape::new(GameMode::Marathon, 1, Sun::new(60, 60, 10, 0.3), size);
+        let clear = sky(&landscape, size);
+        for distance in [0.0, 3.5, 21.0, 70.0] {
+            let mut view = landscape.view(clear.clone());
+            view.light_of_lines(&[Ring {
+                distance,
+                strength: 0.5,
+            }]);
+            for (x, y) in (0..size.1).flat_map(|y| (0..size.0).map(move |x| (x, y))) {
+                let away = landscape.sun.distance(x, y) - landscape.sun.radius as f32;
+                let is_lit = view.picture.color_at(x, y) != clear.color_at(x, y);
+                assert_eq!(is_lit, (0.0..2.2).contains(&(away - distance)), "{x} {y}");
+            }
+        }
+    }
 
     /// Not even at the beginning of a level or right before the time is up.
     #[test]

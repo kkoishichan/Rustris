@@ -12,7 +12,7 @@ mod ways;
 use super::clouds::Cloud;
 use super::layer::Layer;
 use super::light::Light;
-use super::{Landscape, Place, Star, Sun, View, opposite};
+use super::{Landscape, Motion, Place, Sun, View, opposite};
 use lighthouse::lamp;
 use ways::Gleam;
 
@@ -54,8 +54,8 @@ fn hazy(words: &Layer, (x, y): (i32, i32)) -> f32 {
 }
 
 impl View {
-    /// Returns the lights of the keeper's house.
-    pub(super) fn sea(&mut self, landscape: &Landscape, drift: i32) -> Vec<Star> {
+    /// Its lights are the ones of the keeper's house.
+    pub(super) fn sea(&mut self, landscape: &Landscape, drift: i32) -> Motion {
         let (unit, words, sun, horizon) = (self.unit, &landscape.words, self.sun, self.horizon);
         let sky = self.picture.clone();
         self.clouds(clouds_in((self.width, self.height)), drift);
@@ -83,10 +83,12 @@ impl View {
             start: (x, shore + 1),
             lamp: lamplight,
         };
-        self.open_sea([&sky, &behind], &way, &gleam);
-        self.surf(x, &feet);
-        self.lamp_beam(middle, lamplight);
-        windows
+        Box::new(move |view| {
+            view.open_sea([&sky, &behind], &way, &gleam);
+            view.surf(x, &feet);
+            view.lamp_beam(middle, lamplight);
+            windows.clone()
+        })
     }
 
     /// The light on something that reaches so far to both sides of a column and is so high, in pixels.

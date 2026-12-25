@@ -1,6 +1,8 @@
 //! Calm water: what is above it, upside down, and the light that small waves catch.
 
-use super::super::color::Rgb;
+use std::ops::Range;
+
+use super::super::color::{Rgb, mix_rows};
 use super::super::look::Look;
 use super::super::motion::{wave, wave_in_row};
 use super::super::picture::Picture;
@@ -36,10 +38,10 @@ impl View {
         self.horizon + ((self.horizon - 1 - y) as f32 / MIRRORED) as i32
     }
 
-    /// Fills everything below the horizon with an image of what is above it.
-    pub(super) fn water(&mut self, water: &Water) {
-        let above = self.picture.clone();
-        self.mirror(water, &above);
+    /// Fills everything below the horizon with an image of what is above it. There are no waves yet, so
+    /// this only has to be done once for whatever stands still.
+    pub(super) fn still_water(&mut self, water: &Water) {
+        self.reflect(water, &self.picture.clone(), 0..self.width);
     }
 
     /// The same, but whatever has been painted since the picture was like `before` has no image behind
@@ -50,34 +52,45 @@ impl View {
             let cut = 1.0 - y as f32 / CUT_OFF;
             self.calm.at(x, self.image_of(y)).max(cut)
         });
-        self.mirror(water, &above);
+        self.reflect(water, &above, 0..self.width);
     }
 
-    /// The closer the water is, the softer the image gets.
-    fn mirror(&mut self, water: &Water, above: &Picture) {
-        let Look { night, ink, .. } = self.look;
+    /// Fills these columns below the horizon with an image of what is above it in another picture. The
+    /// closer the water is, the softer and darker the image gets.
+    pub(super) fn reflect(&mut self, water: &Water, above: &Picture, columns: Range<i32>) {
         let (unit, rows) = (self.unit, (self.height - self.horizon) as f32);
+        let [start, end] = [columns.start, columns.end].map(|x| x.clamp(0, self.width) as usize);
+        let columns = start..end;
+        let ink = vec![self.look.ink.0; columns.len()];
         for y in self.horizon..self.height {
             let depth = (y - self.horizon) as f32;
             let part = depth / rows;
             let source = self.horizon as f32 - 1.0 - MIRRORED * depth;
             let blur = 2.2 * part * unit;
-            let sources = [-blur, 0.0, blur].map(|way| {
+            let [low, middle, high] = [-blur, 0.0, blur].map(|way| {
                 let row = (source + way).round() as i32;
-                row.clamp(0, self.horizon - 1)
+                &above.row(row.clamp(0, self.horizon - 1))[columns.clone()]
             });
+            let [shore, edge] = water.dark;
+            let mut image = low.to_vec();
+            mix_rows(&mut image, high, 0.5);
+            mix_rows(&mut image, middle, 0.4);
+            mix_rows(&mut image, &ink, shore + (edge - shore) * part);
+            self.picture.put((start as i32, y), &image);
+        }
+    }
+
+    /// Waves tear the image apart, and some of them catch light.
+    pub(super) fn waves(&mut self, water: &Water) {
+        let rows = (self.height - self.horizon) as f32;
+        for y in self.horizon..self.height {
+            let depth = (y - self.horizon) as f32;
             let wave = self.ripple(y);
             let sway = (1.9 * depth + wave).sin() + 0.5 * (0.73 * depth - wave).sin();
-            let [rough, dark] =
-                [water.rough, water.dark].map(|[shore, edge]| shore + (edge - shore) * part);
-            let shift = (rough * unit * sway).round() as i32;
-            for x in 0..self.width {
-                let from = (x + shift).clamp(0, self.width - 1);
-                let [low, middle, high] =
-                    sources.map(|row| above.color_at(from, row).unwrap_or(night));
-                let image = low.mix(high, 0.5).mix(middle, 0.4);
-                self.picture.dot(x, y, image.mix(ink, dark));
-            }
+            let ([shore, edge], part) = (water.rough, depth / rows);
+            let rough = shore + (edge - shore) * part;
+            self.picture
+                .shift(y, (rough * self.unit * sway).round() as i32);
         }
         // Where it touches the land, some of it shines.
         for x in 0..self.width {

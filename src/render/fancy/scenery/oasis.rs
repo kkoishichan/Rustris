@@ -10,7 +10,7 @@ use super::super::color::Rgb;
 use super::super::look::Look;
 use super::light::Light;
 use super::water::Water;
-use super::{Landscape, Place, Star, View, opposite};
+use super::{Landscape, Motion, Place, View, opposite};
 use crate::render::noise::{noise, pick, smooth};
 use dunes::{Dune, Range, shade_behind};
 use palms::Palm;
@@ -59,6 +59,11 @@ const NEAR: Range = Range {
     valley: 0.6,
 };
 
+const LAKE: Water = Water {
+    dark: [0.42, 0.86],
+    rough: [0.7, 2.7],
+    glitter: 0.9,
+};
 const SAND: Rgb = Rgb::hex(0xe8964a);
 const GRASS: Rgb = Rgb::hex(0x6a7a38);
 /// What is left of all colours in the shade, in the evening.
@@ -66,8 +71,8 @@ const DUSK: Rgb = Rgb::hex(0x401a40);
 
 impl View {
     /// Dunes around a lake, a village and palms on its shore, and somebody who is on the way there.
-    /// Returns the lights of the village.
-    pub(super) fn oasis(&mut self, landscape: &Landscape, drift: i32) -> Vec<Star> {
+    /// Its lights are the ones of the village.
+    pub(super) fn oasis(&mut self, landscape: &Landscape, drift: i32) -> Motion {
         let words = &landscape.words;
         let light = self.evening_light();
         let village = self.place_of_village();
@@ -83,18 +88,14 @@ impl View {
         for palm in &palms {
             self.date_palm(palm, &light);
         }
-        self.calm_water(
-            &Water {
-                dark: [0.42, 0.86],
-                rough: [0.7, 2.7],
-                glitter: 0.9,
-            },
-            &land,
-        );
-        let (lantern, windows) = lights.split_at(1);
-        self.lamplight(windows, 0.4);
-        self.lamplight(lantern, 1.0);
-        lights
+        self.calm_water(&LAKE, &land);
+        Box::new(move |view| {
+            view.waves(&LAKE);
+            let (lantern, windows) = lights.split_at(1);
+            view.lamplight(windows, 0.4);
+            view.lamplight(lantern, 1.0);
+            lights.clone()
+        })
     }
 
     /// The light of a low sun. Even the shade has a colour in it.

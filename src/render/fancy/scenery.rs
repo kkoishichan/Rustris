@@ -13,6 +13,7 @@ mod mountains;
 mod oasis;
 mod palace;
 mod plants;
+mod scene;
 mod sea;
 mod sky;
 mod space;
@@ -22,17 +23,19 @@ mod water;
 mod winter;
 
 use super::color::Rgb;
-use super::look::{Look, northern_lights};
+use super::look::Look;
 use super::picture::Picture;
 use crate::game::GameMode;
 use layer::Layer;
+use scene::Motion;
+pub use scene::Scene;
 use sky::sky;
 pub use sky::{Ring, Sun, glare, opposite};
 use space::Space;
 pub use space::hidden_light;
 pub use stars::Painting;
 use stars::Star;
-pub use terrain::Lands;
+use terrain::Lands;
 use winter::Winter;
 pub use winter::{FLIGHT_STEPS, Site};
 
@@ -160,79 +163,24 @@ impl Landscape {
 
     #[cfg(test)]
     fn at_step(&self, size: (i32, i32), tick: i32) -> Painting {
-        self.paint(size, tick, &[], &mut Lands::default())
-    }
-
-    /// Paints it into a window of this size. `tick` counts the steps of what goes on all the time, and
-    /// what took long to work out for the last one is in `lands`.
-    pub fn paint(
-        &self,
-        size: (i32, i32),
-        tick: i32,
-        rings: &[Ring],
-        lands: &mut Lands,
-    ) -> Painting {
-        let mut view = self.view(size, tick, rings);
-        view.lands = std::mem::take(lands).of(self, size);
-        let mut stars = view.stars(self.stars);
-        let is_hole = self.place == GameMode::Endless;
-        if self.place == GameMode::Classic {
-            // They come from behind the horizon beside the cathedral.
-            let Site { x, height, .. } = self.winter.cathedral;
-            let start = x - (1.64 * height) as i32;
-            view.aurora(start, northern_lights(self.level), self.winter.lights);
-        }
-        let sky: Vec<_> = stars.iter().map(|star| view.color_of(star)).collect();
-        if !is_hole {
-            view.disc(self);
-        }
-        if self.place == GameMode::Classic && !self.is_eclipsed {
-            view.seas();
-        }
-        let clouds = if self.has_wind { tick / 5 } else { 0 };
-        let mut lights = Vec::new();
-        match self.place {
-            GameMode::Marathon => lights = view.mountains(&self.words, clouds),
-            GameMode::Sprint => lights = view.oasis(self, clouds),
-            GameMode::Ultra => lights = view.sea(self, clouds),
-            GameMode::Endless => view.space(self, rings),
-            GameMode::Classic => lights = view.winter(self),
-            GameMode::Zen => lights = view.garden(self),
-            GameMode::Challenge => lights = view.palace(self, clouds),
-            GameMode::Versus => lights = view.city(self, clouds),
-        }
-        // Some of them are behind something else.
-        let mut sky = sky.into_iter();
-        stars.retain(|star| sky.next() == Some(view.color_of(star)));
-        stars.extend(lights);
-        for star in &mut stars {
-            star.brightness *= 1.0 - self.dimmed;
-        }
-        *lands = view.lands;
-        let mut picture = view.picture;
-        if self.dimmed > 0.0 {
-            picture.shade((0, 0), size, self.look.ink, self.dimmed);
-        }
-        Painting {
-            picture,
-            sun: self.sun,
-            stars,
-        }
+        self.paint(size, tick, &[], &mut None)
     }
 
     /// Nothing but the sky.
-    fn view(&self, size: (i32, i32), tick: i32, rings: &[Ring]) -> View {
+    fn view(&self, sky: Picture) -> View {
+        let size = (sky.width, 2 * sky.height);
         View {
-            picture: Picture::new(size.0, sky(self, size, rings)),
+            picture: sky,
             look: self.look,
             sun: self.sun,
             unit: self.horizon as f32 / (HORIZON * HEIGHT),
             width: size.0,
             height: size.1,
             horizon: self.horizon,
-            tick,
+            tick: 0,
             calm: Layer::around(&self.words, size),
             lands: Lands::default(),
+            skies: Vec::new(),
         }
     }
 }
@@ -275,11 +223,13 @@ struct View {
     width: i32,
     height: i32,
     horizon: i32,
-    /// Counts the steps of what goes on all the time.
+    /// Counts the steps of what goes on all the time. Whatever stands still knows nothing about it.
     tick: i32,
     /// How close something to read is.
     calm: Layer,
     lands: Lands,
+    /// The colours behind the stars, as long as nothing else is in front of those.
+    skies: Vec<Option<Rgb>>,
 }
 
 impl View {

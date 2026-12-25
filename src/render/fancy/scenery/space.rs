@@ -12,11 +12,11 @@ mod towers;
 
 use std::collections::HashMap;
 
-use super::super::color::Rgb;
+use super::super::color::{Rgb, mix_rows};
 use super::super::hole::{self, Part, nearness};
 use super::super::look::{Flame, Look, gas};
 use super::layer::Layer;
-use super::{Landscape, MIRRORED, Place, Ring, Sun, View};
+use super::{Landscape, MIRRORED, Motion, Place, Ring, Sun, View};
 use crate::render::noise::noise;
 use fleet::Fleet;
 use river::River;
@@ -78,7 +78,7 @@ pub fn hidden_light(
 }
 
 impl View {
-    pub(super) fn space(&mut self, landscape: &Landscape, rings: &[Ring]) {
+    pub(super) fn space(&mut self, landscape: &Landscape, rings: &[Ring]) -> Motion {
         let space = &landscape.space;
         let size = (self.width, self.height);
         let calm = Layer::around(&space.in_front, size);
@@ -90,29 +90,36 @@ impl View {
         self.bay(space, gas, &river, [&calm, &clear]);
         self.ribbon(&river, gas, space.heat, &calm);
         self.lake();
-        let fleet = Fleet::new(&river, space);
-        fleet.draw(
-            &mut self.picture,
-            (self.tick, rings),
-            space.flame,
-            [&calm, &clear],
-        );
+        let (fleet, flame) = (Fleet::new(river, space), space.flame);
+        let rings = rings.to_vec();
+        Box::new(move |view| {
+            view.bend_lake();
+            let time = (view.tick, &*rings);
+            fleet.draw(&mut view.picture, time, flame, [&calm, &clear]);
+            // Lanterns are painted right away, as they give way to words bit by bit.
+            Vec::new()
+        })
     }
 
     /// Water that mirrors everything above it, darker and darker towards the lower edge.
     fn lake(&mut self) {
+        let ink = vec![self.look.ink.0; self.width as usize];
         for y in self.horizon..self.height {
             let depth = (y - self.horizon) as f32;
             let source = (self.horizon - 1 - (MIRRORED * depth).round() as i32).max(0);
-            let shift = (1.3 * (1.9 * depth + self.ripple(y)).sin()).round() as i32;
             let dark = 0.55 + 0.3 * depth / (self.height - self.horizon) as f32;
-            for x in 0..self.width {
-                let above = self
-                    .picture
-                    .color_at((x + shift).clamp(0, self.width - 1), source);
-                let above = above.unwrap_or(self.look.night);
-                self.picture.dot(x, y, above.mix(self.look.ink, dark));
-            }
+            let mut image = self.picture.row(source).to_vec();
+            mix_rows(&mut image, &ink, dark);
+            self.picture.put((0, y), &image);
+        }
+    }
+
+    /// There is hardly any wind on it.
+    fn bend_lake(&mut self) {
+        for y in self.horizon..self.height {
+            let depth = (y - self.horizon) as f32;
+            let shift = (1.3 * (1.9 * depth + self.ripple(y)).sin()).round() as i32;
+            self.picture.shift(y, shift);
         }
     }
 

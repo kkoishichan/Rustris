@@ -4,8 +4,8 @@
 use std::collections::VecDeque;
 
 use super::super::color::Rgb;
+use super::View;
 use super::light::slope_side;
-use super::{Landscape, View};
 use crate::render::noise::ridges;
 
 /// Where the land is highest on its way from front to back, and where it begins to fall behind that.
@@ -141,26 +141,17 @@ impl View {
 /// it.
 #[derive(Default)]
 pub struct Lands {
-    /// What it belongs to: a landscape in a window of this size.
-    of: Option<(Landscape, (i32, i32))>,
     lands: VecDeque<Land>,
     /// How many of them still have to be painted.
     left: usize,
 }
 
 impl Lands {
-    /// Starts anew, with the same land if it is the same landscape.
-    pub fn of(self, landscape: &Landscape, size: (i32, i32)) -> Self {
-        match self.of {
-            Some((last, there)) if last == *landscape && there == size => Self {
-                left: self.lands.len(),
-                of: Some((last, there)),
-                lands: self.lands,
-            },
-            _ => Self {
-                of: Some((landscape.clone(), size)),
-                ..Self::default()
-            },
+    /// To paint the same landscape once more, in a window of the same size.
+    pub fn again(self) -> Self {
+        Self {
+            left: self.lands.len(),
+            lands: self.lands,
         }
     }
 
@@ -257,41 +248,32 @@ mod tests {
 
     const SIZE: (i32, i32) = (120, 80);
 
-    /// Or a place would look different after it has been painted for the first time.
-    #[test]
-    fn no_land_depends_on_the_time() {
-        let sun = Sun::new(20, horizon(SIZE.1), 10, 0.75);
-        for mode in GameMode::ALL {
-            let landscape = Landscape::new(mode, 1, sun, SIZE);
-            let mut lands = Lands::default();
-            landscape.paint(SIZE, 0, &[], &mut lands);
-            let later = landscape.paint(SIZE, 37, &[], &mut lands).picture;
-            assert!(later == landscape.at_step(SIZE, 37).picture, "{mode:?}");
-        }
-    }
-
     /// It is the same picture, no matter whether the land has been there before.
     #[test]
     fn land_is_worked_out_once() {
         let sun = Sun::new(20, horizon(SIZE.1), 9, 0.3);
         let landscape = Landscape::new(GameMode::Marathon, 1, sun, SIZE);
-        let mut lands = Lands::default();
-        let first = landscape.paint(SIZE, 4, &[], &mut lands).picture;
+        let mut scene = None;
+        let first = landscape.paint(SIZE, 4, &[], &mut scene).picture;
+        let lands = &mut scene.as_mut().unwrap().view.lands;
         let count = lands.lands.len();
         assert!(count > 1 && lands.left == 0);
-        // Water goes on.
         let last = lands.lands.pop_back().unwrap();
         lands.lands.push_back(Land {
             pixels: Vec::new(),
             ..last
         });
-        let second = landscape.paint(SIZE, 4, &[], &mut lands).picture;
-        assert!(first != second, "nothing was kept");
-        assert_eq!(lands.lands.len(), count);
+        // Clouds and water go on.
+        let second = landscape.paint(SIZE, 5, &[], &mut scene).picture;
+        assert!(
+            second != landscape.at_step(SIZE, 5).picture,
+            "nothing was kept"
+        );
+        assert_eq!(scene.as_ref().unwrap().view.lands.lands.len(), count);
         // Somewhere else, everything is new.
         let mut other = landscape.clone();
         other.sun.y += 1;
-        let there = other.paint(SIZE, 4, &[], &mut lands).picture;
-        assert!(there == other.at_step(SIZE, 4).picture);
+        let there = other.paint(SIZE, 4, &[], &mut scene).picture;
+        assert!(there == other.at_step(SIZE, 4).picture && there != first);
     }
 }

@@ -90,12 +90,11 @@ pub struct Painting {
 
 impl Painting {
     /// Keeps an older one at some places.
-    pub fn keep(&mut self, old: Self, is_old: impl Fn(i32, i32) -> bool) {
+    pub fn keep(&mut self, old: &Self, is_old: impl Fn(i32, i32) -> bool) {
         self.picture.keep(&old.picture, &is_old);
         self.stars.retain(|star| !is_old(star.x, star.y));
-        let stars = old.stars.into_iter();
-        self.stars
-            .extend(stars.filter(|star| is_old(star.x, star.y)));
+        let stars = old.stars.iter().filter(|star| is_old(star.x, star.y));
+        self.stars.extend(stars);
     }
 
     /// Adds the stars to what the picture has become since then, but not close to anything that is in
@@ -117,6 +116,12 @@ impl Painting {
 }
 
 impl View {
+    /// Has to be done as soon as there is a sky, as everything else hides some of them.
+    pub(super) fn look_behind_stars(&mut self, count: usize) {
+        let stars = self.stars(count);
+        self.skies = stars.iter().map(|star| self.color_of(star)).collect();
+    }
+
     /// Never close to the sun. Some of them change their brightness from time to time.
     pub(super) fn stars(&self, count: usize) -> Vec<Star> {
         let star = |i: usize| {

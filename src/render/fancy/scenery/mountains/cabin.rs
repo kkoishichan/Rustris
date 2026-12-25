@@ -1,5 +1,7 @@
 //! A cabin on a shore, and what belongs to it.
 
+use std::ops::Range;
+
 use super::super::super::color::Rgb;
 use super::super::super::look::{Look, PAPER};
 use super::super::super::motion::wave;
@@ -16,8 +18,8 @@ fn lamp(place: (i32, i32), tone: usize, light: &Light) -> Star {
 }
 
 impl View {
-    /// A cabin whose gable faces the sun. Returns its windows.
-    pub(super) fn cabin(&mut self, x: i32, words: &[Place]) -> Vec<Star> {
+    /// A cabin whose gable faces the sun. Returns its windows, and where smoke leaves its chimney.
+    pub(super) fn cabin(&mut self, x: i32, words: &[Place]) -> (Vec<Star>, (i32, i32)) {
         let Look { land, ink, .. } = self.look;
         let base = self.horizon - self.in_pixels(0.8);
         let [half, side, wall, roof] = [2.9, 9.0, 3.4, 3.9].map(|length| self.in_pixels(length));
@@ -56,7 +58,6 @@ impl View {
         self.picture
             .paint(chimney, (wide, high), light.on(STONES, 1));
         self.picture.paint(chimney, (1, high), light.on(STONES, 3));
-        self.smoke_above((chimney.0 + wide / 2, chimney.1));
         let door = (x + half + side / 2 - wide / 2, base - self.in_pixels(2.3));
         self.picture
             .paint(door, (wide, self.in_pixels(2.3)), back.mix(ink, 0.6));
@@ -71,7 +72,7 @@ impl View {
         ] {
             lights.extend((0..wide).map(|i| window(right + i, (i % 2) as usize)));
         }
-        lights
+        (lights, (chimney.0 + wide / 2, chimney.1))
     }
 
     /// A jetty with a lamp at its end, and a boat beside it. Returns the lamp.
@@ -115,10 +116,12 @@ impl View {
         }
     }
 
-    /// Smoke that rises from a chimney, with the wind from the side of the sun.
-    fn smoke_above(&mut self, (x, y): (i32, i32)) {
+    /// Smoke that rises from a chimney, with the wind from the side of the sun. Returns the columns that
+    /// it is in.
+    pub(super) fn smoke_above(&mut self, (x, y): (i32, i32)) -> Range<i32> {
         let tone = self.look.glow.mix(PAPER, 0.35);
         let rows = (9.0 * self.unit) as i32;
+        let mut columns = x..x;
         for row in 0..rows {
             let part = row as f32 / rows as f32;
             let sway = 5.0 * part * part + 0.9 * (7.0 * part - wave(self.tick)).sin();
@@ -126,6 +129,8 @@ impl View {
             let wide = self.in_pixels(0.6 + 1.5 * part);
             self.picture
                 .shade((left, y - row), (wide, 1), tone, 0.42 * (1.0 - part));
+            columns = columns.start.min(left)..columns.end.max(left + wide);
         }
+        columns
     }
 }

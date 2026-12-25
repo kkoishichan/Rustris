@@ -23,8 +23,8 @@ const SIZE: f32 = 0.18;
 /// More places than that are not tried: they are all too close to others.
 const MOST: usize = 500;
 
-pub struct Fleet<'a> {
-    pub(super) river: &'a River,
+pub struct Fleet {
+    pub(super) river: River,
     pub(super) lines: usize,
     starts: Vec<Start>,
     pub(super) sparks: Vec<Spark>,
@@ -53,8 +53,8 @@ fn is_near(line: usize) -> bool {
     count(line) > count(line - 1)
 }
 
-impl<'a> Fleet<'a> {
-    pub fn new(river: &'a River, space: &Space) -> Self {
+impl Fleet {
+    pub fn new(river: River, space: &Space) -> Self {
         let (lines, hidden) = (space.lines, space.hidden);
         let mut fleet = Self {
             river,
@@ -73,7 +73,7 @@ impl<'a> Fleet<'a> {
             if places.len() == far.len() {
                 break;
             }
-            let is_on_water = y > river.horizon as i32;
+            let is_on_water = y > fleet.river.horizon as i32;
             // Side by side, two of them would be a spot.
             let is_close =
                 |other: &(i32, i32)| (other.0 - x).abs() <= 1 && (other.1 - y).abs() <= 1;
@@ -131,7 +131,7 @@ impl<'a> Fleet<'a> {
 
     /// The one that has been put there, beside others.
     fn lantern(&self, start: &Start, tick: i32, others: &[Lantern]) -> Lantern {
-        let river = self.river;
+        let river = &self.river;
         let gone = DRIFT[0] * (self.lines / 10) as f32 + DRIFT[1] * tick as f32;
         let [x, y] = river.place((start.way + gone) % 1.0, start.side);
         // In a low window, they would be too small.
@@ -218,9 +218,8 @@ mod tests {
     #[test]
     fn every_line_lights_a_lantern() {
         for lines in (1..200).filter(|lines| lines % 10 > 0) {
-            let rivers = [lines - 1, lines].map(river_after);
-            let fleet = |river, lines| Fleet::new(river, &space(lines, Some(HIDDEN)));
-            let [before, after] = [fleet(&rivers[0], lines - 1), fleet(&rivers[1], lines)];
+            let fleet = |lines| Fleet::new(river_after(lines), &space(lines, Some(HIDDEN)));
+            let [before, after] = [lines - 1, lines].map(fleet);
             let [old, new] = [&before, &after].map(|fleet| fleet.lanterns(0, &[]));
             let places = |fleet: &Fleet| -> Vec<_> {
                 fleet.sparks.iter().map(|spark| spark.place).collect()
@@ -243,8 +242,7 @@ mod tests {
     /// They only go out bit by bit.
     #[test]
     fn no_lantern_burns_in_front_of_another() {
-        let river = river();
-        let fleet = Fleet::new(&river, &space(150, None));
+        let fleet = Fleet::new(river(), &space(150, None));
         let mut before = fleet.lanterns(0, &[]);
         for tick in 1..400 {
             let lanterns = fleet.lanterns(tick, &[]);
@@ -275,8 +273,7 @@ mod tests {
     /// Only the lanterns of the lines whose light is still on its way through the sky.
     #[test]
     fn new_lanterns_flare_up() {
-        let river = river();
-        let fleet = Fleet::new(&river, &space(74, Some(HIDDEN)));
+        let fleet = Fleet::new(river(), &space(74, Some(HIDDEN)));
         let rings = [0.2, 0.5].map(|strength| Ring {
             distance: 5.0,
             strength,

@@ -13,7 +13,7 @@ mod teahouse;
 use super::super::look::Look;
 use super::terrain::Terrain;
 use super::water::Water;
-use super::{Landscape, Place, Star, Sun, View, opposite};
+use super::{Landscape, Motion, Place, Star, Sun, View, opposite};
 use crate::render::noise::hill;
 use boughs::Tree;
 use cherry::CROWN;
@@ -69,6 +69,12 @@ const LILIES: [Lilies; 3] = [
         is_in_flower: true,
     },
 ];
+const POND: Water = Water {
+    dark: [0.37, 0.82],
+    // Below the tea house it is still, or nobody would recognise the windows in it.
+    rough: [0.0, 1.4],
+    glitter: 0.42,
+};
 /// A window is narrow if it has fewer columns than that, in pixels of a window of the usual height.
 const NARROW: f32 = 120.0;
 /// In a window where everything is smaller than that, nobody could tell what the lantern is.
@@ -111,9 +117,14 @@ struct Bank {
 }
 
 impl View {
-    /// Returns the lights of the tea house and of the lantern.
-    pub(super) fn garden(&mut self, landscape: &Landscape) -> Vec<Star> {
-        let Landscape { bloom, words, .. } = landscape;
+    /// Its lights are the ones of the tea house and of the lantern.
+    pub(super) fn garden(&mut self, landscape: &Landscape) -> Motion {
+        let Landscape {
+            bloom,
+            words,
+            has_wind,
+            ..
+        } = landscape;
         if !landscape.is_eclipsed {
             self.seas();
         }
@@ -127,19 +138,26 @@ impl View {
         let bank = self.bank_below_moon(landscape);
         self.mossy_bank(bank.end);
         lights.extend(bank.lantern.map(|x| self.lantern_and_rocks(x)));
-        self.tree_and_water(&bank.tree, *bloom);
-        self.near_bank(bank.end);
-        self.lamplight(&[&windows[..], &lights].concat(), 1.0);
+        // The water mirrors the tree as well, but that must not be in the way of words.
+        let bare = self.picture.clone();
+        self.cherry(&bank.tree, *bloom);
+        self.calm_water(&POND, &bare);
+        let (bloom, has_wind) = (*bloom, *has_wind);
         let calm = calm(&landscape.all_words());
-        self.swimming_petals(&bank.tree, *bloom, &calm);
         let is_narrow = (self.width as f32) < NARROW * self.unit;
-        for group in &LILIES[usize::from(is_narrow)..] {
-            self.lilies(group, &calm);
-        }
-        if landscape.has_wind {
-            self.falling_petals(&bank.tree, &calm);
-        }
-        lights
+        Box::new(move |view| {
+            view.waves(&POND);
+            view.near_bank(bank.end);
+            view.lamplight(&[&windows[..], &lights].concat(), 1.0);
+            view.swimming_petals(&bank.tree, bloom, &calm);
+            for group in &LILIES[usize::from(is_narrow)..] {
+                view.lilies(group, &calm);
+            }
+            if has_wind {
+                view.falling_petals(&bank.tree, &calm);
+            }
+            lights.clone()
+        })
     }
 
     /// The tea house opposite the moon, and what is around it. Returns its lamp, and the light behind
@@ -163,21 +181,6 @@ impl View {
         let light = self.stone_lantern(x, self.horizon - (1.6 * self.unit).round() as i32);
         self.boulders(x, &LANTERN_ROCKS, 750);
         light
-    }
-
-    /// The water mirrors the tree as well, but that must not be in the way of words.
-    fn tree_and_water(&mut self, tree: &Tree, bloom: f32) {
-        let bare = self.picture.clone();
-        self.cherry(tree, bloom);
-        self.calm_water(
-            &Water {
-                dark: [0.37, 0.82],
-                // Below the tea house it is still, or nobody would recognise the windows in it.
-                rough: [0.0, 1.4],
-                glitter: 0.42,
-            },
-            &bare,
-        );
     }
 
     /// In a wide window, the moon is in the middle of the room that there is for the tree and the
@@ -273,7 +276,7 @@ mod tests {
         let house = opposite(&landscape.sun, SIZE.0);
         let lights = painting.stars.iter().filter(|star| star.x > house - 35);
         let Star { x, y, .. } = lights.max_by_key(|star| star.brightness as i32).unwrap();
-        let image = landscape.view(SIZE, 0, &[]).image_of(*y);
+        let image = landscape.view(sky(&landscape, SIZE)).image_of(*y);
         for y in [*y, image - 2, image + 2] {
             let Rgb([red, _, blue]) = painting.picture.color_at(*x, y).unwrap();
             assert!(red > blue, "{x} {y}");
