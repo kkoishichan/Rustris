@@ -57,21 +57,18 @@ pub fn steepness(from: Point, to: Point) -> f32 {
     (from[1] - to[1]).atan2(from[0] - to[0])
 }
 
-/// A curve from one place to another one, which begins and ends in these directions. On its way from 0
-/// to 1, it only turns to one side.
-pub fn bow([start, end]: [Point; 2], [first, last]: [f32; 2]) -> impl Fn(f32) -> Point {
-    // Straight on from both ends, one gets to a corner. The curve leads past that.
-    let middle = steepness(start, end);
-    let [before, after] = [middle - first, last - middle].map(|angle| angle.max(0.05));
-    let part = 0.6 * distance(start, end) / (before + after).sin().max(0.1);
+/// A curve from one place to another one, which begins and ends in these directions. It goes from 0 to
+/// 1.
+pub fn curve([start, end]: [Point; 2], [first, last]: [f32; 2]) -> impl Fn(f32) -> Point {
+    let handle = 0.45 * distance(start, end);
     let along = |from: Point, angle: f32, way: f32| {
         let (up, left) = angle.sin_cos();
         [from[0] - way * left, from[1] - way * up]
     };
     let points = [
         start,
-        along(start, first, part * after.sin()),
-        along(end, last, -part * before.sin()),
+        along(start, first, handle),
+        along(end, last, -handle),
         end,
     ];
     move |part| {
@@ -108,21 +105,15 @@ mod tests {
     }
 
     #[test]
-    fn a_bow_turns_to_one_side() {
+    fn a_curve_begins_and_ends_in_these_directions() {
         assert_eq!(steepness([5.0, 5.0], [2.0, 5.0]), 0.0);
         assert_eq!(steepness([5.0, 5.0], [5.0, 1.0]), FRAC_PI_2);
-        for end in [[20.0, 70.0], [55.0, 10.0], [20.0, 20.0]] {
-            let bow = bow([[60.0, 80.0], end], [0.0, FRAC_PI_2]);
-            assert_eq!((bow(0.0), bow(1.0)), ([60.0, 80.0], end));
-            let places: Vec<Point> = (0..=20).map(|step| bow(step as f32 / 20.0)).collect();
-            let turns: Vec<f32> = places
-                .windows(2)
-                .map(|pair| steepness(pair[0], pair[1]))
-                .collect();
-            assert!(turns.is_sorted(), "{turns:?} on the way to {end:?}");
-            let first = steepness(bow(0.0), bow(0.001));
-            let last = steepness(bow(0.999), bow(1.0));
-            assert!(first < 0.1 && last > FRAC_PI_2 - 0.1, "{first} {last}");
+        for (end, last) in [([20.0, 70.0], 0.5), ([55.0, 10.0], FRAC_PI_2)] {
+            let curve = curve([[60.0, 80.0], end], [0.0, last]);
+            assert_eq!((curve(0.0), curve(1.0)), ([60.0, 80.0], end));
+            let steep =
+                [[0.0, 0.001], [0.999, 1.0]].map(|[from, to]| steepness(curve(from), curve(to)));
+            assert!(steep[0].abs() < 0.1 && (steep[1] - last).abs() < 0.1);
         }
     }
 }

@@ -255,9 +255,10 @@ fn a_black_hole_can_be_seen_in_every_window() {
                     let colors = places.filter_map(|place| color_at(&mut frame, place));
                     colors.filter(|color| is_wanted(*color)).count()
                 };
-                let black = Rgb::BLACK.mix(landscape.look.ink, landscape.dimmed);
+                let ink = landscape.look.ink;
+                let black = ink.mix(Rgb::BLACK, 0.5).mix(ink, landscape.dimmed);
                 let shadow = count(radius, &|color| color == black);
-                let light = count(2 * radius, &|color| color.light() > 0.5);
+                let light = count(2 * radius, &|color| color.light() > 0.35);
                 // Nearly half of what it would be without gas in front of it.
                 let least = 1.4 * radius.pow(2) as f32;
                 let place = format!("at level {level} in {width} x {height}");

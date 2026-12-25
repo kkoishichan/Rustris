@@ -1,327 +1,301 @@
-//! A river of light on a sea: lanterns of paper that drift towards a black hole. Far out there, their
-//! light leaves the water and rises into the gas around it.
+//! A river of light on a bay: lanterns of paper that drift towards a black hole. Out at the horizon,
+//! their light leaves the water as a ribbon. It slides onto the disc of gas in the direction in which
+//! that turns, and winds inwards.
 //!
 //! The water is in true perspective. What can be seen so many rows of pixels below the horizon is
 //! `view` divided by that away, and what floats there is as much larger as it is further below.
 
-use super::super::hole::Arm;
-use super::layer::Layer;
-use super::path::{Path, bow, steepness};
-use super::space::{FORESHORTENED, Space, WARMTH};
-use super::{SPREAD, Sun};
-use crate::render::noise::noise;
+use super::super::hole::arm;
+use super::Sun;
+use super::path::{Path, curve, distance, steepness};
+
+/// Its bends: how far below the horizon they are, as a part of the depth of the water, and how far it
+/// is from the ford to them, as a part of the way to the right edge of the window.
+const BENDS: [[f32; 2]; 4] = [[0.08, 0.32], [0.2, 0.7], [0.48, 0.38], [1.0, 0.86]];
+/// How far below the horizon its light leaves the water, and how far down one cannot tell one lantern
+/// from the next: parts of that depth as well.
+const LIFT: f32 = 0.035;
+const FAR: f32 = 0.2;
+/// The lanterns come from below the window.
+const NEAR: f32 = 1.3;
+/// The closer they get to the hole, the faster they are.
+const PULL: f32 = 2.4;
+/// How many columns the ribbon goes to the left for each row that it rises on its way to the disc.
+const ASCENT: f32 = 7.0;
+/// Half its width in the end, as a part of the radius of the hole's shadow. It is as thin as the river
+/// at first.
+const RIBBON: f32 = 0.12;
+
+/// A place through which it runs.
+#[derive(Clone, Copy)]
+struct Bend {
+    /// How many rows below the horizon that is, and in which column.
+    down: f32,
+    x: f32,
+    /// How many columns it goes to the right for each row further down.
+    slope: f32,
+}
 
 /// How it runs through a window. Places are columns and rows of pixels.
 pub struct River {
     pub size: (i32, i32),
-    hole: Sun,
     /// The first row of the water, and how many rows there are.
     pub horizon: f32,
     pub deep: f32,
-    /// The columns where its middle vanishes and where it comes from.
-    ends: [f32; 2],
+    /// Its light leaves the water at the first one.
+    bends: [Bend; BENDS.len() + 1],
     view: f32,
-    /// How far below the horizon it turns around.
-    bend: f32,
     /// How far it is from the middle to each bank.
+    half: f32,
+    /// All of its way that is too far away for single lanterns, and how much of that is over water.
+    far: Path,
+    pub over_water: f32,
+    /// The radius of the hole's shadow.
+    radius: f32,
+}
+
+/// A piece of the ribbon.
+pub struct Strand {
+    pub place: [f32; 2],
+    /// Half its width.
     pub half: f32,
-    /// How far below the horizon its light leaves the water.
-    lift: f32,
-    /// The way of that light from there into the hole, and how much of it is behind it when it gets to
-    /// the disc. What falls into that becomes an arm of it.
-    path: Path,
-    joint: f32,
-    pub arm: Arm,
+    /// How much of the way from the water to its end is behind it, from 0 to 1.
+    pub part: f32,
+}
+
+impl Strand {
+    /// However thin it is, there is at least one.
+    pub fn pixels(&self) -> impl Iterator<Item = (i32, i32)> {
+        let Self { place, half, .. } = *self;
+        let ([column, row], reach) = (place.map(|way| way as i32), half.ceil() as i32);
+        let rows = row - reach..=row + reach;
+        let pixels = rows.flat_map(move |y| (column - reach..=column + reach).map(move |x| (x, y)));
+        pixels.filter(move |(x, y)| {
+            let middle = [x, y].map(|way| *way as f32 + 0.5);
+            (*x, *y) == (column, row) || distance(middle, place) <= half
+        })
+    }
 }
 
 impl River {
-    /// In a window of this size, whose water begins at the row `horizon`.
-    pub fn new(size: (i32, i32), horizon: i32, hole: Sun, space: &Space) -> Self {
-        const FORD: f32 = 0.22;
-        let [width, height] = [size.0, size.1].map(|length| length as f32);
-        let [ascent, radius] = [space.ascent, hole.radius].map(|length| length as f32);
-        let horizon = horizon as f32;
+    /// In a window of this size, whose water begins at the row `horizon`. `ford` is the first column in
+    /// which nothing hides it.
+    pub fn new(size: (i32, i32), horizon: i32, hole: &Sun, ford: i32) -> Self {
+        let [width, height, horizon, ford] =
+            [size.0, size.1, horizon, ford].map(|length| length as f32);
         let deep = (height - horizon).max(1.0);
-        let ends = [ascent - 2.1 * radius, 0.97 * width];
-        let part = ((space.ford as f32 - ends[0]) / (ends[1] - ends[0])).clamp(0.1, 0.9);
-        let more = ((space.lines / 10) as f32 / 20.0).min(1.0);
+        let water = horizon + LIFT * deep;
+        let first = ford + BENDS[0][1] * (width - ford);
+        // When the hole has set, the light follows it to the horizon.
+        let is_up = (hole.y as f32) < horizon;
+        let start = if is_up {
+            let [x, y] = arm(hole, 0.0);
+            (x + ASCENT * (water - y)).min(first - 4.0)
+        } else {
+            hole.x as f32
+        };
+        let bend = |down, x| Bend {
+            down: down * deep,
+            x,
+            slope: 0.0,
+        };
+        let bends = BENDS.map(|[down, part]| bend(down, ford + part * (width - ford)));
+        let [first, second, third, last] = bends;
         let mut river = Self {
             size,
-            hole,
             horizon,
             deep,
-            ends,
+            bends: smooth([bend(LIFT, start), first, second, third, last]),
             view: 0.48 * width,
-            bend: FORD * deep * (1.0 / part - 1.0).cbrt(),
-            half: 1.1 + 0.6 * more,
-            lift: 0.0,
-            path: Path::default(),
-            joint: 0.0,
-            arm: Arm::of(&hole),
+            half: 0.24,
+            far: Path::default(),
+            over_water: 1.0,
+            radius: hole.radius as f32,
         };
-        river.lift = river.crossing(ascent, [0.06, 0.24].map(|part| part * deep));
-        river.rise();
+        river.flow(is_up.then_some(hole));
         river
     }
 
-    /// Finds the way of its light into the hole. Gravity bends it towards that all the time, and where
-    /// the light gets to the disc, it has the direction of the gas there.
-    fn rise(&mut self) {
-        const STEPS: usize = 40;
-        const NEXT: f32 = 0.01;
-        let part = |step: usize| step as f32 / STEPS as f32;
-        let [start, next] = [1.0, 0.9].map(|part| {
-            let down = part * self.lift;
-            [self.middle(down), self.horizon + down]
-        });
-        let first = steepness(start, next);
-        let ends = |arm: &Arm| [0.0, NEXT].map(|way| self.on_arm(arm, way, 1.0));
-        // Half of the turn is before the middle of its way, and the other half is after that.
-        let is_smooth = |arm: &Arm| {
-            let [place, next] = ends(arm);
-            let middle = steepness(start, place);
-            steepness(place, next) - middle >= middle - first
-        };
-        let mut arms = (0..=STEPS).map(|step| self.arm.starting(part(step)));
-        let arm = arms.find(is_smooth).unwrap_or(self.arm.starting(1.0));
-        let [end, next] = ends(&arm);
-        let bow = bow([start, end], [first, steepness(end, next)]);
-
+    /// Follows its middle from where one cannot tell its lanterns apart any more to the horizon,
+    /// together with one of its banks, and from there on into a hole.
+    fn flow(&mut self, hole: Option<&Sun>) {
+        const STEPS: i32 = 40;
+        let parts = |count: i32| (0..=count).map(move |step| step as f32 / count as f32);
         let mut path = Path::default();
-        let radius = self.hole.radius as f32;
-        for part in (0..STEPS).map(part) {
-            let [place, next] = [part, part + NEXT].map(&bow);
-            let (up, left) = steepness(place, next).sin_cos();
-            let half = 0.12 * (0.3 + 0.7 * part) * radius;
-            path.add(place, [-half * up, half * left]);
+        for part in parts(STEPS) {
+            let away = self.view / (self.deep * FAR * (LIFT / FAR).powf(part));
+            let [middle, bank] = [0.0, 1.0].map(|side| self.floating(away, side));
+            path.add(middle, [0, 1].map(|axis| bank[axis] - middle[axis]));
         }
-        let rise = path.length();
-        for part in (0..=STEPS).map(part) {
-            let [middle, edge] = [1.0, 1.06 + 0.2 * part].map(|it| self.on_arm(&arm, part, it));
-            path.add(middle, [0, 1].map(|axis| edge[axis] - middle[axis]));
-        }
-        self.joint = rise / path.length();
-        (self.path, self.arm) = (path, arm);
-    }
-
-    /// How far below the horizon its middle passes a column, between these two places.
-    fn crossing(&self, x: f32, [mut low, mut high]: [f32; 2]) -> f32 {
-        for _ in 0..12 {
-            let half = (low + high) / 2.0;
-            if self.middle(half) < x {
-                low = half;
-            } else {
-                high = half;
+        if let Some(hole) = hole {
+            let water = path.length();
+            let Bend { down, x, .. } = self.bends[0];
+            let ends = [[x, self.horizon + down], arm(hole, 0.0)];
+            let rise = curve(ends, [0.0, steepness(ends[1], arm(hole, 0.03))]);
+            for part in parts(STEPS).skip(1) {
+                path.add(rise(part), [0.0; 2]);
             }
+            for part in parts(2 * STEPS).skip(1) {
+                path.add(arm(hole, part), [0.0; 2]);
+            }
+            self.over_water = water / path.length();
         }
-        low
+        self.far = path;
     }
 
     /// The column of its middle so many rows below the horizon.
     fn middle(&self, down: f32) -> f32 {
-        let down = down.max(0.02);
-        let part = 1.0 / (1.0 + (self.bend / down).powi(3)) - 0.22 * (down / self.deep).powf(1.5);
-        self.ends[0] + (self.ends[1] - self.ends[0]) * part
+        let next = self.bends.partition_point(|bend| bend.down <= down);
+        let next = next.clamp(1, self.bends.len() - 1);
+        let [from, to] = [next - 1, next].map(|bend| self.bends[bend]);
+        let rows = to.down - from.down;
+        let part = ((down - from.down) / rows).clamp(0.0, 1.0);
+        let rest = 1.0 - part;
+        let start = from.x * (1.0 + 2.0 * part) + from.slope * rows * part;
+        let end = to.x * (1.0 + 2.0 * rest) - to.slope * rows * rest;
+        start * rest * rest + end * part * part
     }
 
-    /// Where something can be seen that floats on it: its column, and how many rows below the horizon.
-    /// `side` goes from -1 to 1, from one bank to the other.
-    pub fn place(&self, away: f32, side: f32) -> [f32; 2] {
+    /// Where something can be seen that floats on it so far away. `side` goes from -1 to 1, from one
+    /// bank to the other.
+    fn floating(&self, away: f32, side: f32) -> [f32; 2] {
         // Its course on a map.
-        let course = |away: f32| (self.middle(self.view / away) - self.ends[0]) * away / self.view;
+        let course = |away: f32| self.middle(self.view / away) * away / self.view;
         let (x, step) = (course(away), 0.03 * away);
         let across = course(away + step) - x;
         let half = side * self.half / across.hypot(step);
         let down = self.view / (away - half * across).max(0.5);
-        [self.ends[0] + (x + half * step) * down, down]
+        [(x + half * step) * down, self.horizon + down]
     }
 
-    /// Where something is on its way along an arm of the disc.
-    fn on_arm(&self, arm: &Arm, way: f32, spread: f32) -> [f32; 2] {
-        let [right, down] = arm.place(way, spread);
-        let radius = self.hole.radius as f32;
-        [
-            self.hole.x as f32 + radius * right,
-            self.hole.y as f32 + radius * down,
-        ]
+    /// The same for a lantern when so much of its way is behind it, from 0 to 1.
+    pub fn place(&self, way: f32, side: f32) -> [f32; 2] {
+        let [near, far] = [NEAR, 1.15 * LIFT].map(|part| self.view / (part * self.deep));
+        self.floating(near + (far - near) * way.powf(PULL), side)
     }
 
-    /// The image of a place on the way of its light, and how much of that can be seen there. Where it
-    /// has just left the water, both are the same.
-    fn image_of(&self, [x, y]: [f32; 2], part: f32) -> ([f32; 2], f32) {
-        let rest = (1.0 - part / self.joint).max(0.0);
-        let foot = (self.horizon + self.lift * rest * rest).max(y);
-        let y = foot + (foot - y) / FORESHORTENED;
-        let way = (y - self.horizon) / self.deep;
-        ([x, y], (WARMTH[0] - WARMTH[1] * way).max(0.0))
+    /// Where light is that has so much of its way from afar behind it, from 0 to 1.
+    pub fn light(&self, way: f32, side: f32) -> [f32; 2] {
+        self.far.at(way, side)
     }
 
-    /// The light that rises out of the water, and its image: first it has the colour of lanterns, and
-    /// in the end the one of the gas.
-    pub fn stream(&self, tick: i32) -> [Layer; 2] {
-        // How many soft spots there are on a pixel of the way, and how many sparks.
-        const DENSITY: [f32; 2] = [1.6, 0.9];
-        // How much of the light of a spark can be seen in the waves, compared to the rest.
-        const SMEARED: f32 = 0.55;
-        let mut lights = [0, 1].map(|_| Layer::new(self.size));
-        let size = (self.hole.radius as f32 / 13.0).sqrt();
-        // On the arm, a thread of light turns into gas.
-        let end = self.joint + 0.35 * (1.0 - self.joint);
-        let [spots, sparks] = DENSITY.map(|density| (density * self.path.length()) as usize);
-        for i in 0..spots {
-            let part = (i as f32 + 0.5) / spots as f32;
-            let wide = (0.78 + 0.7 * part) * size;
-            let rest = ((end - part) / (end - 0.75 * self.joint)).clamp(0.0, 1.0);
-            let strength = 0.22 * rest / wide;
-            let gas = (1.5 * part).min(1.0);
-            let place = self.path.at(part, 0.0);
-            let (image, seen) = self.image_of(place, part);
-            // Waves make it longer.
-            let long = 1.0 + part;
-            for (light, color) in lights.iter_mut().zip([1.0 - gas, gas]) {
-                light.glow(place, color * strength, [wide; 2]);
-                light.glow(image, color * seen * strength / long, [wide, wide * long]);
+    /// How many pixels there are on that way.
+    pub fn length(&self) -> f32 {
+        self.far.length()
+    }
+
+    /// How much of its way from the water into the light of the gas is behind it then.
+    pub fn risen(&self, way: f32) -> f32 {
+        ((way - self.over_water) / (1.0 - self.over_water).max(f32::EPSILON)).clamp(0.0, 1.0)
+    }
+
+    /// The ribbon, from the water to its end.
+    pub fn ribbon(&self) -> impl Iterator<Item = Strand> {
+        let steps = (2.0 * self.length()) as i32;
+        let ways = (0..steps).map(move |step| step as f32 / steps as f32);
+        let ways = ways.filter(|way| *way > self.over_water);
+        ways.map(|way| {
+            let part = self.risen(way);
+            Strand {
+                place: self.light(way, 0.0),
+                half: RIBBON * self.radius * (1.6 * part).min(1.0),
+                part,
             }
-        }
-        for i in 0..sparks {
-            let part = (0.5 + 0.618_034 * i as f32 + 0.003 * tick as f32).fract();
-            let place = self.path.at(part, noise(31, i) + noise(32, i) - 1.0);
-            let strength = (0.2 + 0.6 * noise(34, i).powf(1.5)) * (1.0 - 0.75 * part);
-            let light = &mut lights[usize::from(noise(33, i) <= 1.5 * part)];
-            let (image, seen) = self.image_of(place, part);
-            for ([x, y], seen) in [(place, 1.0), (image, SMEARED * seen)] {
-                light.add(x.floor() as i32, y.floor() as i32, seen * strength);
-            }
-        }
-        lights
+        })
     }
+}
 
-    /// How far away lanterns begin, and how long their way is: they come from below the window, and
-    /// leave the water when they are hardly to be seen.
-    pub fn course(&self) -> [f32; 2] {
-        let [near, far] = [1.3 * self.deep, 1.15 * self.lift].map(|down| self.view / down);
-        [near, far - near]
-    }
-
-    /// The light on the water far away, where nobody can tell one lantern from the next.
-    pub fn shine(&self, light: &mut Layer, calm: &Layer, clear: &Layer) {
-        let (width, height) = self.size;
-        for y in (self.horizon + self.lift) as i32..height {
-            let down = y as f32 + 0.5 - self.horizon;
-            let strength = 0.07 * (1.6 - 2.5 * down / self.deep).clamp(0.0, 1.0);
-            let (middle, half) = (self.middle(down), 0.8 * (self.half * down.max(1.0) + 1.0));
-            for x in 0..width {
-                let away = (x as f32 + 0.5 - middle) / half;
-                light.add(x, y, strength * (-away * away).exp());
-            }
-        }
-        // A thread that is as wide as a pixel, in every column between these places.
-        let ends = [self.lift, 0.24 * self.deep];
-        let [start, end] = ends.map(|down| self.middle(down));
-        let count = (end - start).max(1.0) as i32;
-        for i in 0..count {
-            let (part, x) = (i as f32 / count as f32, start + i as f32 + 0.5);
-            let (y, rest) = (self.horizon + self.crossing(x, ends), 1.0 - part);
-            let strength = 0.5 * rest.powf(1.5) * (1.0 - 0.75 * calm.at(x as i32, y as i32));
-            light.glow([x, y], strength, [0.78 + 0.7 * part; 2]);
-            light.glow([x, y + 1.6], 0.05 * rest, [1.84; 2]);
-        }
-        let far = [1.15 / 0.6 * self.lift, self.lift].map(|down| self.view / down);
-        for i in 0..2 * width as usize / 5 {
-            let [way, side] = SPREAD.map(|step| (0.5 + step * i as f32).fract());
-            let [x, down] = self.place(far[0] + (far[1] - far[0]) * way, 2.0 * side - 1.0);
-            let (x, y) = (x.floor() as i32, (self.horizon + down) as i32);
-            light.add(x, y, (0.2 + 0.35 * noise(62, i)) * (1.0 - clear.at(x, y)));
+/// Where it goes on in the same direction, it does so without a corner. It never gets further to the
+/// side than the places are where it turns around.
+fn smooth<const COUNT: usize>(mut bends: [Bend; COUNT]) -> [Bend; COUNT] {
+    let slope = |a: &Bend, b: &Bend| (b.x - a.x) / (b.down - a.down);
+    bends[0].slope = slope(&bends[0], &bends[1]);
+    for i in 1..COUNT - 1 {
+        let [above, below] = [i - 1, i].map(|i| slope(&bends[i], &bends[i + 1]));
+        if above * below > 0.0 {
+            bends[i].slope = 2.0 * above * below / (above + below);
         }
     }
+    bends
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::path::distance;
     use super::*;
-    use std::f32::consts::PI;
 
     const SIZE: (i32, i32) = (251, 126);
+    const HOLES: [Sun; 5] = [
+        sun(44, 62, 13),
+        sun(36, 53, 19),
+        sun(12, 70, 6),
+        sun(60, 55, 16),
+        sun(20, 60, 4),
+    ];
 
-    fn river() -> River {
-        let hole = Sun {
-            x: 40,
-            y: 56,
-            radius: 13,
-        };
-        let space = Space {
-            ford: 157,
-            ..Space::new(SIZE.0, &hole)
-        };
-        River::new(SIZE, 80, hole, &space)
+    const fn sun(x: i32, y: i32, radius: i32) -> Sun {
+        Sun { x, y, radius }
     }
 
-    /// On their way, they get smaller and smaller, until their light leaves the water.
-    #[test]
-    fn it_leads_to_the_hole() {
-        let river = river();
-        let ways = [5.0, 8.0, 12.0, 18.0].map(|away| river.place(away, 0.0));
-        assert!(
-            ways.is_sorted_by(|a, b| a[0] > b[0] && a[1] > b[1]),
-            "{ways:?}"
-        );
-        // It passes below the hole on its way to the left, goes around the left end of the disc, and
-        // gets closer there.
-        let ways = [0.0, river.joint, 1.0].map(|part| river.path.at(part, 0.0));
-        let [start, joint, end] = ways;
-        assert_eq!(start, [river.middle(river.lift), 80.0 + river.lift]);
-        assert!(start[0] > 40.0 + 13.0 && joint[0] < 40.0 - 13.0, "{ways:?}");
-        assert!(joint[1] > 56.0 && end[1] < 56.0, "{ways:?}");
-        assert!(distance(end, [40.0, 56.0]) < 2.0 * 13.0, "{ways:?}");
-        let left = (0..=100).map(|i| river.path.at(i as f32 / 100.0, 0.0)[0]);
-        assert!((1.0..12.0).contains(&left.fold(f32::MAX, f32::min)));
+    /// So many places on the way of its light, from afar to the disc.
+    fn way_of(river: &River, count: usize) -> Vec<[f32; 2]> {
+        let parts = (0..=count).map(|i| i as f32 / count as f32);
+        parts.map(|part| river.light(part, 0.0)).collect()
     }
 
-    /// From the water on, its light turns towards the hole all the time, and never at a corner.
     #[test]
-    fn gravity_bends_its_way() {
-        for (x, y, radius) in [
-            (40, 56, 13),
-            (15, 40, 13),
-            (17, 34, 7),
-            (20, 50, 16),
-            (90, 45, 20),
-        ] {
-            let hole = Sun { x, y, radius };
-            let river = River::new(SIZE, 80, hole, &Space::new(SIZE.0, &hole));
-            let down = [1.04, 1.0].map(|part| part * river.lift);
-            let water = down.map(|down| [river.middle(down), river.horizon + down]);
-            let first = steepness(water[0], water[1]);
-            // Beyond the left end of the disc, what one sees of that is bent as well.
-            let count = (river.path.length() / 2.0) as usize;
-            let parts = (0..=count).map(|step| step as f32 / count as f32);
-            let parts: Vec<f32> = parts.collect();
-            let mut before = first;
-            for pair in parts.windows(2) {
-                let [from, to] = [pair[0], pair[1]].map(|part| river.path.at(part, 0.0));
-                let way = steepness(from, to);
-                let turn = (way - before + PI).rem_euclid(2.0 * PI) - PI;
-                let turn = turn.to_degrees();
-                let least = if pair[1] < river.joint { -0.5 } else { -9.0 };
-                assert!(
-                    (least..45.0).contains(&turn),
-                    "{turn} at {from:?} with {hole:?}"
-                );
-                before = way;
-            }
+    fn lanterns_get_smaller_on_their_way() {
+        let river = River::new(SIZE, 80, &HOLES[0], 157);
+        let ways = (0..=50).map(|i| river.place(i as f32 / 50.0, 0.0));
+        let ways: Vec<[f32; 2]> = ways.collect();
+        assert!(ways.is_sorted_by(|a, b| a[1] > b[1]), "{ways:?}");
+        // They come from below the window, and get as far as the horizon.
+        assert!(ways[0][1] > 126.0 && (80.0..83.0).contains(&ways[50][1]));
+        // Nothing hides them.
+        let is_free = |place: &[f32; 2]| place[1] < 84.0 || (157.0..251.0).contains(&place[0]);
+        assert!(ways.iter().all(is_free), "{ways:?}");
+    }
+
+    /// It has the same direction as the gas there, and never turns back or around a corner.
+    #[test]
+    fn its_light_slides_onto_the_disc() {
+        for hole in HOLES {
+            let river = River::new(SIZE, 80, &hole, 157);
+            let way = way_of(&river, 200);
+            assert!(distance(way[200], arm(&hole, 1.0)) < 0.1, "{hole:?}");
+            let back = way.windows(2).map(|pair| pair[1][0] - pair[0][0]);
+            assert!(back.fold(0.0, f32::max) < 0.05, "{hole:?}");
+            let rim = arm(&hole, 0.0);
+            let arrival = way.iter().position(|place| distance(*place, rim) < 1.5);
+            let turns = way.windows(3).map(|places| {
+                let [first, second] = [0, 1].map(|step| steepness(places[step], places[step + 1]));
+                (second - first).abs().to_degrees()
+            });
+            // It comes from a bend, and goes around the hole in the end.
+            let turns = turns.take(arrival.expect("it gets there") + 5).skip(5);
+            assert!(turns.fold(0.0, f32::max) < 4.0, "{hole:?}");
         }
     }
 
-    /// It begins at the same place, and the window ends below it.
+    /// Nobody can see where the river ends and the ribbon begins.
     #[test]
-    fn its_light_has_an_image_in_the_water() {
-        let river = river();
-        for part in (0..=20).map(|i| i as f32 / 20.0) {
-            let place = river.path.at(part, 0.0);
-            let (image, rest) = river.image_of(place, part);
-            assert!(image[1] >= place[1] && image[1] < 126.0 && rest < 1.0);
-            assert!(part > 0.0 || image == place);
+    fn its_light_gets_wider_bit_by_bit() {
+        for hole in HOLES {
+            let river = River::new(SIZE, 80, &hole, 157);
+            let strands: Vec<Strand> = river.ribbon().collect();
+            let widths = strands.windows(2).map(|pair| pair[1].half - pair[0].half);
+            assert!(strands[0].half < 0.1, "{hole:?}");
+            assert!(widths.fold(0.0, f32::max) < 0.1, "{hole:?}");
+            let last = strands.last().map(|strand| strand.half);
+            assert_eq!(last, Some(RIBBON * hole.radius as f32));
         }
+    }
+
+    /// Then nobody can see the disc any more.
+    #[test]
+    fn its_light_stays_on_the_water_when_the_hole_has_set() {
+        let hole = Sun { y: 110, ..HOLES[0] };
+        let river = River::new(SIZE, 80, &hole, 157);
+        let way = way_of(&river, 100);
+        assert!(way.iter().all(|place| place[1] >= 80.0), "{way:?}");
     }
 }

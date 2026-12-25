@@ -21,7 +21,8 @@ mod space;
 mod winter;
 
 use super::color::Rgb;
-use super::look::{Look, PAPER, northern_lights};
+use super::hole::nearness;
+use super::look::{Look, PAPER, gas, northern_lights};
 use super::motion::wave;
 use super::picture::Picture;
 use crate::game::GameMode;
@@ -45,6 +46,8 @@ const RINGS: [f32; 6] = [0.05, 0.14, 0.26, 0.42, 0.62, 0.86];
 const RING_NIGHTS: [f32; 5] = [0.32, 0.56, 0.76, 0.9, 1.0];
 /// The halo is wider than high.
 const HALO_WIDTH: f32 = 1.2;
+/// How much higher something is than its image in calm water.
+const MIRRORED: f32 = 1.45;
 const WINDOW_LIGHTS: [Rgb; 2] = [Rgb::hex(0xffcb6b), Rgb::hex(0xffe9b8)];
 /// There are no stars and no lit windows within so many columns and rows of pixels from a word. They
 /// would look like points.
@@ -159,7 +162,7 @@ impl Landscape {
             petals: PETALS,
             windows: [12, 12],
             lights: 7,
-            space: Space::new(width, &sun),
+            space: Space::new(width),
             winter: Winter::new((width, horizon), &sun),
         }
     }
@@ -189,9 +192,6 @@ impl Landscape {
         };
         let mut stars = view.stars(self.stars, tick);
         let is_hole = self.place == GameMode::Endless;
-        if is_hole {
-            view.space(self, tick, rings);
-        }
         if self.place == GameMode::Classic {
             // They come from behind the horizon beside the cathedral.
             let Site { x, height, .. } = self.winter.cathedral;
@@ -213,7 +213,7 @@ impl Landscape {
             GameMode::Marathon => view.mountains(),
             GameMode::Sprint => view.oasis(),
             GameMode::Ultra => view.sea(),
-            GameMode::Endless => {}
+            GameMode::Endless => view.space(self, tick, rings),
             GameMode::Classic => lights = view.winter(self),
             GameMode::Zen => view.garden(self.bloom, self.petals, tick),
             GameMode::Challenge => lights = view.palace(self.lights),
@@ -312,6 +312,8 @@ impl Painting {
 fn sunlight(landscape: &Landscape, y: i32, height: i32) -> Rgb {
     let Landscape { look, haze, .. } = landscape;
     let low = match landscape.place {
+        // It is the light of the gas.
+        GameMode::Endless => return gas(nearness(landscape.level))[2],
         GameMode::Classic => 1.0,
         _ => ((y as f32 / height as f32 - 0.26) / 0.14).clamp(0.0, 1.0),
     };
@@ -477,7 +479,7 @@ impl View {
     fn lake(&mut self, darkness: f32) {
         for y in self.horizon..self.height {
             let depth = (y - self.horizon) as f32;
-            let source = (self.horizon - 1 - (1.45 * depth).round() as i32).max(0);
+            let source = (self.horizon - 1 - (MIRRORED * depth).round() as i32).max(0);
             let shift = (1.3 * (1.9 * depth + self.wave).sin()).round() as i32;
             let part = darkness + 0.3 * depth / (self.height - self.horizon) as f32;
             for x in 0..self.width {

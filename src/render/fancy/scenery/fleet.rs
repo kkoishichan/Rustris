@@ -1,30 +1,36 @@
-//! The lanterns on the river, and those far out on the sea. Every line that has been cleared lights
-//! one.
+//! The lanterns on the river. Every line that has been cleared lights one.
 
 use std::iter::repeat_n;
 
-use super::super::hole::calmed;
 use super::super::look::Fire;
 use super::super::picture::Picture;
 use super::lantern::{Lantern, SPARK};
 use super::layer::Layer;
 use super::river::River;
 use super::space::Space;
-use super::{Place, Ring, spread};
+use super::{MIRRORED, Place, Ring, spread};
 use crate::render::noise::noise;
 
-/// How many there are at the beginning: on the river, and out on the sea.
-const FEWEST: [usize; 2] = [9, 6];
+/// How many there are at the beginning: those that one can tell apart, and those that are far away.
+const FEWEST: [usize; 2] = [8, 10];
 /// Where the first one is on the river: a part of the way to the hole, and one of the way from bank to
 /// bank.
 const START: [f32; 2] = [0.298, 0.056];
-/// How far all of them go on with every ten lines, and in every step of the waves. In between, a new
-/// one is the only thing that changes.
-const DRIFT: [f32; 2] = [0.5, 0.004];
+/// How far all of them go on with every ten lines, and in every step of the waves: parts of their way.
+/// In between, a new one is the only thing that changes.
+const DRIFT: [f32; 2] = [0.045, 0.0004];
 /// How high they are, compared to how far they are below the horizon.
-const SIZE: f32 = 0.21;
-/// How far out they are only sparks: parts of the way from the horizon to the lower edge of the window.
-const FAR: [f32; 2] = [0.03, 0.2];
+const SIZE: f32 = 0.18;
+/// How many lights there are on a pixel of the way up to the disc at first and after so many lines, and
+/// how far they go in every step.
+const LIGHTS: [f32; 2] = [0.4, 0.8];
+const BRIGHT: f32 = 100.0;
+const RISE: f32 = 0.0015;
+/// Right behind something to read, no light is as strong as this.
+const CALM: f32 = 0.42;
+
+/// More places than that are not tried: they are all too close to others.
+const MOST: usize = 500;
 
 pub struct Fleet<'a> {
     river: &'a River,
@@ -36,21 +42,21 @@ pub struct Fleet<'a> {
 /// Where a lantern has been put on the river.
 struct Start {
     number: usize,
-    /// How far that is on the way to the hole, and where between the banks, which are at -1 and 1.
+    /// How much of the way to the hole that is, and where between the banks, which are at -1 and 1.
     way: f32,
     side: f32,
     /// The line that has lit it, or 0 if it has been there from the beginning.
     line: usize,
 }
 
-/// A lantern out on the sea, which is as small as a pixel.
+/// A lantern that is so far away that it is as small as a pixel.
 struct Spark {
     place: (i32, i32),
     line: usize,
 }
 
-/// Whether the lantern of a line is on the river. That gets full, so more and more of them are out on
-/// the sea.
+/// Whether the lantern of a line is close. There is not much room for them there, so more and more of
+/// them are far away.
 fn is_near(line: usize) -> bool {
     let count = |lines: usize| (1.5 * (lines as f32).sqrt()) as usize;
     count(line) > count(line - 1)
@@ -70,41 +76,60 @@ impl<'a> Fleet<'a> {
         far.splice(0..0, repeat_n(0, FEWEST[1]));
         far.extend(fleet.launch(near, hidden));
         far.sort_unstable();
-        let ford = space.ford as f32;
-        let size = [river.size.0 as f32 - ford, (FAR[1] - FAR[0]) * river.deep];
-        let place = |number: usize| {
-            let [across, down] = spread(63, number, 1.0);
-            let y = river.horizon + FAR[0] * river.deep + size[1] * down;
-            ((ford + size[0] * across) as i32, y as i32)
-        };
-        let is_free = |place: &(i32, i32)| !hidden.is_some_and(|hidden| is_inside(*place, hidden));
-        // It would be nothing but light if there were a lantern for every one of its pixels.
-        far.truncate((0.3 * size[0] * size[1]) as usize);
-        let places = (0..).map(place).filter(is_free);
-        let sparks = far.into_iter().zip(places);
-        fleet.sparks = sparks.map(|(line, place)| Spark { place, line }).collect();
+        let is_hidden = |place| hidden.is_some_and(|hidden| is_inside(place, hidden));
+        let mut places: Vec<(i32, i32)> = Vec::new();
+        for (x, y) in (0..MOST).map(|number| fleet.far_away(number)) {
+            if places.len() == far.len() {
+                break;
+            }
+            let is_on_water = y > river.horizon as i32;
+            // Side by side, two of them would be a spot.
+            let is_close =
+                |other: &(i32, i32)| (other.0 - x).abs() <= 1 && (other.1 - y).abs() <= 1;
+            if is_on_water && !is_hidden((x, y)) && !places.iter().any(is_close) {
+                places.push((x, y));
+            }
+        }
+        // As soon as there is no room any more, new ones take the places of those that have been there
+        // for the longest time.
+        let count = places.len();
+        let sparks = places.into_iter().enumerate().map(|(number, place)| {
+            let line = far[number..].iter().step_by(count).next_back();
+            let line = line.copied().unwrap_or(0);
+            Spark { place, line }
+        });
+        fleet.sparks = sparks.collect();
         fleet
+    }
+
+    /// Where one of the lanterns is that nobody can tell apart. The more there are, the more room they
+    /// need.
+    fn far_away(&self, number: usize) -> (i32, i32) {
+        let [way, side] = spread(63, number, 1.0);
+        let side = (2.0 * side - 1.0) * (1.0 + number as f32 / 30.0).min(2.4);
+        let [x, y] = self.river.light(way * self.river.over_water, side);
+        (x as i32, y as i32)
     }
 
     /// Puts a lantern on the river for each of these lines. Returns those for which there is no room.
     fn launch(&mut self, mut lines: Vec<usize>, hidden: Option<Place>) -> Vec<usize> {
-        // Beyond that, all places are too close to others.
-        const MOST: usize = 500;
         let mut others = Vec::new();
         let mut count = 0;
         for number in 0..MOST {
             let Some(&line) = lines.get(count) else {
                 break;
             };
-            let start = self.start(number, line);
-            if self
-                .starts
-                .iter()
-                .any(|other| self.are_in_a_row(&start, other))
-            {
+            let [way, side] = spread(41, number, 0.5);
+            let start = Start {
+                number,
+                way: (way + START[0]) % 1.0,
+                side: 2.0 * ((side + START[1]) % 1.0) - 1.0,
+                line,
+            };
+            let lantern = self.lantern(&start, 0, &others);
+            if lantern.part <= 0.5 {
                 continue;
             }
-            let lantern = self.lantern(&start, 0, &others);
             // Those that are hidden during a game burn as well, but do not count.
             count += usize::from(self.is_seen(&lantern, hidden));
             self.starts.push(start);
@@ -113,37 +138,16 @@ impl<'a> Fleet<'a> {
         lines.split_off(count)
     }
 
-    fn start(&self, number: usize, line: usize) -> Start {
-        let [way, side] = spread(41, number, 0.5);
-        let way = (way + START[0]) % 1.0;
-        let side = 2.0 * ((side + START[1]) % 1.0) - 1.0;
-        Start {
-            number,
-            way: way * self.river.course()[1],
-            side: side * (0.45 + 0.55 * side.abs()),
-            line,
-        }
-    }
-
-    /// Whether one of them would be right behind the other.
-    fn are_in_a_row(&self, one: &Start, other: &Start) -> bool {
-        let least = 1.5 * (30.0 / (one.number + 1) as f32).min(1.0).sqrt();
-        let between = (one.way - other.way).abs();
-        let between = between.min(self.river.course()[1] - between);
-        (one.side - other.side).abs() * self.river.half < 0.3 && between < least
-    }
-
     /// The one that has been put there, beside others.
     fn lantern(&self, start: &Start, tick: i32, others: &[Lantern]) -> Lantern {
         let river = self.river;
         let gone = DRIFT[0] * (self.lines / 10) as f32 + DRIFT[1] * tick as f32;
-        let [near, whole] = river.course();
-        let [x, down] = river.place(near + (start.way + gone) % whole, start.side);
+        let [x, y] = river.place((start.way + gone) % 1.0, start.side);
         // In a low window, they would be too small.
         let size = SIZE * (45.0 / river.deep).max(1.0).powf(0.35);
         let mut lantern = Lantern {
-            place: [x, river.horizon + down],
-            height: size * down * (0.92 + 0.16 * noise(73, start.number)),
+            place: [x, y],
+            height: size * (y - river.horizon) * (0.92 + 0.16 * noise(73, start.number)),
             number: start.number,
             part: 1.0,
             flare: 0.0,
@@ -178,23 +182,45 @@ impl<'a> Fleet<'a> {
         ring.map_or(0.0, |ring| ring.strength)
     }
 
-    /// Paints them and the light of the river onto the water. `flame` is how strong that is. `calm`
-    /// tells how close something to read is at a pixel, and `clear` the same for boards as well.
+    /// The light that leaves the water and rises to the disc, and its image.
+    fn rise(&self, light: &mut Layer, tick: i32, clear: &Layer) {
+        let river = self.river;
+        let [first, most] = LIGHTS;
+        let lights = first + (most - first) * (self.lines as f32 / BRIGHT).min(1.0);
+        for i in 0..(lights * river.length()) as usize {
+            let way = (0.5 + 0.618_034 * i as f32 + RISE * tick as f32).fract();
+            let [x, y] = river.light(way, noise(31, i) + noise(32, i) - 1.0);
+            // It gets lost in the light of the gas.
+            let left = (1.0 - 1.5 * river.risen(way)).max(0.0);
+            let strength = left * (0.35 + 0.5 * noise(34, i));
+            let mut add = |y: f32, strength: f32| {
+                let (x, y) = (x as i32, y as i32);
+                light.add(x, y, strength * (1.0 - clear.at(x, y)));
+            };
+            add(y, strength);
+            // The image of what is above the water.
+            if y < river.horizon {
+                let foot = river.horizon + (river.horizon - y) / MIRRORED;
+                add(foot, 0.35 * strength);
+            }
+        }
+    }
+
+    /// Paints them and their light onto the water. `flame` is how strong that is. `calm` tells how
+    /// close something to read is at a pixel, and `clear` the same for boards as well.
     pub fn draw(
         &self,
         picture: &mut Picture,
         (tick, rings): (i32, &[Ring]),
-        (fire, flame): (&Fire, f32),
+        flame: f32,
         [calm, clear]: [&Layer; 2],
     ) {
-        let (width, height) = self.river.size;
+        let (fire, (width, height)) = (Fire::of_lanterns(), self.river.size);
         let mut light = Layer::new((width, height));
-        self.river.shine(&mut light, calm, clear);
+        self.rise(&mut light, tick, clear);
         for (number, spark) in self.sparks.iter().enumerate() {
             let (x, y) = spark.place;
-            // The horizon is not a sharp line of light.
-            let down = (y as f32 - self.river.horizon) / self.river.deep / FAR[1];
-            let strength = (0.12 + 0.36 * down) * (0.7 + 0.6 * noise(65, number));
+            let strength = 0.4 + 0.35 * noise(65, number);
             light.add(x, y, strength * (1.0 - clear.at(x, y)));
             let middle = [x, y].map(|place| place as f32 + 0.5);
             light.glow(middle, self.flare(spark.line, rings), [2.4, 1.4]);
@@ -205,7 +231,7 @@ impl<'a> Fleet<'a> {
             .partition(|lantern| lantern.height < SPARK);
         for Lantern { place: [x, y], .. } in sparks {
             let (x, y) = (x.floor() as i32, y as i32);
-            light.add(x, y, 0.32 * (1.0 - clear.at(x, y)));
+            light.add(x, y, 0.5 * (1.0 - clear.at(x, y)));
         }
         // They burn lower on their way past words, and go out before one could see only half of them.
         let lanterns = lanterns.into_iter().map(|lantern| {
@@ -217,19 +243,17 @@ impl<'a> Fleet<'a> {
         for lantern in &lanterns {
             lantern.shine(&mut light);
         }
-        for y in self.river.horizon as i32..height {
-            for x in 0..width {
-                // Where many of them are, it does not get white.
-                let strength = flame * light.at(x, y);
-                let strength = if strength > 0.6 {
-                    0.6 + 0.28 * ((strength - 0.6) / 0.5).tanh()
-                } else {
-                    strength
-                };
-                let strength = calmed(strength, calm.at(x, y));
-                if let Some(water) = picture.color_at(x, y).filter(|_| strength > 0.0) {
-                    picture.dot(x, y, water.lit(fire.light(strength)));
-                }
+        for (x, y) in (0..height).flat_map(|y| (0..width).map(move |x| (x, y))) {
+            // Where many of them are, it does not get white.
+            let strength = flame * light.at(x, y);
+            let strength = if strength > 0.6 {
+                0.6 + 0.28 * ((strength - 0.6) / 0.5).tanh()
+            } else {
+                strength
+            };
+            let strength = calmed(strength, calm.at(x, y));
+            if let Some(water) = picture.color_at(x, y).filter(|_| strength > 0.0) {
+                picture.dot(x, y, water.lit(fire.light(strength)));
             }
         }
         for lantern in &lanterns {
@@ -241,6 +265,16 @@ impl<'a> Fleet<'a> {
             }
         }
     }
+}
+
+/// Close to something to read, light gets weaker: the brighter it is, the more of it is lost. `calm`
+/// goes from 0, which is far away, to 1.
+fn calmed(strength: f32, calm: f32) -> f32 {
+    if calm <= 0.0 {
+        return strength;
+    }
+    let most = CALM * (1.0 - (-strength / CALM).exp());
+    strength + (most - strength) * calm
 }
 
 fn is_inside((x, y): (i32, i32), ((left, top), (width, height)): Place) -> bool {
@@ -268,19 +302,20 @@ mod tests {
             lines,
             hidden,
             ford: 157,
-            ..Space::new(SIZE.0, &HOLE)
+            ..Space::new(SIZE.0)
         }
     }
 
-    fn river(lines: usize) -> River {
-        River::new(SIZE, 80, HOLE, &space(lines, None))
+    fn river() -> River {
+        River::new(SIZE, 80, &HOLE, 157)
     }
 
-    /// During a level, nothing else changes, and one can always see it.
+    /// During a level, nothing else changes, and one can always see it. When the river is full, it
+    /// takes the place of an old one.
     #[test]
     fn every_line_lights_a_lantern() {
         for lines in (1..200).filter(|lines| lines % 10 > 0) {
-            let river = river(lines);
+            let river = river();
             let [before, after] =
                 [lines - 1, lines].map(|lines| Fleet::new(&river, &space(lines, Some(HIDDEN))));
             let [old, new] = [&before, &after].map(|fleet| fleet.lanterns(0, &[]));
@@ -288,6 +323,7 @@ mod tests {
                 fleet.sparks.iter().map(|spark| spark.place).collect()
             };
             assert!(places(&after).starts_with(&places(&before)));
+            assert!(before.sparks.iter().all(|spark| spark.line < lines));
             for lantern in &old {
                 let same = new.iter().find(|one| one.number == lantern.number);
                 let same = same.expect("it burns");
@@ -296,21 +332,23 @@ mod tests {
             let is_new = |lantern: &&Lantern| old.iter().all(|one| one.number != lantern.number);
             let on_river = new.iter().filter(is_new);
             let on_river = on_river.filter(|lantern| after.is_seen(lantern, Some(HIDDEN)));
-            let at_sea = after.sparks.len() - before.sparks.len();
-            assert_eq!(on_river.count() + at_sea, 1, "after {lines} lines");
+            let far = after.sparks.iter().filter(|spark| spark.line == lines);
+            assert_eq!(on_river.count() + far.count(), 1, "after {lines} lines");
         }
     }
 
     /// They only go out bit by bit.
     #[test]
     fn no_lantern_burns_in_front_of_another() {
-        let river = river(150);
+        let river = river();
         let fleet = Fleet::new(&river, &space(150, None));
         let mut before = fleet.lanterns(0, &[]);
         for tick in 1..400 {
             let lanterns = fleet.lanterns(tick, &[]);
-            // The others are only sparks.
-            let is_lantern = |(_, one): &(usize, &Lantern)| one.height >= SPARK;
+            // The others are only sparks, or still below the window.
+            let is_lantern = |(_, one): &(usize, &Lantern)| {
+                one.height >= SPARK && one.place[1] - one.height < SIZE.1 as f32
+            };
             for (i, one) in lanterns.iter().enumerate().filter(is_lantern) {
                 let old = before.iter().find(|old| old.number == one.number).unwrap();
                 // Those that have reached the end begin once more.
@@ -334,7 +372,7 @@ mod tests {
     /// Only the lanterns of the lines whose light is still on its way through the sky.
     #[test]
     fn new_lanterns_flare_up() {
-        let river = river(74);
+        let river = river();
         let fleet = Fleet::new(&river, &space(74, Some(HIDDEN)));
         let rings = [0.2, 0.5].map(|strength| Ring {
             distance: 5.0,
@@ -343,5 +381,16 @@ mod tests {
         let flares = [74, 73, 72, 0].map(|line| fleet.flare(line, &rings));
         assert_eq!(flares, [0.5, 0.2, 0.0, 0.0]);
         assert_eq!(fleet.flare(74, &[]), 0.0);
+    }
+
+    #[test]
+    fn light_gives_way_to_words() {
+        let strengths = [0.0, 0.1, 0.3, 0.6, 1.0];
+        assert_eq!(strengths.map(|light| calmed(light, 0.0)), strengths);
+        let behind = strengths.map(|light| calmed(light, 1.0));
+        assert!(behind.is_sorted_by(|a, b| a < b) && behind[4] < CALM);
+        // What is faint anyway stays as it is.
+        assert!((behind[1] - 0.1).abs() < 0.02, "{behind:?}");
+        assert!(behind[2] < calmed(0.3, 0.5) && calmed(0.3, 0.5) < 0.3);
     }
 }

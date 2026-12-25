@@ -14,16 +14,18 @@ use crate::render::{Ending, SoloState};
 
 /// How much light the landscape loses, and how much if there is a lot to read in front of the sun.
 const DIMMED: [f32; 2] = [0.4, 0.47];
-/// The same in space, where it is dark anyway. Glowing gas would look like dust without its light.
-const DIMMED_SPACE: f32 = 0.12;
+/// The same beside a black hole, where it is dark anyway.
+const DIMMED_SPACE: f32 = 0.3;
 const DIMMED_WINTER: f32 = 0.28;
 /// How much of the moon gets lost behind thin clouds if there is something to read in front of it.
 const VEIL: f32 = 0.5;
-/// How far above the sea the middle of a black hole is, as a multiple of its radius.
-pub const ABOVE_SEA: f32 = 1.85;
-/// How strong its light and the one of the lanterns are when the game has been lost, and after a
-/// record.
-const EMBERS: [f32; 2] = [0.35, 0.5];
+/// How far above the water the middle of a black hole is, as a multiple of its radius. The lower end of
+/// its disc nearly touches that.
+pub const ABOVE_WATER: f32 = 1.5;
+/// How strong its light and the one of the lanterns are during a game, when that has been lost, and
+/// after a record.
+const GLOW: [f32; 2] = [0.92, 0.96];
+const EMBERS: [f32; 2] = [0.45, 0.5];
 const BLAZE: [f32; 2] = [1.0, 1.08];
 /// How red the sun gets on its way down. Something may be called out in front of it.
 const HAZE: f32 = 0.7;
@@ -63,7 +65,7 @@ pub fn size_of_hole(level: u32, height: i32) -> f32 {
     (0.1 + 0.05 * hole::nearness(level)) * height as f32
 }
 
-/// On the left of the board as well, above the sea. `rise` is how much of a level has been completed.
+/// On the left of the board as well, above the water. `rise` is how much of a level has been completed.
 fn black_hole(level: u32, size: (i32, i32), rise: f32) -> Sun {
     let room = Room::new(size, GameMode::Endless);
     let height = size.1 as f32;
@@ -71,28 +73,23 @@ fn black_hole(level: u32, size: (i32, i32), rise: f32) -> Sun {
     let left = (room.x - if room.x > 90 { 37 } else { 4 }) as f32;
     let way = 0.03 * height;
     let best = |radius: f32| {
-        let y = horizon(size.1) as f32 - ABOVE_SEA * radius - way;
-        [(left - 1.65 * radius).max(1.1 * radius), y]
+        let y = horizon(size.1) as f32 - ABOVE_WATER * radius - way;
+        [(left - 1.75 * radius).max(1.1 * radius), y]
     };
     let largest = size_of_hole(level, size.1).min(left / 2.6);
-    let highest = hole::beside(largest, best, |row| room.left_edge(row));
-    Sun {
-        y: highest.y + (way * (1.0 - rise)).round() as i32,
-        ..highest
-    }
+    let highest = hole::beside(largest, false, best, |row| room.left_edge(row));
+    highest.map_or_else(
+        || sunset(GameMode::Endless, size),
+        |highest| Sun {
+            y: highest.y + (way * (1.0 - rise)).round() as i32,
+            ..highest
+        },
+    )
 }
 
 /// When words are where the sun would be, only its light can still be seen.
-pub fn sunset(mode: GameMode, level: u32, size: (i32, i32)) -> Sun {
-    if mode != GameMode::Endless {
-        return sun(mode, size, SUNSET);
-    }
-    let radius = size_of_hole(level, size.1.min(5 * size.0 / 8));
-    Sun {
-        x: (0.17 * size.0 as f32) as i32,
-        y: horizon(size.1) - (ABOVE_SEA * radius).round() as i32,
-        radius: radius.round() as i32,
-    }
+pub fn sunset(mode: GameMode, size: (i32, i32)) -> Sun {
+    sun(mode, size, SUNSET)
 }
 
 pub fn landscape(game: &Game, state: &SoloState, size: (i32, i32)) -> Landscape {
@@ -113,7 +110,8 @@ pub fn landscape(game: &Game, state: &SoloState, size: (i32, i32)) -> Landscape 
     // There are more of them with every line, but they never fill the sky.
     match game.mode {
         GameMode::Endless => {
-            landscape.dimmed = DIMMED_SPACE;
+            let is_record = ending(state) == Some(Ending::Record);
+            landscape.dimmed = DIMMED_SPACE * if is_record { 0.75 } else { 1.0 };
             let space = &mut landscape.space;
             space.lines = game.lines as usize;
             space.ford = room.x + 13 * room.block;
@@ -121,7 +119,7 @@ pub fn landscape(game: &Game, state: &SoloState, size: (i32, i32)) -> Landscape 
             [space.heat, space.flame] = match ending(state) {
                 Some(Ending::Lost) => EMBERS,
                 Some(Ending::Record) => BLAZE,
-                _ => [space.heat, space.flame],
+                _ => GLOW,
             };
         }
         GameMode::Classic => {

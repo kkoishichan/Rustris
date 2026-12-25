@@ -1,109 +1,52 @@
 //! A black hole, and what its gravity does to light.
 //!
-//! The gas that falls into it is a flat disc, which one sees from a little above. The near half passes
-//! in front of the hole. The light of the far half is bent on its way to us, so that this half stands
-//! above the hole like an arch. Some light even goes around the hole before it gets here: that is the
-//! thin ring around the shadow.
+//! The gas that falls into it is a flat disc, which one sees from above at a low angle. The near half
+//! passes in front of the hole. The light of the far half is bent on its way to us, so that this half
+//! stands above the hole like an arch. Some light even goes around the hole before it gets here: that
+//! is the thin ring around the shadow.
+//!
+//! Its near half moves to the left. So what comes from the right can get onto the disc there without a
+//! turn, and winds inwards.
 
 use std::f32::consts::PI;
+use std::ops::Range;
 
-use super::color::Rgb;
-use super::look::{Fire, step};
 use super::scenery::Sun;
 
 /// All lengths are multiples of the radius of the hole itself. No light comes from anywhere within this
 /// distance from its middle.
 const SHADOW: f32 = 2.6;
-/// How flat the disc looks: the tangent of the angle between its axis and us, which is 76 degrees.
-const FLATNESS: f32 = 4.0;
-/// How far the axis leans to the left: the sine and the cosine of 15 degrees.
-const LEAN: [f32; 2] = [0.258_819, 0.965_926];
+/// How flat the disc looks: the tangent of the angle between its axis and us, which is 67 degrees.
+const FLATNESS: f32 = 2.4;
+/// How far the axis leans to the right, so that this end of the disc is close to the ground.
+const LEAN: f32 = PI / 10.0;
 /// Where the gas begins. Between it and the ring, there is a narrow gap. If the shadow has less than
 /// `SMALL` pixels to each side, that would be narrower than a pixel, so the gas begins further inside.
-const INNER: [f32; 2] = [1.9, 2.6];
+const INNER: [f32; 2] = [1.9, 2.45];
 const SMALL: i32 = 8;
-/// Where the gas ends: in the arch, and everywhere else.
-const OUTER: [f32; 2] = [5.8, 10.5];
-/// How fast it gets darker on the way there.
-const FADING: [f32; 2] = [2.2, 0.65];
-/// How much brighter gas is that comes towards us, which it does on the right.
-const BEAMING: f32 = 0.2;
-/// How dark the grooves in the gas are.
-const GROOVES: f32 = 0.22;
-/// How bright the ring is above the hole and below it, and where and how wide it is.
-const RING: [f32; 2] = [0.95, 0.6];
-const RING_PLACE: [f32; 2] = [2.72, 0.13];
-/// It is not much narrower than a pixel.
-const RING_PIXELS: f32 = 0.42;
-/// Light of the lower side of the disc, which arrives from below: how bright it is, and how far it
-/// reaches.
-const BELOW: [f32; 2] = [0.5, 0.42];
-/// The same for the glow in the sky around the hole, and for the one along the disc.
-const GLOW: [f32; 2] = [0.36, 4.0];
-const HAZE: [f32; 3] = [0.3, 0.8, 5.5];
-/// What falls into the disc becomes an arm of it, which winds around the hole. This is how bright that
-/// is, and how wide where it begins and where it ends.
-const ARM: f32 = 0.5;
-const ARM_WIDTH: [f32; 2] = [1.3, 3.2];
-/// Where it can begin, and where it ends. Such an angle goes from the right over the front to the left
-/// and to the back, which is how all gas goes around the hole.
-const ARM_STARTS: [f32; 2] = [0.63 * PI, 0.97 * PI];
-const ARM_END: f32 = 1.83 * PI;
-/// How fast it gets closer to the hole.
-const ARM_FALL: f32 = 0.33;
-/// How far away from the hole it can be on the left.
-const ARM_REACH: [f32; 2] = [4.2, 8.0];
-/// Gas that is as bright as this is so dense that nothing can be seen through it.
-const DENSE: f32 = 0.46;
+/// Where the gas ends: in the arch, and in front of the hole.
+const OUTER: [f32; 2] = [4.4, 5.8];
+/// The same for both ends of the disc. On the right, the gas comes towards us and is brighter, so one
+/// can see more of it.
+const ENDS: [f32; 2] = [7.6, 9.0];
+/// Where each of its tones ends on the way there, from the brightest one to the darkest one.
+const TONES: [f32; 4] = [0.15, 0.35, 0.62, 1.0];
+/// How wide the ring is, in pixels.
+const RING: f32 = 1.05;
+/// Where something from the right gets onto the disc, and how far it can be seen from there until it
+/// gets lost in the light. These are angles as in `Source::rim_at`.
+const ARM_START: f32 = PI / 7.0;
+const ARM_LENGTH: f32 = 0.75 * PI;
+/// How far away from the middle it is by then, as a part of the way to the rim.
+const ARM_END: f32 = 0.55;
 
-/// Right behind something to read, no light is as strong as this.
-const CALM: f32 = 0.42;
-
-/// What there is to see at a pixel. Light is 1 where it is as bright as it gets.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Sight {
-    /// All light that comes from behind the gas.
-    pub behind: f32,
-    pub is_shadow: bool,
-    pub gas: f32,
-}
-
-impl Sight {
-    /// Several of them at once, each with its part of the whole.
-    pub fn mix(parts: [(Self, f32); 3]) -> Self {
-        let sum = |light: fn(&Self) -> f32| -> f32 {
-            parts.iter().map(|(it, part)| part * light(it)).sum()
-        };
-        Self {
-            behind: sum(|it| it.behind),
-            is_shadow: parts.iter().all(|(it, _)| it.is_shadow),
-            gas: sum(|it| it.gas),
-        }
-    }
-
-    /// What the sky looks like there. `heat` is the strength of all light, and `calm` how close
-    /// something to read is.
-    pub fn in_front_of(&self, sky: Rgb, fire: &Fire, heat: f32, calm: f32) -> Rgb {
-        let gas = step(calmed(self.gas * heat, calm));
-        let thin = (1.0 - gas / DENSE).max(0.0);
-        let behind = if self.is_shadow {
-            Rgb::BLACK
-        } else {
-            let light = fire.light(calmed(self.behind * heat, calm) * thin);
-            Rgb::BLACK.mix(sky, thin).lit(light)
-        };
-        behind.lit(fire.light(gas))
-    }
-}
-
-/// Close to something to read, light gets weaker: the brighter it is, the more of it is lost. `calm`
-/// goes from 0, which is far away, to 1.
-pub fn calmed(strength: f32, calm: f32) -> f32 {
-    if calm <= 0.0 {
-        return strength;
-    }
-    let most = CALM * (1.0 - (-strength / CALM).exp());
-    strength + (most - strength) * calm
+/// What there is to see at a pixel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    Shadow,
+    Ring,
+    /// In one of its tones.
+    Gas(usize),
 }
 
 /// How near the hole is at a level, from 0 to 1. Then it does not come any nearer.
@@ -111,105 +54,82 @@ pub fn nearness(level: u32) -> f32 {
     (level.clamp(1, 20) - 1) as f32 / 19.0
 }
 
-/// The spiral of what falls into a disc.
-#[derive(Clone, Copy, Debug)]
-pub struct Arm {
-    /// How far away from the hole it is on the left.
-    reach: f32,
-    /// The angle where it begins.
-    start: f32,
-}
-
-impl Arm {
-    /// If there is room for that, all of it is in the window.
-    pub fn of(hole: &Sun) -> Self {
-        // Gravity moves what one sees there by half a radius of the hole itself.
-        let reach = (hole.x - 2) as f32 * SHADOW / hole.radius as f32 - 0.5;
-        Self {
-            reach: reach.clamp(ARM_REACH[0], ARM_REACH[1]),
-            start: ARM_STARTS[0],
-        }
-    }
-
-    /// The same, but it begins later: from below the hole, which is 0, to the left end of the disc,
-    /// which is 1.
-    pub fn starting(self, part: f32) -> Self {
-        let [near, far] = ARM_STARTS;
-        Self {
-            start: near + part * (far - near),
-            ..self
-        }
-    }
-
-    fn radius(&self, angle: f32) -> f32 {
-        self.reach * (-ARM_FALL * (angle - PI)).exp()
-    }
-
-    /// Where something can be seen on its way along the arm, which goes from 0 to 1, if it is `spread`
-    /// times as far away from the hole as the middle of the arm. In multiples of the radius of the
-    /// shadow.
-    pub fn place(&self, way: f32, spread: f32) -> [f32; 2] {
-        // Further inside, nothing can be told apart from the rest of the disc.
-        let end = 1.58 * PI;
-        let angle = self.start + way * (end - self.start);
-        let radius = (spread * self.radius(angle)).max(INNER[1]);
-        lean(seen(radius, angle).map(|way| way / SHADOW))
-    }
-
-    /// How bright it is where light has left the disc.
-    fn light(&self, source: &Source) -> f32 {
-        let angle = source.angle();
-        let part = (angle - self.start) / (ARM_END - self.start);
-        if !(0.0..1.0).contains(&part) {
-            return 0.0;
-        }
-        let begun = (4.0 * part).min(1.0);
-        let strength = ARM * begun * begun * (3.0 - 2.0 * begun) * (1.0 - part).powf(0.8);
-        let width = ARM_WIDTH[0] + (ARM_WIDTH[1] - ARM_WIDTH[0]) * part;
-        let away = (source.radius - self.radius(angle)) / width;
-        strength * (1.0 - away * away).max(0.0).powi(2)
-    }
-}
-
-/// Where gas is seen that is so far away from the middle of the hole, if the axis of the disc does not
-/// lean: to the right of the middle, and below it. The angle is counted like the one of an arm.
-fn seen(radius: f32, angle: f32) -> [f32; 2] {
-    let (towards, across) = angle.sin_cos();
-    let slope = FLATNESS.hypot(1.0);
-    let down = towards / slope;
-    let start = towards * FLATNESS / slope;
-    // The inverse of what happens in `Source::of`.
-    let rest = 1.0 - 1.0 / radius;
-    let bent = 1.0 - (1.0 - start) * rest;
-    let distance = radius * ((1.0 - bent * bent).max(0.0) / rest).sqrt();
-    [across, down].map(|way| way * distance / across.hypot(down))
-}
-
 /// Where something is beside the hole if its axis leans, but would be there if that stood upright.
-pub fn lean([right, down]: [f32; 2]) -> [f32; 2] {
-    let [sine, cosine] = LEAN;
-    [right * cosine + down * sine, down * cosine - right * sine]
+fn lean([right, down]: [f32; 2]) -> [f32; 2] {
+    let (sine, cosine) = LEAN.sin_cos();
+    [right * cosine - down * sine, right * sine + down * cosine]
 }
 
-/// How far the ring and the arch reach to the right of the middle, so far below that. All lengths are
-/// multiples of the radius of the shadow. Above `HIGH[0]` and below `HIGH[1]`, there is nothing of
-/// them.
-fn reach(down: f32) -> Option<f32> {
-    const WIDE: f32 = 1.6;
-    const HIGH: [f32; 2] = [1.55, 1.3];
-    let way = down / HIGH[usize::from(down > 0.0)];
-    (way.abs() < 1.0).then(|| WIDE * (1.0 - way * way).sqrt())
+/// Where something is that winds inwards on the disc, as a column and a row of pixels. `part` goes from
+/// 0, which is at the rim, to 1.
+pub fn arm(hole: &Sun, part: f32) -> [f32; 2] {
+    let rim = Source::rim_at(ARM_START + part * ARM_LENGTH);
+    let radius = rim.radius * (1.0 - (1.0 - ARM_END) * part.powf(0.7));
+    let [right, down] = lean(Source { radius, ..rim }.place());
+    let unit = hole.radius as f32 / SHADOW;
+    [hole.x as f32 + right * unit, hole.y as f32 + down * unit]
+}
+
+/// The columns and the rows of pixels in which there is something of the hole and its disc.
+pub fn area(hole: &Sun) -> [Range<i32>; 2] {
+    let part = |part: f32| (part * hole.radius as f32).ceil() as i32 + 2;
+    let columns = hole.x - part(3.0)..hole.x + part(3.6);
+    [columns, hole.y - part(1.7)..hole.y + part(1.5)]
+}
+
+/// What there is at a pixel, if it is not the sky.
+pub fn part_at(hole: &Sun, (x, y): (i32, i32)) -> Option<Part> {
+    let unit = hole.radius as f32 / SHADOW;
+    let [right, down] = hole.offset(x, y).map(|way| way / unit);
+    let (sine, cosine) = LEAN.sin_cos();
+    let place = [right * cosine + down * sine, down * cosine - right * sine];
+    let distance = right.hypot(down);
+    let is_shadow = distance < SHADOW;
+    let source = Source::of(place);
+    let gas = if source.is_near() || !is_shadow {
+        source.tone(INNER[usize::from(hole.radius >= SMALL)])
+    } else {
+        None
+    };
+    match gas {
+        Some(tone) => Some(Part::Gas(tone)),
+        None if is_shadow => Some(Part::Shadow),
+        None => (distance < SHADOW + RING / unit).then_some(Part::Ring),
+    }
+}
+
+/// How many pixels it reaches to the right of its middle in the row that is `down` pixels below that.
+/// `radius` is the one of its shadow. `with_end` tells whether that end of the disc counts as well.
+fn reach(radius: f32, down: f32, with_end: bool) -> Option<f32> {
+    let down = down / radius;
+    // How far the arch reaches above the middle, and the ring below it.
+    let high = if down > 0.0 {
+        1.0 + (RING + 0.5) / radius
+    } else {
+        1.7
+    };
+    let way = down / high;
+    let round = (way.abs() < 1.0).then(|| 1.92 * (1.0 - way * way).sqrt());
+    let is_beside_end = with_end && (-0.5..1.5).contains(&down);
+    let end = is_beside_end.then(|| (2.6 + 1.4 * down).min(3.55));
+    let reach = match (round, end) {
+        (Some(round), Some(end)) => Some(round.max(end)),
+        _ => round.or(end),
+    };
+    reach.map(|reach| reach * radius)
 }
 
 /// Finds a place for a hole with this radius of its shadow, or with a smaller one if there is not
-/// enough room. `best` tells where it looks best, depending on that. It can be further above and
-/// further to the left, but not far away from there if a smaller one could be closer. It is never
-/// behind something to read, which begins in each row at the column `edge`. Only the disc can be.
+/// enough room. `best` tells where it looks best, depending on that. It can be further to the left and
+/// a little further above, but not far away from there if a smaller one could be closer. It is never
+/// behind something to read, which begins in each row at the column `edge`. Only the end of its disc
+/// can be, and not even that one if `with_end` is true.
 pub fn beside(
     largest: f32,
+    with_end: bool,
     best: impl Fn(f32) -> [f32; 2],
     edge: impl Fn(i32) -> Option<i32>,
-) -> Sun {
+) -> Option<Sun> {
     const LEAST: i32 = 3;
     /// By how many pixels its radius may shrink for each one that it gets closer to the best place, and
     /// how much of it remains at least.
@@ -218,12 +138,12 @@ pub fn beside(
     let place = |radius: i32| {
         let size = radius as f32;
         let [best_x, best_y] = best(size);
-        let rows = (1.2 * size) as i32..=best_y.round() as i32;
+        let rows = (best_y - size).max(1.2 * size) as i32..=best_y.round() as i32;
         let place = |y: i32| {
             let around = y - 2 * radius..=y + 2 * radius;
             let limits = around.filter_map(|row| {
-                let reach = reach((row as f32 + 0.5 - y as f32) / size)?;
-                Some(edge(row)? as f32 - size * reach)
+                let reach = reach(size, (row - y) as f32 + 0.5, with_end)?;
+                Some(edge(row)? as f32 - reach)
             });
             let x = limits.fold(best_x, f32::min).round() as i32;
             // The ring is never cut off.
@@ -241,61 +161,13 @@ pub fn beside(
         .map_or(0.0, |(_, sun)| LEFT * sun.radius as f32);
     let found = found.take_while(|(_, sun)| sun.radius as f32 >= least);
     let found = found.min_by(|a, b| b.0.total_cmp(&a.0));
-    found.map(|(_, sun)| sun).unwrap_or_else(|| {
-        let [x, y] = best(LEAST as f32).map(|way| way.round() as i32);
-        let radius = LEAST;
-        Sun { x, y, radius }
-    })
+    found.map(|(_, sun)| sun)
 }
 
-/// The radius of `hole` is the one of its shadow. The gas has gone around it as far as `turn` tells.
-pub fn sight(hole: &Sun, arm: &Arm, (x, y): (i32, i32), turn: f32) -> Sight {
-    let unit = hole.radius as f32 / SHADOW;
-    let [sine, cosine] = LEAN;
-    let [right, down] = hole.offset(x, y).map(|way| way / unit);
-    let [right, down] = [right * cosine - down * sine, right * sine + down * cosine];
-    let distance = right.hypot(down);
-    let is_shadow = distance < SHADOW;
-    let source = Source::of([right, down]);
-    let is_near = source.towards > 0.0;
-    let has_gas = is_near || !is_shadow;
-    Sight {
-        behind: if is_shadow {
-            0.0
-        } else {
-            behind([right, down], distance, is_near, unit)
-        },
-        is_shadow,
-        gas: if has_gas {
-            let gas = source.brightness(INNER[usize::from(hole.radius >= SMALL)], turn);
-            gas + arm.light(&source) * (1.0 - gas.min(1.0))
-        } else {
-            0.0
-        },
-    }
-}
-
-/// The light of the ring, from below, and in the sky.
-fn behind([right, down]: [f32; 2], distance: f32, is_near: bool, unit: f32) -> f32 {
-    let [place, width] = RING_PLACE;
-    let low = (down / distance).max(0.0);
-    let ring = (distance - place) / width.max(RING_PIXELS / unit);
-    let ring = (RING[0] + (RING[1] - RING[0]) * low) * (-ring * ring).exp();
-    let below = if is_near {
-        BELOW[0] * (-(distance - place).max(0.0) / BELOW[1]).exp()
-    } else {
-        0.0
-    };
-    let edge = ring.max(below);
-    let glow = GLOW[0] * (-(distance - SHADOW) / GLOW[1]).exp();
-    let [haze, high, wide] = HAZE;
-    let haze = haze * (-down.abs() / high - (right.abs() - 2.0).max(0.0) / wide).exp();
-    edge + (glow + haze) * (1.0 - 0.6 * edge.min(1.0))
-}
-
-/// Where light has left the disc.
+/// A place on the disc, from which light comes to us.
+#[derive(Clone, Copy, Debug)]
 struct Source {
-    /// How far away from the middle of the hole that was.
+    /// How far away from the middle of the hole that is.
     radius: f32,
     /// In which direction, as seen from there: to the right and towards us, both from -1 to 1.
     across: f32,
@@ -303,7 +175,21 @@ struct Source {
 }
 
 impl Source {
-    /// Of light that arrives here. A. M. Beloborodov has found out how a black hole bends it.
+    /// On the rim. The angle is 0 at the right end of the disc, and a quarter of a circle where the
+    /// disc is closest to us.
+    fn rim_at(angle: f32) -> Self {
+        let (towards, across) = angle.sin_cos();
+        let mut source = Self {
+            radius: 0.0,
+            across,
+            towards,
+        };
+        source.radius = source.rim();
+        source
+    }
+
+    /// Of light that seems to come from here, if the axis stands upright. A. M. Beloborodov has found
+    /// out how a black hole bends it.
     fn of([right, down]: [f32; 2]) -> Self {
         let distance = right.hypot(down);
         let lift = -FLATNESS * down / distance;
@@ -312,40 +198,35 @@ impl Source {
         Self {
             radius: bend.hypot(distance * slope) - bend,
             across: right / distance / slope,
-            towards: -lift / slope * (FLATNESS.hypot(1.0) / FLATNESS),
+            towards: down / distance / slope * FLATNESS.hypot(1.0),
         }
     }
 
-    /// That direction as an angle, from 0 to 2 pi: from the right over the front to the left and to the
-    /// back. This is how all gas goes around the hole.
-    fn angle(&self) -> f32 {
-        self.towards.atan2(self.across).rem_euclid(2.0 * PI)
+    /// The other way round: where its light seems to come from.
+    fn place(&self) -> [f32; 2] {
+        let flat = [self.across, self.towards / FLATNESS.hypot(1.0)];
+        let slope = 1.0 / flat[0].hypot(flat[1]);
+        let bend = (slope - FLATNESS * flat[1] * slope).powi(2) / 2.0;
+        let stretch = (self.radius * (self.radius + 2.0 * bend)).sqrt();
+        flat.map(|way| way * stretch)
+    }
+
+    fn is_near(&self) -> bool {
+        self.towards > 0.0
+    }
+
+    /// How far it is from the middle to the rim in this direction. The disc gets narrow at both ends.
+    fn rim(&self) -> f32 {
+        let edge = OUTER[usize::from(self.is_near())];
+        let end = ENDS[usize::from(self.across > 0.0)];
+        edge + (end - edge) * self.across.abs().powi(3)
     }
 
     /// Of the gas there, if the disc begins at `inner`.
-    fn brightness(&self, inner: f32, turn: f32) -> f32 {
-        // The arch is short. On both sides of the hole, it is one with the rest of the disc.
-        let part = if self.towards > 0.0 {
-            1.0
-        } else {
-            self.across * self.across
-        };
-        let between = |[from, to]: [f32; 2]| from + (to - from) * part;
-        let into = (self.radius - inner) / (between(OUTER) - inner);
-        if !(0.0..1.0).contains(&into) {
-            return 0.0;
-        }
-        let end = 1.0 - into * into;
-        let light = (inner / self.radius).powf(between(FADING)) * end * end.sqrt();
-        let light = light * (1.0 - GROOVES * self.groove(turn) * (4.0 * into).min(1.0));
-        light * (1.0 + BEAMING * self.across)
-    }
-
-    /// Gas closer to the hole is faster, so that its clouds become a spiral of grooves. How deep they
-    /// are here, from 0 to 1.
-    fn groove(&self, turn: f32) -> f32 {
-        let wave = 2.0 * (1.7 * self.radius).sin() + 0.8 * (2.0 * self.angle() - turn).sin();
-        0.5 + 0.5 * (5.2 * self.radius + wave).sin()
+    fn tone(&self, inner: f32) -> Option<usize> {
+        let into = (self.radius - inner) / (self.rim() - inner);
+        let tone = TONES.iter().position(|end| into < *end);
+        tone.filter(|_| into >= 0.0)
     }
 }
 
@@ -360,125 +241,130 @@ mod tests {
     };
 
     /// So far away from its middle, in multiples of the radius of its shadow.
-    fn at(place: [f32; 2]) -> Sight {
+    fn at(place: [f32; 2]) -> Option<Part> {
         let [x, y] = place.map(|way| (way * HOLE.radius as f32) as i32);
-        sight(&HOLE, &Arm::of(&HOLE), (HOLE.x + x, HOLE.y + y), 0.0)
+        part_at(&HOLE, (HOLE.x + x, HOLE.y + y))
+    }
+
+    fn is_gas(part: Option<Part>) -> bool {
+        matches!(part, Some(Part::Gas(_)))
     }
 
     /// One sees its upper side, and light goes around the hole on its way to us.
     #[test]
     fn the_disc_is_in_front_of_the_hole_and_above_it() {
-        let [middle, band, below, arch, ring] = [
-            [0.0, -0.3],
-            [0.0, 0.5],
-            [0.0, 0.85],
-            [0.0, -1.3],
-            [0.0, 1.04],
-        ]
-        .map(at);
-        assert!(middle.is_shadow && middle.gas == 0.0);
-        assert!(band.is_shadow && band.gas > 0.4, "{band:?}");
-        assert!(below.is_shadow && below.gas < band.gas / 2.0, "{below:?}");
-        assert!(!arch.is_shadow && arch.gas > 0.5, "{arch:?}");
-        assert!(ring.behind > 0.4, "{ring:?}");
-        assert!(at([0.0, -3.0]).gas == 0.0 && at([0.0, 3.0]).gas == 0.0);
+        let rows = -3 * HOLE.radius..3 * HOLE.radius;
+        let column = rows.map(|down| part_at(&HOLE, (HOLE.x, HOLE.y + down)));
+        let mut parts: Vec<Option<Part>> = column.collect();
+        parts.dedup();
+        let band = [0, 1, 2, 3].map(|tone| Some(Part::Gas(tone)));
+        let arch = band.iter().rev().copied();
+        let [ring, shadow] = [Part::Ring, Part::Shadow].map(Some);
+        let expected = [None].into_iter().chain(arch);
+        let expected = expected.chain([None, ring, shadow]).chain(band);
+        let expected: Vec<_> = expected.chain([shadow, ring, None]).collect();
+        assert_eq!(parts, expected);
     }
 
-    /// So the left half of the disc comes down, and the right one rises.
+    /// So the right end of the disc is close to the ground, and the left one is up in the sky.
     #[test]
-    fn its_axis_leans_to_the_left() {
-        let gas = |right, down| at(lean([right, down])).gas;
-        assert!(LEAN[0] > 0.0 && lean([-1.0, 0.0])[1] > 0.0);
-        assert!((LEAN[0].hypot(LEAN[1]) - 1.0).abs() < 1e-5);
-        for right in [-2.5, 2.5] {
-            assert!(gas(right, 0.1) > 0.2);
+    fn its_axis_leans_to_the_right() {
+        for right in [-2.6, 3.0] {
+            assert!(is_gas(at(lean([right, 0.02]))));
             // The other way round, there is nothing.
-            assert_eq!(at([right, right * LEAN[0]]).gas, 0.0);
+            assert_eq!(at([right, -right * LEAN.tan()]), None);
         }
-        // What comes towards us is brighter, apart from the grooves.
-        let light = |side: f32| -> f32 {
-            let ways = (13..20).map(|way| side * way as f32 / 10.0);
-            ways.map(|right| gas(right, 0.1)).sum()
-        };
-        assert!(
-            light(1.0) > 1.2 * light(-1.0),
-            "{} {}",
-            light(1.0),
-            light(-1.0)
-        );
     }
 
-    /// What falls into it goes around it in the plane of the disc, in the same direction as all gas,
-    /// and gets closer and closer.
     #[test]
-    fn an_arm_winds_around_the_hole() {
-        for (radius, angle) in [(3.0, 0.3), (4.0, 1.6), (7.0, 2.9), (8.0, 4.0), (5.0, 5.8)] {
-            let source = Source::of(seen(radius, angle));
-            let found = [source.radius, source.angle()];
-            assert!((found[0] - radius).abs() < 0.01, "{found:?}");
-            assert!((found[1] - angle).abs() < 0.01, "{found:?}");
-        }
-        let arm = Arm::of(&HOLE);
-        let ways = [0.0, 0.3, 0.6, 1.0].map(|way| arm.place(way, 1.0));
-        let [front, left, behind, end] = ways;
-        assert!(front[1] > 1.0 && front[0] > left[0], "{ways:?}");
-        assert!(left[0] < -2.5 && behind[0] > left[0], "{ways:?}");
-        assert!(behind[1] < left[1] && end[1] < -1.0, "{ways:?}");
-        for place in [left, behind] {
-            let [x, y] = place.map(|way| (way * HOLE.radius as f32) as i32);
-            let pixel = (HOLE.x + x, HOLE.y + y);
-            let far = Arm {
-                reach: 100.0,
-                ..arm
-            };
-            let [with, without] = [arm, far].map(|arm| sight(&HOLE, &arm, pixel, 0.0).gas);
-            assert!(with > without + 0.2, "{with} {without} at {place:?}");
+    fn light_can_be_followed_to_where_it_comes_from() {
+        for place in [[1.0, 4.0], [-7.0, 0.5], [3.0, -5.0], [0.1, -3.0]] {
+            let source = Source::of(place);
+            let seen = source.place();
+            let is_same = (0..2).all(|axis| (seen[axis] - place[axis]).abs() < 1e-3);
+            assert!(is_same, "{seen:?} instead of {place:?}");
+            assert!((source.across.hypot(source.towards) - 1.0).abs() < 1e-5);
         }
     }
 
-    /// Not even a hole that is only a few pixels wide has a dark gap between its shadow and the arch.
+    /// It gets onto the near half from the right, and one can see it until it has got lost in the
+    /// light.
+    #[test]
+    fn what_falls_in_winds_inwards_in_front_of_the_hole() {
+        let ways: Vec<[f32; 2]> = (0..=40)
+            .map(|step| arm(&HOLE, step as f32 / 40.0))
+            .collect();
+        let part = |[x, y]: [f32; 2]| part_at(&HOLE, (x as i32, y as i32));
+        let [[x, y], end] = [ways[0], ways[40]];
+        assert!(x > (HOLE.x + 2 * HOLE.radius) as f32, "{x}");
+        assert!(is_gas(part([x, y - 2.0])) && part([x, y + 2.0]).is_none());
+        assert_eq!(part(end), Some(Part::Gas(1)));
+        assert!(ways[1..].iter().all(|way| is_gas(part(*way))), "{ways:?}");
+        // To the left and up, all the time.
+        assert!(ways.is_sorted_by(|a, b| a[0] > b[0] && a[1] > b[1]));
+    }
+
+    /// Not even if it is only a few pixels wide.
     #[test]
     fn light_begins_where_the_shadow_ends() {
         for radius in 3..=60 {
             let hole = Sun { radius, ..HOLE };
-            let above = |up| sight(&hole, &Arm::of(&hole), (hole.x, hole.y - up), 0.0);
-            let top = (1..).find(|up| !above(*up).is_shadow).unwrap();
-            let lights = (top..=top + radius / 3).map(|up| above(up).gas.max(above(up).behind));
-            let darkest = lights.fold(1.0, f32::min);
-            assert!(darkest > 0.25, "{darkest} with a radius of {radius}");
+            let above = |up| part_at(&hole, (hole.x, hole.y - up));
+            let is_shadow = |up: &i32| above(*up) == Some(Part::Shadow);
+            let top = (1..).find(|up| !is_shadow(up)).unwrap();
+            assert!(above(top).is_some(), "with a radius of {radius}");
+            let mut arch = top..=top + 2 + radius / 5;
+            assert!(arch.any(|up| is_gas(above(up))), "{radius}");
+        }
+    }
+
+    /// What there is room for is all that can be seen of it.
+    #[test]
+    fn nothing_of_it_is_out_of_reach() {
+        for radius in 3..=30 {
+            let hole = Sun { radius, ..HOLE };
+            let [columns, rows] = area(&hole);
+            for down in -4 * radius..=4 * radius {
+                let [without, with] = [false, true].map(|end| {
+                    let reach = reach(radius as f32, down as f32 + 0.5, end);
+                    hole.x + reach.unwrap_or(0.0).ceil() as i32
+                });
+                for x in hole.x - 5 * radius..hole.x + 5 * radius {
+                    let part = part_at(&hole, (x, hole.y + down));
+                    let is_in_area = columns.contains(&x) && rows.contains(&(hole.y + down));
+                    assert!(part.is_none() || is_in_area, "{x} {down} of {radius}");
+                    let is_end = is_gas(part) && down >= -radius / 2;
+                    let place = (x - hole.x, down);
+                    assert!(part.is_none() || x <= with, "{place:?} of {radius}");
+                    assert!(
+                        part.is_none() || is_end || x <= without,
+                        "{place:?} of {radius}"
+                    );
+                }
+            }
         }
     }
 
     #[test]
-    fn light_gives_way_to_words() {
-        let strengths = [0.0, 0.1, 0.3, 0.6, 1.0];
-        assert_eq!(strengths.map(|light| calmed(light, 0.0)), strengths);
-        let behind = strengths.map(|light| calmed(light, 1.0));
-        assert!(behind.is_sorted_by(|a, b| a < b) && behind[4] < CALM);
-        // What is faint anyway stays as it is.
-        assert!((behind[1] - 0.1).abs() < 0.02, "{behind:?}");
-        assert!(behind[2] < calmed(0.3, 0.5) && calmed(0.3, 0.5) < 0.3);
-    }
-
-    #[test]
     fn a_hole_is_never_behind_words() {
-        let best = |radius: f32| [60.0, 80.0 - 2.0 * radius];
-        let place = |edge: &dyn Fn(i32) -> Option<i32>| beside(12.0, best, edge);
-        let free = place(&|_| None);
-        assert_eq!((free.x, free.y, free.radius), (60, 56, 12));
+        let best = |radius: f32| [60.0, 60.0 - 1.2 * radius];
+        let place =
+            |with_end, edge: &dyn Fn(i32) -> Option<i32>| beside(12.0, with_end, best, edge);
+        let free = place(true, &|_| None).unwrap();
+        assert_eq!((free.x, free.y, free.radius), (60, 46, 12));
         // There is some room on the left of a word.
-        let left = place(&|row| (50..60).contains(&row).then_some(50));
-        assert_eq!((left.y, left.radius), (56, 12));
-        assert!((14..=50 - 12).contains(&left.x), "{left:?}");
-        // If there is none, it is above that.
-        let above = place(&|row| (50..60).contains(&row).then_some(5));
-        assert_eq!((above.x, above.radius), (60, 12));
-        assert!(above.y + above.radius < 50, "{above:?}");
-        // Or it is smaller.
-        let small = place(&|row| (!(30..60).contains(&row)).then_some(0));
+        let word = |row: i32| (44..54).contains(&row).then_some(60);
+        let [end_behind, left] = [false, true].map(|with_end| place(with_end, &word).unwrap());
+        for hole in [end_behind, left] {
+            assert_eq!(hole.radius, 12, "{hole:?}");
+            assert!(hole.x + 12 < 60, "{hole:?}");
+        }
+        assert!(left.x <= end_behind.x);
+        // If there is little, it is smaller.
+        let small = place(false, &|row| (!(40..60).contains(&row)).then_some(0)).unwrap();
         assert!((3..12).contains(&small.radius), "{small:?}");
         let rows = small.y - small.radius..small.y + small.radius;
-        assert!(30 <= rows.start && rows.end <= 60, "{small:?}");
-        assert_eq!(place(&|_| Some(0)).radius, 3);
+        assert!(40 <= rows.start && rows.end <= 60, "{small:?}");
+        assert_eq!(place(false, &|_| Some(0)), None);
     }
 }

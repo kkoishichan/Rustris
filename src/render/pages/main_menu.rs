@@ -118,14 +118,38 @@ impl Room {
         width < WIDE[usize::from(self.fonts[1] != Font::Plain)]
     }
 
-    /// The first column of the current mode and of what there is to say about it, in a row of pixels.
-    pub fn left_edge(&self, about: &MainMenu, width: i32, y: i32) -> Option<i32> {
+    /// The row of what has gone wrong. It is at the bottom if there is enough room.
+    fn row_of_alert(&self, height: i32) -> Option<i32> {
+        let font = self.fonts[1];
+        let last = last_line(font, height);
+        let row = if font == Font::Plain { last - 4 } else { last };
+        let rows = ITEMS.div_ceil(self.columns) as i32;
+        (self.items + rows * self.pitch + 2 <= row).then_some(row)
+    }
+
+    /// What there is to say about the mode. What has gone wrong is more important than the best result
+    /// if there is no other place for it.
+    fn texts<'a>(&self, about: &MainMenu<'a>, height: i32) -> [(&'a str, Ink); 2] {
+        let best = if about.alert.is_empty() || self.row_of_alert(height).is_some() {
+            (about.best, Ink::Muted)
+        } else {
+            (about.alert, Ink::Alert)
+        };
+        [(about.objective, Ink::Muted), best]
+    }
+
+    /// The first column of what there is in a row of pixels, below the title.
+    pub fn left_edge(&self, about: &MainMenu, (width, height): (i32, i32), y: i32) -> Option<i32> {
         let [large, small] = self.fonts;
         if (self.mode..self.mode + large.height()).contains(&y) {
             return Some(self.margin_of(about.mode.mode, width));
         }
+        let rows = ITEMS.div_ceil(self.columns) as i32;
+        if (self.items..self.items + rows * self.pitch).contains(&y) {
+            return Some((width - self.width_of_items()) / 2);
+        }
         let line = (y - self.about).div_euclid(small.pitch());
-        let texts = [about.objective, about.best].map(|text| small.width(text));
+        let texts = self.texts(about, height).map(|(text, _)| small.width(text));
         let texts = if self.has_two_lines(width) {
             *texts.get(usize::try_from(line).ok()?)?
         } else if line == 0 {
@@ -190,20 +214,10 @@ pub fn draw(u: &mut dyn Surface, about: &MainMenu, menu: Menu) {
     };
     slider::draw(u, room.mode, &GameMode::ALL, about.mode, large, ink);
 
-    // What has gone wrong is at the bottom, or else it takes the place of something else.
-    let last = last_line(font, height);
-    let alert_at = if font == Font::Plain { last - 4 } else { last };
-    let rows = ITEMS.div_ceil(room.columns) as i32;
-    let has_place = room.items + rows * room.pitch + 2 <= alert_at;
-    let best = if has_place || about.alert.is_empty() {
-        (about.best, Ink::Muted)
-    } else {
-        (about.alert, Ink::Alert)
-    };
-    if has_place {
-        u.write_centered((0, alert_at), width, about.alert, font, Ink::Alert);
+    if let Some(y) = room.row_of_alert(height) {
+        u.write_centered((0, y), width, about.alert, font, Ink::Alert);
     }
-    let row = [(about.objective, Ink::Muted), best].into_iter();
+    let row = room.texts(about, height).into_iter();
     let row = row.filter(|(text, _)| !text.is_empty());
     let row: Row = row.map(|(text, ink)| (text.to_string(), ink)).collect();
     if room.has_two_lines(width) {

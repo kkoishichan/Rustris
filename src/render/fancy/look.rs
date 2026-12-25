@@ -32,23 +32,7 @@ pub const RAINBOW: [Rgb; KIND_COUNT] = [
     PIECES[4], PIECES[5], PIECES[1], PIECES[3], PIECES[0], PIECES[6], PIECES[2],
 ];
 
-/// What light looks like in the dark near a black hole, from faint to blinding: at the first level, on
-/// the way to the last one, and there. Without the third row, it would be grey between fire and ice.
-const FIRES: [[Rgb; 8]; 4] = [
-    fire([
-        0x000000, 0x1e0b2e, 0x641a40, 0xc4442e, 0xff8c38, 0xffc77a, 0xffebc8, 0xfffcf2,
-    ]),
-    fire([
-        0x000000, 0x200b38, 0x701c52, 0xd64e4c, 0xff9e4c, 0xffd493, 0xfff2d8, 0xfffdf8,
-    ]),
-    fire([
-        0x000000, 0x1c0c44, 0x5c2090, 0xb848b4, 0xf282bc, 0xffc0d8, 0xffe8f2, 0xffffff,
-    ]),
-    fire([
-        0x000000, 0x0a1440, 0x1c3f94, 0x3f86dc, 0x7cc4f4, 0xbfe8ff, 0xe8f8ff, 0xffffff,
-    ]),
-];
-/// The same for a flame in a lantern of paper.
+/// What the light of a flame in a lantern of paper looks like in the dark, from faint to blinding.
 const LANTERN: [Rgb; 8] = fire([
     0x000000, 0x160808, 0x41190f, 0x823718, 0xc76524, 0xf6a346, 0xffd080, 0xffe8ac,
 ]);
@@ -57,8 +41,8 @@ const STRENGTHS: [f32; 8] = [0.0, 0.08, 0.2, 0.36, 0.54, 0.74, 0.9, 1.0];
 /// So many steps are fine enough that nobody sees them.
 const TONES: usize = 40;
 
-const fn fire(codes: [u32; 8]) -> [Rgb; 8] {
-    let mut colors = [Rgb::BLACK; 8];
+const fn fire<const COUNT: usize>(codes: [u32; COUNT]) -> [Rgb; COUNT] {
+    let mut colors = [Rgb::BLACK; COUNT];
     let mut i = 0;
     while i < codes.len() {
         colors[i] = Rgb::hex(codes[i]);
@@ -72,12 +56,6 @@ const fn fire(codes: [u32; 8]) -> [Rgb; 8] {
 pub struct Fire([Rgb; TONES + 1]);
 
 impl Fire {
-    /// The gas around a black hole. How near that is goes from 0 to 1.
-    pub fn of_gas(nearness: f32) -> Self {
-        let (from, to, part) = between(&FIRES, nearness);
-        Self::new(std::array::from_fn(|i| from[i].mix(to[i], part)))
-    }
-
     pub fn of_lanterns() -> Self {
         Self::new(LANTERN)
     }
@@ -102,16 +80,17 @@ fn tone(strength: f32) -> usize {
     (strength.clamp(0.0, 1.0) * TONES as f32 + 0.5) as usize
 }
 
-/// The closest strength that has a colour of its own.
-pub fn step(strength: f32) -> f32 {
-    tone(strength) as f32 / TONES as f32
-}
-
 /// The two entries of a table between which a place from 0 to 1 is, and where it is between them.
 fn between<T>(table: &[T], place: f32) -> (&T, &T, f32) {
     let place = place.clamp(0.0, 1.0) * (table.len() - 1) as f32;
     let step = (place as usize).min(table.len() - 2);
     (&table[step], &table[step + 1], place - step as f32)
+}
+
+/// The gas around a black hole. How near that is goes from 0 to 1.
+pub fn gas(nearness: f32) -> [Rgb; 4] {
+    let (from, to, part) = between(&GAS, nearness);
+    std::array::from_fn(|tone| from[tone].mix(to[tone], part))
 }
 
 pub fn northern_lights(level: u32) -> [Rgb; 2] {
@@ -162,13 +141,19 @@ const HOURS: [Look; 15] = [
 const DESERT: Look = Look::hex([0xfff0b0, 0xf2952c, 0x5c1522, 0x6e2418, 0x1c0b10]);
 /// The sea, where the sun goes down.
 const SEA: Look = Look::hex([0xffe9b0, 0xe8a25c, 0x0a4450, 0x0b5058, 0x051a22]);
-/// Near a black hole, from the first level to the last one: its light, the night, and the sky above the
-/// sea.
+/// Near a black hole, from the first level to the last one.
 const SPACE: [Look; 4] = [
-    Look::hex([0xffc890, 0x6a2050, 0x060a22, 0x1b2060, 0x050612]),
-    Look::hex([0xffd4a0, 0x701c52, 0x0a0824, 0x2a1a60, 0x070513]),
-    Look::hex([0xffd0dc, 0x5c2090, 0x090726, 0x2c185e, 0x070510]),
-    Look::hex([0xe4f6ff, 0x1c3f94, 0x030c1c, 0x0a3358, 0x02070f]),
+    Look::hex([0xffe2b0, 0x51509e, 0x171f56, 0x1b2a5e, 0x090c22]),
+    Look::hex([0xffe6c4, 0x6c4f9e, 0x1f1a56, 0x2a2662, 0x0b0a22]),
+    Look::hex([0xffeaf0, 0x7a52a8, 0x221650, 0x34245e, 0x0c0920]),
+    Look::hex([0xf0faff, 0x3f74b8, 0x0c2450, 0x12386a, 0x060e22]),
+];
+/// The gas around it, from its brightest tone to the darkest one, at the same levels.
+const GAS: [[Rgb; 4]; SPACE.len()] = [
+    fire([0xfff0d2, 0xffc58c, 0xee8f80, 0x9a5a9c]),
+    fire([0xfff2dc, 0xffc8a4, 0xf48898, 0xa455ac]),
+    fire([0xfff4f8, 0xffc4de, 0xda8ade, 0x8258c0]),
+    fire([0xf8fdff, 0xc4e8ff, 0x80bcf4, 0x4a76cc]),
 ];
 /// A clear winter night, in which the moon shines on the snow.
 const WINTER: [Look; 10] = [

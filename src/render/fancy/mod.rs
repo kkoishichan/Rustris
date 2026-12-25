@@ -194,7 +194,7 @@ fn landscape(screen: &Screen, size: (i32, i32), before: Option<&Backdrop>) -> La
     let sun = match mode {
         // The moon is dark enough for words in front of it.
         GameMode::Challenge => duel::moon(duel::MOON_STEPS / 2, size),
-        _ => solo::sunset(mode, level, size),
+        _ => solo::sunset(mode, size),
     };
     let page = Landscape::new(mode, level, sun, size);
     // During a game, everything stays where it is.

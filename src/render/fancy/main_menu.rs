@@ -42,52 +42,79 @@ pub fn landscape(about: &MainMenu, size: (i32, i32)) -> Landscape {
         ..Landscape::new(mode, level, sun, size)
     };
     if mode == GameMode::Classic {
-        let scale = scale_for(size);
-        let title = room.title..room.title + title::height(scale);
         // Everything is in the middle, so it ends as far from the right edge as it begins from the left
         // one.
-        let edge = |row| {
-            let start = if title.contains(&row) {
-                (size.0 - title::width(scale)) / 2
-            } else {
-                room.left_edge(about, size.0, row)?
-            };
-            Some(size.0 - start)
-        };
+        let words = left_edges(about, size);
+        let edge = |row: i32| Some(size.0 - (*words.get(row as usize)?)?);
         let best = opposite(&sun, size.0);
         landscape.winter.cathedral = Site::beside((size.0, horizon), best, edge);
     }
     landscape
 }
 
-/// The hole is on the left of the mode as well, but it hovers above the sea.
-fn space(about: &MainMenu, size: (i32, i32)) -> Landscape {
-    let (width, height) = size;
+/// The first column of the title or of other words in each row of pixels.
+fn left_edges(about: &MainMenu, size: (i32, i32)) -> Vec<Option<i32>> {
     let (room, scale) = (Room::new(size), scale_for(size));
     let title = room.title..room.title + title::height(scale);
     let edge = |row| {
         if title.contains(&row) {
-            Some((width - title::width(scale)) / 2)
+            Some((size.0 - title::width(scale)) / 2)
         } else {
-            room.left_edge(about, width, row)
+            room.left_edge(about, size, row)
         }
     };
-    let horizon = horizon(height);
-    let margin = room.margin_of(about.mode.mode, width) as f32;
-    let best = |radius: f32| {
-        // There is room for the arm of the disc.
-        let x = (margin - 3.6 * radius).max(2.1 * radius + 2.0);
-        [x, horizon as f32 - solo::ABOVE_SEA * radius]
-    };
+    (0..size.1).map(edge).collect()
+}
+
+/// The hole is on the left as well, close to the water, and nothing of it is behind words. The horizon
+/// is where there is enough room for that. If possible, it is below what there is to say about the
+/// mode, which would hide most of the river.
+fn space(about: &MainMenu, size: (i32, i32)) -> Landscape {
+    /// Pixels between the hole and the words.
+    const GAP: i32 = 3;
+    /// How low the horizon can be, as a part of the height.
+    const LOWEST: f32 = 0.86;
+    /// By how many pixels the radius of the hole may be smaller if that saves it from being cut off by
+    /// a column, and if words do not hide then where the light gets onto its disc.
+    const CUT: f32 = 0.33;
+    const HIDDEN: f32 = 3.0;
+    let (width, height) = size;
+    let room = Room::new(size);
+    let words = left_edges(about, size);
+    let edge = |row: i32| Some((*words.get(row as usize)?)? - GAP);
     let largest = solo::size_of_hole(about.level, height).min(0.1 * width as f32);
-    let hole = hole::beside(largest, best, edge);
-    let mut landscape = Landscape::new(about.mode.mode, about.level, hole, size);
-    if horizon - hole.y > 4 * hole.radius {
-        // All words are below it, and the light of the river passes them on their left.
-        let ascent = &mut landscape.space.ascent;
-        let last = (hole.y..horizon).rev().find_map(edge);
-        *ascent = last.map_or(*ascent, |edge| edge.min(*ascent));
-    }
+    let hole_above = |horizon: i32| {
+        let margin = (0..horizon).filter_map(edge).min().unwrap_or(width / 3);
+        let best = |radius: f32| {
+            let x = (margin as f32 - 3.6 * radius).max(3.0 * radius);
+            [x, horizon as f32 - solo::ABOVE_WATER * radius]
+        };
+        Some((horizon, hole::beside(largest, true, best, edge)?))
+    };
+    let usual = horizon(height);
+    let below = (room.about..usual).find(|row| edge(*row).is_none());
+    let below = below.unwrap_or(usual);
+    let places = below..=(LOWEST * height as f32) as i32;
+    let worth = |(horizon, hole): &(i32, Sun)| {
+        let radius = hole.radius as f32;
+        // Nobody misses the tip of the disc.
+        let cut = (2.5 * radius - hole.x as f32).max(0.0);
+        let is_hidden = hole::arm(hole, 0.0)[1] < below as f32;
+        // A little less water does not matter, but a lot does.
+        let lower = (horizon - usual).max(0) as f32;
+        let loss = 0.7 * lower * lower / height as f32;
+        radius - loss - CUT * cut - if is_hidden { HIDDEN } else { 0.0 }
+    };
+    // The first one of the best.
+    let place = places
+        .filter_map(hole_above)
+        .reduce(|a, b| if worth(&b) > worth(&a) { b } else { a });
+    let (horizon, hole) = place.unwrap_or_else(|| (usual, solo::sunset(about.mode.mode, size)));
+    let mut landscape = Landscape {
+        horizon,
+        ..Landscape::new(about.mode.mode, about.level, hole, size)
+    };
+    landscape.space.ford = (width + room.width_of_items()) / 2;
     landscape
 }
 
@@ -155,6 +182,38 @@ mod tests {
                 let is_free = colors.all(|color| color != Some(landscape.look.sun));
                 assert!(is_free, "{y} in {size:?}");
             }
+        }
+    }
+
+    /// Its light is as bright as words are.
+    #[test]
+    fn the_hole_is_never_behind_words() {
+        let alerts = ["", "Settings not saved"];
+        let cases = alerts.map(|alert| [1, 10, 20].map(|level| (level, alert)));
+        let cases = cases.into_iter().flatten();
+        for (size, (level, alert)) in cases.flat_map(|case| SIZES.map(|size| (size, case))) {
+            let about = MainMenu {
+                level,
+                objective: "As long as you can",
+                best: "Best 1,312,480",
+                alert,
+                ..home(GameMode::Endless)
+            };
+            let landscape = landscape(&about, size);
+            let menu = Panel::new("").item((), "Endless");
+            let mut words = Outline::of(&Screen::Main(about, menu.at(())), size).places;
+            words.push(place_of_title(size));
+            for ((left, top), (width, height)) in words {
+                let rows = top..(top + height).min(landscape.horizon);
+                let mut places = rows.flat_map(|y| (left..left + width).map(move |x| (x, y)));
+                let is_free = places.all(|place| hole::part_at(&landscape.sun, place).is_none());
+                assert!(is_free, "{:?} at level {level} in {size:?}", landscape.sun);
+            }
+            assert!(
+                landscape.sun.radius >= size.1.min(size.0) / 20,
+                "{:?} {size:?}",
+                landscape.sun
+            );
         }
     }
 
