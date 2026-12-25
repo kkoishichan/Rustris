@@ -169,16 +169,14 @@ impl Game {
             };
         } else if is_over_the_top && self.mode.can_be_lost() {
             self.phase = Phase::Over;
+        } else if self.drops_garbage || self.pending_garbage() == 0 {
+            // What the next opponent has sent waits until the garbage of the last one is gone.
+            self.phase = Phase::Entry { since };
         } else {
-            let holes = self.incoming.take_holes();
-            self.phase = if holes.is_empty() {
-                Phase::Entry { since }
-            } else {
-                Phase::Rising {
-                    holes,
-                    risen: 0,
-                    since,
-                }
+            self.phase = Phase::Rising {
+                holes: self.incoming.take_holes(),
+                risen: 0,
+                since,
             };
         }
 

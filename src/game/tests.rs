@@ -1446,6 +1446,8 @@ fn nobody_loses_to_an_opponent_who_is_gone() {
         run.drop();
         run.wait(40 * sent + ENTRY_MS);
         assert_eq!(run.game.phase == Phase::Over, is_over, "{garbage} + {sent}");
+        // It does not go together with the garbage of the last one.
+        assert_eq!(run.game.pending_garbage(), sent);
     }
 }
 

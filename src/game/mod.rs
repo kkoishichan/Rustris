@@ -198,8 +198,7 @@ impl Game {
                 if *risen == holes.len() {
                     // The entry delay runs while the garbage rises.
                     let since = *since;
-                    // There is room again as soon as the garbage of a beaten opponent is gone.
-                    self.phase = if self.board.reaches_buffer() && !self.drops_garbage {
+                    self.phase = if self.board.reaches_buffer() {
                         Phase::Over
                     } else {
                         Phase::Entry { since }
