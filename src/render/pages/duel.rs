@@ -10,7 +10,7 @@ use super::solo::{
     self, Numbers, Shelf, Stage, below_number, keep_board, kept, place_above, within,
 };
 use super::{Place, first_or_last};
-use crate::game::{BOARD_WIDTH, Game, GameMode, Queue, VISIBLE_HEIGHT};
+use crate::game::{BOARD_WIDTH, Game, GameMode, MAX_NEXT_COUNT, Queue, VISIBLE_HEIGHT};
 use crate::render::duel::{Duel, Side};
 use crate::render::letters::Font;
 use crate::render::news::{self, News};
@@ -171,6 +171,9 @@ impl Shape {
         self.hold() + self.gap + 1 + self.board() + 1
     }
 }
+
+/// The corner and the size of something.
+type Area = ((i32, i32), (i32, i32));
 
 /// Where everything is in a window of a certain size, in pixels.
 pub struct Room {
@@ -379,6 +382,35 @@ impl Room {
             _ => self.free(),
         };
         (self.axis(), (free.start + free.end) / 2)
+    }
+
+    /// What is there all the time during a match: words, and then the boards with their walls and the
+    /// pieces beside them.
+    pub fn front(&self) -> [Vec<Area>; 2] {
+        let (mut words, mut pieces) = (Vec::new(), Vec::new());
+        let (y, floor, board) = (self.y, self.floor(), self.board_width());
+        let (high, wide) = (self.font.height(), 4 * solo::piece_block(self.shelf));
+        let most = match self.words {
+            Words::BelowPieces => Shelf::FEW,
+            _ => MAX_NEXT_COUNT as usize,
+        };
+        for (side, left) in self.boards.into_iter().enumerate() {
+            pieces.push(((left - 1, y), (board + 2, floor + 1 - y)));
+            let (x, align) = self.outer(side);
+            for (shelf, count) in [(self.shelf((x, align)), 1), (self.queue(side), most)] {
+                let place = (shelf.align.start(shelf.place.0, wide), y);
+                pieces.push((place, (wide, shelf.end_of(count) - y)));
+            }
+            if self.is_named {
+                let (x, lines) = (align.start(x, self.hold), self.font.pitch() + high);
+                words.push(((x, y), (self.hold, high)));
+                words.push(((x, floor - lines), (self.hold, lines)));
+            } else {
+                let width = self.font.width("Lines 99");
+                words.push(((left + (board - width) / 2, floor + 3), (width, high)));
+            }
+        }
+        [words, pieces]
     }
 
     /// Where it is called out what the player has done.

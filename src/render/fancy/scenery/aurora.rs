@@ -3,8 +3,8 @@
 use std::f32::consts::TAU;
 
 use super::super::color::Rgb;
+use super::View;
 use super::layer::Layer;
-use super::{Landscape, View};
 use crate::render::noise::smooth;
 
 /// In how many pieces the curtain is painted, and how many rays it has.
@@ -19,18 +19,13 @@ const CALM: f32 = 0.6;
 impl View {
     /// A curtain of light in perspective. It rises far behind the horizon at the column `start` and
     /// comes closer and closer, so it hangs higher and higher and gets larger. Where it turns, there is
-    /// more of it to look through. `colors` are the ones of its lower edge and of what is above that.
-    pub(super) fn aurora(
-        &mut self,
-        start: i32,
-        colors: [Rgb; 2],
-        landscape: &Landscape,
-        tick: i32,
-    ) {
+    /// more of it to look through. `colors` are the ones of its lower edge and of what is above that,
+    /// and `strength` is how bright it gets.
+    pub(super) fn aurora(&mut self, start: i32, colors: [Rgb; 2], strength: f32) {
         let size = (self.width, self.horizon);
         let mut lights = [0, 1].map(|_| Layer::new(size));
         let [width, sky] = [size.0, size.1].map(|length| length as f32);
-        let time = 0.004 * tick as f32;
+        let time = 0.004 * self.tick as f32;
         for step in 0..STEPS {
             let part = (step as f32 + 0.5) / STEPS as f32;
             let turn = |shift: f32| (TAU * (1.4 * part + 0.12 + shift + time)).sin();
@@ -45,7 +40,7 @@ impl View {
             let fold = smooth(25, 0.13 * RAYS * part + 9.0 * time);
             let ends = (6.0 * part).min(6.0 * (1.0 - part)).min(1.0);
             let light = ray * (0.12 + 1.5 * fold * fold) * ends;
-            let light = 2.2 * landscape.winter.lights * width / STEPS as f32 * light;
+            let light = 2.2 * strength * width / STEPS as f32 * light;
             for y in ((base - long) as i32).max(0)..=(base + 2.0) as i32 {
                 let up = (base - y as f32) / long;
                 let light = if up < 0.0 {
@@ -59,9 +54,8 @@ impl View {
                 lights[1].add(x.floor() as i32, y, light * above * 1.5);
             }
         }
-        let calm = Layer::around(&landscape.words, size);
         for (light, color) in lights.iter_mut().zip(colors) {
-            light.fade(&calm, CALM);
+            light.fade(&self.calm, CALM);
             let tone = |light: f32| BRIGHTEST * (1.0 - (-1.3 * light).exp());
             self.light_up(light, color, |light| (TONES * tone(light)).round() / TONES);
         }

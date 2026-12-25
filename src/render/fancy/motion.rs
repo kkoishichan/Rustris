@@ -10,6 +10,8 @@ use std::time::Duration;
 const STEP: Duration = Duration::from_millis(40);
 /// The same for clouds, stars and waves.
 const DRIFT_STEP: Duration = Duration::from_millis(200);
+/// How many of those it takes until the water has moved in all rows of cells.
+pub const WATER_STEPS: i32 = 4;
 
 /// Knows what time it is, and finds out when the next frame has to look different.
 pub struct Clock {
@@ -89,9 +91,15 @@ impl Clock {
     }
 }
 
-/// Where the waves on water are after so many steps, as an angle.
-pub fn wave(drift: i32) -> f32 {
-    0.7 * drift as f32
+/// Where waves are after so many steps, as an angle.
+pub fn wave(steps: i32) -> f32 {
+    0.7 * steps as f32
+}
+
+/// How many steps the waves in a row of pixels have made after so many of everything that drifts. They
+/// are slow, and a row of cells only moves in one of a few steps, so a slow terminal can keep up.
+pub fn wave_in_row(drift: i32, y: i32) -> i32 {
+    (drift + y / 2 % WATER_STEPS).div_euclid(WATER_STEPS)
 }
 
 /// Something that stays the same for a while, and what it has been before.

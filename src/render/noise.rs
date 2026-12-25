@@ -8,11 +8,6 @@ pub fn noise(seed: u32, place: usize) -> f32 {
     (n >> 40) as f32 / (1 << 24) as f32
 }
 
-/// Makes a way from 0 to 1 begin and end slowly.
-pub fn ease(part: f32) -> f32 {
-    part * part * (3.0 - 2.0 * part)
-}
-
 /// The same between whole numbers, on a line without corners.
 pub fn smooth(seed: u32, place: f32) -> f32 {
     let (from, part) = (place.floor(), place - place.floor());
@@ -25,6 +20,7 @@ pub fn cloud(seed: u32, [x, y]: [f32; 2]) -> f32 {
     let [left, top] = [x, y].map(f32::floor);
     let [right, down] = [x - left, y - top].map(ease);
     let at = |dx: i64, dy: i64| {
+        // Every place has a number of its own, up to 4000 of them in every direction.
         let place = (left as i64 + dx + 4000) * 8000 + top as i64 + dy;
         noise(seed, place as usize)
     };
@@ -53,6 +49,22 @@ pub fn ridges(seed: u32, [mut x, mut y]: [f32; 2], details: u32) -> f32 {
 /// One of the numbers below `count` in the same way.
 pub fn pick(seed: u32, place: usize, count: usize) -> usize {
     (noise(seed, place) * count as f32) as usize
+}
+
+/// Makes a way from 0 to 1 begin and end slowly.
+pub fn ease(part: f32) -> f32 {
+    part * part * (3.0 - 2.0 * part)
+}
+
+/// From 0 to 1 on the way between two places, in the same way.
+pub fn rise(from: f32, to: f32, place: f32) -> f32 {
+    ease(((place - from) / (to - from)).clamp(0.0, 1.0))
+}
+
+/// How high a round hill is so far away from its top, as a part of its height. A third of it is left at
+/// `reach`. Soft spots of light have the same shape.
+pub fn hill(away: f32, reach: f32) -> f32 {
+    (-(away / reach).powi(2)).exp()
 }
 
 #[cfg(test)]

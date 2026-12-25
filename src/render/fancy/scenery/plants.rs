@@ -1,8 +1,9 @@
-//! What grows in more than one place.
+//! Firs, alone or in a wood, and reeds.
 
 use super::super::color::Rgb;
 use super::super::look::Look;
-use super::{View, shore};
+use super::super::motion::wave;
+use super::View;
 use crate::render::noise::{noise, pick};
 
 /// Firs along a shore. Lengths are in pixels of a window of the usual height.
@@ -17,6 +18,12 @@ pub struct Wood {
     /// How dark they are, and how much light there is on the side of the sun, both from 0 to 1.
     pub dark: f32,
     pub shine: f32,
+}
+
+/// The upper edge of a shore that ends at this row of pixels.
+fn shore(base: i32, x: i32) -> i32 {
+    let x = x as f32;
+    base - 1 - (1.5 * (x / 9.0).sin() + 1.2 * (x / 4.1).sin()).round() as i32
 }
 
 impl View {
@@ -95,7 +102,7 @@ impl View {
             let tall = if is_stalk { 1.25 * tall } else { tall };
             // Leaves bend, stalks hardly do.
             let bend = (noise(67, i) - 0.42) * if is_stalk { 0.16 } else { 1.0 };
-            let sway = 0.03 * (self.wave + 0.7 * i as f32).sin();
+            let sway = 0.03 * (wave(self.tick) + 0.7 * i as f32).sin();
             let foot = middle as f32 + right * reach * unit;
             let at = |part: f32| {
                 let x = foot + (bend * part.powf(2.2) + sway * part) * tall * unit;
@@ -110,7 +117,7 @@ impl View {
             }
             if is_stalk {
                 let (x, y) = at(0.94);
-                let [wide, high] = [0.9, 3.0].map(|size| (size * unit).round().max(1.0) as i32);
+                let [wide, high] = [0.9, 3.0].map(|length| self.in_pixels(length));
                 self.picture.paint((x, y), (wide, high), tones[2]);
                 self.picture
                     .paint((x + wide, y), (1, high), ink.mix(glow, 0.32));

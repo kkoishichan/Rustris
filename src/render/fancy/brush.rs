@@ -19,6 +19,9 @@ use crate::render::surface::{Board, Ink, Surface};
 /// that is a question.
 const PANE: f32 = 0.17;
 const DARK_PANE: f32 = 0.75;
+/// Behind a pane, most of the light above this is taken away. In front of a mountain by day, words
+/// would get lost.
+const BRIGHT: f32 = 0.45;
 /// In how many steps new points are being counted.
 const COUNT_STEPS: i32 = 10;
 
@@ -96,6 +99,15 @@ impl Surface for Brush<'_> {
             (PAPER, PANE)
         };
         self.picture.shade(corner, size, color, part);
+        let ((left, top), (width, height)) = (corner, size);
+        for y in top..top + height {
+            for x in left..left + width {
+                let light = self.picture.color_at(x, y).map_or(0.0, Rgb::light);
+                // Whatever is darker stays as it is.
+                let part = 0.75 * (1.0 - BRIGHT / light);
+                self.picture.blend(x, y, Rgb::BLACK, part);
+            }
+        }
     }
 
     /// Pixels are half as high as a row, so it does not have to touch the lines above and below it.

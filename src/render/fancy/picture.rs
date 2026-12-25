@@ -1,6 +1,8 @@
 //! What is put into the window. Every cell is a column of two pixels, which have the size of half a
 //! row each. In front of them, there can be a character.
 
+use std::ops::Range;
+
 use super::color::Rgb;
 use crate::terminal::Frame;
 
@@ -26,7 +28,7 @@ pub struct Glass {
 
 /// Rows of the window are called `row`, and rows of pixels `y`. Whatever is painted beyond the edges is
 /// cut off.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Picture {
     /// Columns and rows of the window.
     pub width: i32,
@@ -59,6 +61,17 @@ impl Picture {
 
     pub fn color_at(&self, x: i32, y: i32) -> Option<Rgb> {
         self.pixel(x, y).map(|pixel| self.pixels[pixel])
+    }
+
+    /// The colours of a rectangle, row by row: the pixel in its upper left corner, and its size.
+    #[cfg(test)]
+    pub fn colors_in(
+        &self,
+        ((left, top), (width, height)): ((i32, i32), (i32, i32)),
+    ) -> impl Iterator<Item = Rgb> {
+        let rows = top..top + height;
+        let places = rows.flat_map(move |y| (left..left + width).map(move |x| (x, y)));
+        places.filter_map(|(x, y)| self.color_at(x, y))
     }
 
     pub fn dot(&mut self, x: i32, y: i32, color: Rgb) {
@@ -179,6 +192,18 @@ impl Picture {
             let i = i as i32;
             if is_old(i % self.width, i / self.width) {
                 *pixel = old.pixels[i as usize];
+            }
+        }
+    }
+
+    /// Lets things in some rows of pixels fade into what was there before them. `part` tells how much
+    /// of them gets lost at a pixel.
+    pub fn fade(&mut self, before: &Self, rows: Range<i32>, part: impl Fn(i32, i32) -> f32) {
+        let width = self.width;
+        for (x, y) in rows.flat_map(|y| (0..width).map(move |x| (x, y))) {
+            let part = part(x, y);
+            if let Some(color) = before.color_at(x, y).filter(|_| part > 0.0) {
+                self.blend(x, y, color, part);
             }
         }
     }

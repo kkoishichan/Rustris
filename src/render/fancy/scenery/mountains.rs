@@ -1,12 +1,14 @@
 //! Mountains in the last light, behind a lake. There is a cabin on its shore.
 
+mod cabin;
+
 use super::super::look::{Look, PAPER};
-use super::clouds::Cloud;
+use super::clouds::{Cloud, depth_in_mist};
 use super::plants::Wood;
 use super::terrain::{Spot, Terrain};
 use super::water::Water;
 use super::{Place, Star, View, haze, opposite};
-use crate::render::noise::cloud;
+use crate::render::noise::{cloud, hill};
 
 const CLOUDS: [Cloud; 4] = [
     Cloud::new(71, [0.09, 0.33], [26.0, 5.0]),
@@ -33,11 +35,6 @@ const WOODS: [Wood; 2] = [
         shine: 0.3,
     },
 ];
-
-/// How high a hill is so far away from its top, as a part of its height.
-fn hill(away: f32, reach: f32) -> f32 {
-    (-(away / reach).powi(2)).exp()
-}
 
 impl View {
     /// Returns the lights of the cabin.
@@ -76,7 +73,7 @@ impl View {
         let mut lights = self.cabin(cabin, words);
         self.water(&Water {
             dark: [0.42, 0.86],
-            rough: 2.2,
+            rough: [0.7, 2.9],
             glitter: 0.9,
         });
         let lamp = self.jetty(cabin - (5.0 * self.unit) as i32, words);
@@ -129,7 +126,7 @@ impl View {
             let rag = 7.0 * (cloud(99, [spot.right / 2.2, spot.behind / 3.0]) - 0.5);
             let is_snow = spot.height > 9.0 + rag;
             let color = if is_snow { snow } else { rocks }[spot.side];
-            let deep = (5.0 * (1.0 - spot.height / 12.0).clamp(0.0, 1.0)).ceil() / 5.0;
+            let deep = depth_in_mist(spot.height, 12.0, 5.0);
             color.mix(haze, 0.55 * deep).mix(night, lost)
         });
     }
@@ -183,9 +180,8 @@ mod tests {
     fn snow(landscape: &Landscape) -> f32 {
         let picture = landscape.at_rest(SIZE).picture;
         let middle = opposite(&landscape.sun, SIZE.0);
-        let pixels = (middle - 12..middle + 12).flat_map(|x| (30..50).map(move |y| (x, y)));
-        let lights = pixels.map(|(x, y)| picture.color_at(x, y).unwrap().light());
-        lights.sum()
+        let colors = picture.colors_in(((middle - 12, 30), (24, 20)));
+        colors.map(Rgb::light).sum()
     }
 
     /// Mountains are on both sides of it, but none is in front of it before it goes down.

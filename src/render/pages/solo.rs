@@ -183,6 +183,12 @@ impl Room {
         Some(self.sides[0] - width)
     }
 
+    /// The name of what is on hold: its corner and its size.
+    pub fn name_of_hold(&self) -> ((i32, i32), (i32, i32)) {
+        let size = (self.font.width("Hold"), self.font.height());
+        ((self.sides[0] - size.0, self.y), size)
+    }
+
     /// What is on both sides of the board all the time by the rules of the console, and in the end what
     /// is called out there: corners and sizes.
     pub fn sides_of_console(&self) -> [((i32, i32), (i32, i32)); 5] {

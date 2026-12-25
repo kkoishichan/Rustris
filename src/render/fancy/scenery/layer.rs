@@ -1,7 +1,7 @@
 //! What is worked out for a whole window before it gets a colour.
 
 use super::Place;
-use crate::render::noise::ease;
+use crate::render::noise::{ease, hill};
 
 /// How many pixels around something to read light gives way to it.
 const REACH: i32 = 7;
@@ -41,6 +41,13 @@ impl Layer {
         self.place(x, y).map_or(0.0, |place| self.numbers[place])
     }
 
+    /// The pixels where there is more than nothing, and their numbers.
+    pub fn numbers(&self) -> impl Iterator<Item = (i32, i32, f32)> {
+        let numbers = (0..).zip(self.numbers.iter().copied());
+        let numbers = numbers.filter(|(_, number)| *number > 0.0);
+        numbers.map(|(place, number)| (place % self.width, place / self.width, number))
+    }
+
     pub fn add(&mut self, x: i32, y: i32, number: f32) {
         if let Some(place) = self.place(x, y) {
             self.numbers[place] += number;
@@ -75,10 +82,7 @@ impl Layer {
     pub fn glow(&mut self, [x, y]: [f32; 2], strength: f32, size: [f32; 2]) {
         // From there on, one cannot see it.
         const REACH: f32 = 2.2;
-        let fall = |place: i32, middle: f32, size: f32| {
-            let way = (place as f32 + 0.5 - middle) / size;
-            (-way * way).exp()
-        };
+        let fall = |place: i32, middle: f32, size: f32| hill(place as f32 + 0.5 - middle, size);
         let range = |middle: f32, size: f32, end: i32| {
             let reach = REACH * size + 1.0;
             ((middle - reach) as i32).max(0)..((middle + reach) as i32 + 1).min(end)

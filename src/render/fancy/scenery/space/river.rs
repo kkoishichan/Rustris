@@ -5,8 +5,8 @@
 //! The water is in true perspective. What can be seen so many rows of pixels below the horizon is
 //! `view` divided by that away, and what floats there is as much larger as it is further below.
 
-use super::super::hole::arm;
-use super::Sun;
+use super::super::super::hole::arm;
+use super::super::Sun;
 use super::path::{Path, curve, distance, steepness};
 
 /// Its bends: how far below the horizon they are, as a part of the depth of the water, and how far it

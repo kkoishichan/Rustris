@@ -129,7 +129,7 @@ const HOURS: [Look; 15] = [
     Look::hex([0xfff8e0, 0xf0a870, 0x2f4c86, 0x2a4174, 0x0a1026]),
 ];
 /// Dunes in the last heat of the day.
-const DESERT: Look = Look::hex([0xfff0b0, 0xf2952c, 0x5c1522, 0x6e2418, 0x1c0b10]);
+const DESERT: Look = Look::hex([0xfff0b0, 0xf29030, 0x5a142e, 0x702420, 0x1b0a13]);
 /// The sea, where the sun goes down.
 const SEA: Look = Look::hex([0xffe9b0, 0xe8a25c, 0x0a4450, 0x0b5058, 0x051a22]);
 /// Near a black hole, from the first level to the last one.
@@ -176,7 +176,7 @@ const NORTHERN_LIGHTS: [[Rgb; 2]; WINTER.len()] = [
 /// A garden in the light of the moon.
 const GARDEN: Look = Look::hex([0xfff4d8, 0x7fae92, 0x123a3a, 0x1b4a44, 0x06171a]);
 /// The palace of a king who lives in a mountain.
-const PALACE: Look = Look::hex([0xe63a2e, 0x8a141c, 0x260810, 0x17050a, 0x0a0306]);
+const PALACE: Look = Look::hex([0xe8402f, 0x921a22, 0x360c18, 0x240a12, 0x18090d]);
 /// A city at night.
 const CITY: Look = Look::hex([0xffd9c8, 0xd8508a, 0x2b1350, 0x3d1f66, 0x100a24]);
 

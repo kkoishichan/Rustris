@@ -3,6 +3,12 @@
 use super::View;
 use crate::render::noise::{cloud, smooth};
 
+/// Shreds of a cloud can be found so many times further out than it reaches, and none behind that.
+const RAGGED: f32 = 1.3;
+/// How much of it gets lost behind words, and in how many steps.
+const CALM: f32 = 0.75;
+const STEPS: f32 = 4.0;
+
 /// Lengths are in pixels of a window of the usual height.
 pub struct Cloud {
     pub seed: u32,
@@ -29,6 +35,12 @@ impl Cloud {
     }
 }
 
+/// How deep in the mist on the ground something of this height is, in so many steps. Above `clear`,
+/// there is none.
+pub fn depth_in_mist(height: f32, clear: f32, steps: f32) -> f32 {
+    (steps * (1.0 - height / clear).clamp(0.0, 1.0)).ceil() / steps
+}
+
 impl View {
     /// The sun shines on the side that faces it. Clouds that leave the window come back on its other
     /// side.
@@ -41,7 +53,9 @@ impl View {
             look.sun.mix(look.glow, 0.3),
         ];
         for cloud in clouds {
-            let [wide, high] = cloud.reach.map(|reach| (reach * self.unit).ceil() as i32);
+            let [wide, high] = cloud
+                .reach
+                .map(|reach| (RAGGED * reach * self.unit).ceil() as i32);
             let way = self.width + 2 * wide;
             let start = (cloud.place[0] * self.width as f32) as i32;
             let x = (start + drift + wide).rem_euclid(way) - wide;
@@ -67,8 +81,11 @@ impl View {
                     -0.16.. => 1,
                     _ => 0,
                 };
+                let (x, y) = (x + right, y + down);
+                let calm = (STEPS * self.calm.at(x, y)).round() / STEPS;
                 let part = near * if thick < 0.12 { 0.45 } else { 0.85 };
-                self.picture.blend(x + right, y + down, tones[tone], part);
+                self.picture
+                    .blend(x, y, tones[tone], part * (1.0 - CALM * calm));
             }
         }
     }
@@ -98,24 +115,20 @@ mod tests {
 
     const SIZE: (i32, i32) = (160, 100);
 
-    /// The columns of the sky in which there is a cloud at this step.
-    fn cloudy(tick: i32) -> Vec<i32> {
-        let mut landscape = Landscape::new(GameMode::Ultra, 1, Sun::new(30, 200, 12, 0.0), SIZE);
-        landscape.look.glow = landscape.look.sun;
-        let picture = landscape.at_step(SIZE, tick).picture;
-        let columns = 0..SIZE.0;
-        let is_cloudy = |x: &i32| {
-            let colors: Vec<_> = (0..landscape.horizon)
-                .map(|y| picture.color_at(*x, y))
-                .collect();
-            colors.windows(2).any(|pair| pair[0] != pair[1])
-        };
-        columns.filter(is_cloudy).collect()
-    }
-
     #[test]
     fn they_drift_and_come_back() {
-        assert!(!cloudy(0).is_empty());
-        assert_ne!(cloudy(0), cloudy(30));
+        // The desert has clouds of another kind.
+        for mode in [GameMode::Ultra, GameMode::Sprint] {
+            let landscape = Landscape::new(mode, 1, Sun::new(30, 200, 12, 0.0), SIZE);
+            // After 1000 steps, all of them have left the window once.
+            for start in [0, 1000] {
+                let [before, after] = [start, start + 30].map(|tick| -> Vec<_> {
+                    let picture = landscape.at_step(SIZE, tick).picture;
+                    let sky = picture.colors_in(((0, 0), (SIZE.0, landscape.horizon)));
+                    sky.collect()
+                });
+                assert!(before != after, "{mode:?} {start}");
+            }
+        }
     }
 }

@@ -2,7 +2,8 @@
 
 use super::super::color::Rgb;
 use super::super::look::Look;
-use super::super::motion::wave;
+use super::super::motion::{wave, wave_in_row};
+use super::super::picture::Picture;
 use super::{MIRRORED, View};
 use crate::render::noise::{noise, pick, smooth};
 
@@ -10,23 +11,52 @@ pub struct Water {
     /// How much of the image gets lost in the dark: at the shore, and at the lower edge of the window.
     pub dark: [f32; 2],
     /// How far its waves tear the image apart there, in pixels of a window of the usual height.
-    pub rough: f32,
+    pub rough: [f32; 2],
     /// How much light its waves catch below the sun, from 0 to 1.
     pub glitter: f32,
 }
 
+/// Nobody knows how things go on above the window, so their images get lost in so many rows of pixels
+/// below its upper edge.
+const CUT_OFF: f32 = 8.0;
+
 impl View {
-    /// Where the waves are in a row of pixels. They are slow, and only a third of the rows moves with
-    /// every step.
-    fn ripple(&self, y: i32) -> f32 {
-        wave((self.tick + y).div_euclid(3))
+    /// How many steps the waves in a row of pixels have made.
+    pub(super) fn wave_in_row(&self, y: i32) -> i32 {
+        wave_in_row(self.tick, y)
     }
 
-    /// Fills everything below the horizon. The closer the water is, the softer the image gets.
+    /// Where they are after that.
+    pub(super) fn ripple(&self, y: i32) -> f32 {
+        wave(self.wave_in_row(y))
+    }
+
+    /// The row in which water shows again what is in one above it.
+    pub(super) fn image_of(&self, y: i32) -> i32 {
+        self.horizon + ((self.horizon - 1 - y) as f32 / MIRRORED) as i32
+    }
+
+    /// Fills everything below the horizon with an image of what is above it.
     pub(super) fn water(&mut self, water: &Water) {
+        let above = self.picture.clone();
+        self.mirror(water, &above);
+    }
+
+    /// The same, but whatever has been painted since the picture was like `before` has no image behind
+    /// words. It would look like a stain there.
+    pub(super) fn calm_water(&mut self, water: &Water, before: &Picture) {
+        let mut above = self.picture.clone();
+        above.fade(before, 0..self.horizon, |x, y| {
+            let cut = 1.0 - y as f32 / CUT_OFF;
+            self.calm.at(x, self.image_of(y)).max(cut)
+        });
+        self.mirror(water, &above);
+    }
+
+    /// The closer the water is, the softer the image gets.
+    fn mirror(&mut self, water: &Water, above: &Picture) {
         let Look { night, ink, .. } = self.look;
         let (unit, rows) = (self.unit, (self.height - self.horizon) as f32);
-        let above = self.picture.clone();
         for y in self.horizon..self.height {
             let depth = (y - self.horizon) as f32;
             let part = depth / rows;
@@ -38,8 +68,9 @@ impl View {
             });
             let wave = self.ripple(y);
             let sway = (1.9 * depth + wave).sin() + 0.5 * (0.73 * depth - wave).sin();
-            let shift = ((0.7 + water.rough * part) * unit * sway).round() as i32;
-            let dark = water.dark[0] + (water.dark[1] - water.dark[0]) * part;
+            let [rough, dark] =
+                [water.rough, water.dark].map(|[shore, edge]| shore + (edge - shore) * part);
+            let shift = (rough * unit * sway).round() as i32;
             for x in 0..self.width {
                 let from = (x + shift).clamp(0, self.width - 1);
                 let [low, middle, high] =
@@ -99,38 +130,48 @@ impl View {
 mod tests {
     use super::super::*;
     use crate::game::GameMode;
+    use crate::render::fancy::motion::WATER_STEPS;
 
     const SIZE: (i32, i32) = (160, 100);
 
-    fn landscape() -> Landscape {
+    fn landscape(mode: GameMode) -> Landscape {
         let sun = Sun::new(30, horizon(SIZE.1), 12, 0.2);
-        Landscape::new(GameMode::Marathon, 1, sun, SIZE)
+        Landscape::new(mode, 1, sun, SIZE)
     }
 
-    /// So a slow terminal can keep up.
     #[test]
-    fn only_some_rows_move_at_the_same_time() {
-        let landscape = landscape();
-        let [before, after] = [4, 5].map(|tick| landscape.at_step(SIZE, tick).picture);
-        let start = landscape.horizon + 1;
-        let moves = |y: i32| (30..120).any(|x| before.color_at(x, y) != after.color_at(x, y));
-        let count = (start..SIZE.1).filter(|y| moves(*y)).count();
-        assert!(
-            (4..=(SIZE.1 - start) as usize / 2).contains(&count),
-            "{count}"
-        );
+    fn a_row_of_cells_only_moves_in_one_of_a_few_steps() {
+        // The image of northern lights never rests.
+        let modes = GameMode::ALL.into_iter();
+        for mode in modes.filter(|mode| *mode != GameMode::Classic) {
+            let mut landscape = landscape(mode);
+            // Neither do lanterns, but there are none behind a board.
+            landscape.space.boards = vec![((0, landscape.horizon), SIZE)];
+            let picture = |tick| landscape.at_step(SIZE, tick).picture;
+            // No cloud moves in these steps, but reeds do on the left, and smoke and ships on the
+            // right.
+            for tick in 1..=WATER_STEPS {
+                let [before, after] = [tick - 1, tick].map(picture);
+                let moves =
+                    |y: &i32| (30..110).any(|x| before.color_at(x, *y) != after.color_at(x, *y));
+                let rows: Vec<_> = (landscape.horizon..SIZE.1).filter(moves).collect();
+                assert!(!rows.is_empty(), "{mode:?} {tick}");
+                assert!(
+                    rows.iter().all(|y| (tick + y / 2) % WATER_STEPS == 0),
+                    "{mode:?} {tick}: {rows:?}"
+                );
+            }
+        }
     }
 
     #[test]
     fn the_sun_leaves_a_way_on_it() {
-        let landscape = landscape();
+        let landscape = landscape(GameMode::Marathon);
         let picture = landscape.at_rest(SIZE).picture;
-        let light = |middle: i32| {
-            let rows = landscape.horizon + 4..SIZE.1;
-            let pixels = rows.flat_map(|y| (middle - 8..middle + 8).map(move |x| (x, y)));
-            pixels
-                .map(|(x, y)| picture.color_at(x, y).unwrap().light())
-                .sum::<f32>()
+        let light = |middle: i32| -> f32 {
+            let top = landscape.horizon + 4;
+            let colors = picture.colors_in(((middle - 8, top), (16, SIZE.1 - top)));
+            colors.map(Rgb::light).sum()
         };
         assert!(light(landscape.sun.x) > 1.5 * light(SIZE.0 / 2));
     }

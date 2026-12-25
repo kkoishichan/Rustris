@@ -144,8 +144,7 @@ impl Standing {
             dimmed: DIMMED[usize::from(room.has_high_numbers())],
             haze: HAZE,
             is_eclipsed: self.is_paused,
-            // They would stand still in the air.
-            petals: 0,
+            has_wind: false,
             ..Landscape::new(mode, self.level, sun, size)
         };
         match mode {
@@ -189,6 +188,8 @@ impl Standing {
                 winter.cathedral = Site::beside(window, opposite(&sun, size.0), edge);
                 landscape.give_way(words.to_vec());
             }
+            // No cloud moves during a game, so one would stay behind it.
+            GameMode::Marathon => landscape.give_way(vec![room.name_of_hold()]),
             // There are more blossoms with every line, but they never fill the sky.
             GameMode::Zen => landscape.bloom = (0.3 + 0.007 * self.lines as f32).min(1.0),
             _ => {}
@@ -435,8 +436,7 @@ mod tests {
             let landscape = landscape(&game, &PLAYING, size);
             let blossom = BLOSSOM.mix(look.ink, landscape.dimmed);
             let picture = landscape.at_rest(size).picture;
-            let pixels = (0..size.1).flat_map(|y| (0..size.0).map(move |x| (x, y)));
-            let colors = pixels.filter_map(|(x, y)| picture.color_at(x, y));
+            let colors = picture.colors_in(((0, 0), size));
             colors.filter(|color| *color == blossom).count()
         });
         assert!(blossoms[0] > 0, "{blossoms:?}");

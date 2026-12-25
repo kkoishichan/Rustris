@@ -1,13 +1,17 @@
 //! A frozen river in a clear winter night. On its other bank, there are a cathedral and a rocket.
 
+mod cathedral;
+mod rocket;
+
 use super::super::color::Rgb;
 use super::super::look::{Look, northern_lights};
-use super::cathedral::{STONE, Site};
-use super::layer::Layer;
-use super::light::{Light, WARM, warmth};
-use super::rocket::Rocket;
-use super::{CALM, Landscape, Place, Star, Sun, View, WINDOW_LIGHTS, opposite};
+use super::light::Light;
+use super::{Landscape, Place, Star, Sun, View, WINDOW_LIGHTS, opposite};
 use crate::render::noise::{cloud, noise, pick};
+use cathedral::STONE;
+pub use cathedral::Site;
+pub use rocket::FLIGHT_STEPS;
+use rocket::Rocket;
 
 const NEEDLES: Rgb = Rgb::hex(0x1f5a50);
 
@@ -168,13 +172,12 @@ impl View {
                 }
             }
             if noise(47, i) < 0.8 {
+                let x = x + if is_gable { 0 } else { half / 2 };
+                let y = base - (height + 1) / 2 - i32::from(is_gable);
+                let brightness = 0.85 * (1.0 - site.haze);
                 windows.push(Star {
-                    x: x + if is_gable { 0 } else { half / 2 },
-                    y: base - (height + 1) / 2 - i32::from(is_gable),
-                    height: (self.unit / 1.6).round().max(1.0) as i32,
-                    color: WINDOW_LIGHTS[i % 2],
-                    brightness: 0.85 * (1.0 - site.haze),
-                    calm: CALM[1],
+                    height: self.in_pixels(0.625),
+                    ..Star::lamp((x, y), WINDOW_LIGHTS[i % 2], brightness)
                 });
             }
         }
@@ -187,23 +190,14 @@ impl View {
         let post = self.look.ink.mix(self.look.night, 0.5);
         let base = self.horizon - 1;
         let high = (0.075 * site.height).round() as i32;
-        let mut light = Layer::new((self.width, self.height));
-        let clear = 1.0 - site.haze;
         let lamp = |i: i32| {
             let x = site.x + (0.22 * i as f32 * site.height).round() as i32;
-            self.picture.paint((x, base - high + 1), (1, high), post);
-            self.shine(&mut light, (x, base - high), clear);
-            Star {
-                x,
-                y: base - high,
-                height: 1,
-                color: WINDOW_LIGHTS[1],
-                brightness: clear,
-                calm: CALM[1],
-            }
+            let place = (x, base - high);
+            self.picture.paint((x, place.1 + 1), (1, high), post);
+            Star::lamp(place, WINDOW_LIGHTS[1], 1.0 - site.haze)
         };
-        let lamps = (-3..=3).map(lamp).collect();
-        self.light_up(&light, WARM, warmth);
+        let lamps: Vec<_> = (-3..=3).map(lamp).collect();
+        self.lamplight(&lamps, 1.0);
         lamps
     }
 

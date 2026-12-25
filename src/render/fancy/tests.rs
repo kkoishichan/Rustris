@@ -141,8 +141,9 @@ fn lost_words_in(frame: &mut Frame, screen: &Screen, size: (usize, usize)) -> Ve
 #[test]
 fn everything_can_be_read_at_every_hour() {
     let hours: Vec<u32> = (1..=15).collect();
-    // What is in front of the sun depends on the window.
-    let sizes = SIZES.into_iter().chain([(84, 63), (125, 31), (125, 63)]);
+    // What is in front of the sun, or of a mountain, depends on the window.
+    let sizes = [(84, 63), (116, 63), (125, 31), (125, 63)];
+    let sizes = SIZES.into_iter().chain(sizes);
     lost_in(sizes, |size| {
         // The colours do not, so the first and the last hour will do for others.
         let levels = if size == SIZES[0] {
@@ -462,6 +463,35 @@ fn lights_of_the_palace_can_be_seen_during_a_match() {
     }
 }
 
+/// Every line of a match lights a window, and so does every bot that has been beaten. There is not
+/// room for all of them beside the boards, but the first ones can be seen.
+#[test]
+fn the_first_lights_of_a_match_can_be_seen() {
+    // How many of their pixels can be seen above the water.
+    let seen = |mode, count, size: (usize, usize)| {
+        let mut game = Game::seeded(mode, &Settings::default(), 0);
+        // Until nothing is called out any more.
+        game.update(Duration::from_secs(5));
+        (game.level, game.lines) = (count + 1, count);
+        let opponent = game.snapshot();
+        let duel = duel(&game, &opponent);
+        let (seen, _) = lights(&Screen::Duel(&duel, IN_A_MATCH), size);
+        let horizon = scenery::horizon(2 * size.1 as i32);
+        seen.into_iter().filter(|(_, y)| *y < horizon).count()
+    };
+    let large = [(100, 34), (120, 40), (160, 50), (251, 63)];
+    // In these, the palace is behind glass, so its lights are darker.
+    let narrow = [(84, 63), (125, 63)];
+    let versus = large.into_iter().chain(narrow);
+    let versus = versus.map(|size| (GameMode::Versus, 5, size));
+    let challenge = large.map(|size| (GameMode::Challenge, 8, size));
+    for (mode, count, size) in versus.chain(challenge) {
+        let [none, one, all] = [0, 1, count].map(|count| seen(mode, count, size));
+        let expected = none + count as usize * (one - none);
+        assert!(one > none && all == expected, "{mode:?} in {size:?}: {all}");
+    }
+}
+
 /// There, they would look like points.
 #[test]
 fn no_light_is_close_to_a_word() {
@@ -737,6 +767,61 @@ fn nothing_moves_around_a_player_who_does_nothing() {
             assert_eq!(lasts, None, "{mode:?}");
             assert!(before == draw(2 * REST).0, "{mode:?} in {size:?}");
         }
+    }
+}
+
+/// No matter how long clouds have been drifting before it. They would stay where they are.
+#[test]
+fn every_game_has_the_same_sky() {
+    let modes = GameMode::ALL.into_iter().filter(|mode| match mode {
+        // Something else goes on in the sky, and there are no clouds.
+        GameMode::Endless | GameMode::Classic => false,
+        _ => true,
+    });
+    for (mode, size) in modes.flat_map(|mode| SIZES.map(|size| (mode, size))) {
+        let game = quiet_game(mode);
+        let opponent = game.snapshot();
+        let duel = duel(&game, &opponent);
+        let menu = Panel::new("").item((), "");
+        let page = Screen::Main(home(mode), menu.at(()));
+        let skies = [1, 100, 300].map(|seconds| {
+            let mut style = Fancy::default();
+            let start = Duration::from_secs(seconds);
+            let screens = [
+                (&page, Duration::ZERO),
+                (&page, start),
+                (&in_play(&duel, false), start),
+                (&in_play(&duel, false), start + REST),
+            ];
+            for (screen, now) in screens {
+                style.draw(&mut Frame::new(size), screen, now);
+            }
+            let ((landscape, ..), Painting { picture, .. }) =
+                style.backdrop.unwrap().painted.unwrap();
+            let sky = ((0, 0), (size.0 as i32, landscape.horizon));
+            picture.colors_in(sky).collect::<Vec<_>>()
+        });
+        for sky in &skies[1..] {
+            let pairs = skies[0].iter().zip(sky);
+            let changed = pairs.filter(|(early, late)| early != late).count();
+            // The smoke of a cabin is not much. A cloud would be.
+            assert!(changed < 50, "{changed} pixels in {mode:?} in {size:?}");
+        }
+    }
+}
+
+/// Whoever plays well would see lights go out again and again.
+#[test]
+fn a_landscape_does_not_give_way_to_news() {
+    for mode in GameMode::ALL {
+        let mut game = after(mode, great_action());
+        let opponent = game.snapshot();
+        let [with_news, without] = [1, 10].map(|seconds| {
+            game.update(Duration::from_secs(seconds));
+            let duel = duel(&game, &opponent);
+            landscape(&in_play(&duel, false), (160, 100), None, None).words
+        });
+        assert_eq!(with_news, without, "{mode:?}");
     }
 }
 

@@ -1,112 +1,328 @@
-//! An oasis in the desert.
+//! An oasis in the desert, where a caravan arrives in the evening.
 
-use std::f32::consts::PI;
+mod caravan;
+mod dunes;
+mod kasbah;
+mod palms;
+mod streaks;
 
-use super::{Sun, View, shore};
+use super::super::color::Rgb;
+use super::super::look::Look;
+use super::light::Light;
+use super::water::Water;
+use super::{Landscape, Place, Star, View, opposite};
+use crate::render::noise::{noise, pick, smooth};
+use dunes::{Dune, Range, shade_behind};
+use palms::Palm;
+use streaks::Streak;
 
-/// The leaves of a palm: where the way of each one bends, and where it ends, to the right and up from
-/// the top. The palm is as high as 1.
-const LEAVES: [[f32; 4]; 9] = [
-    [0.24, 0.2, 0.52, -0.12],
-    [0.18, 0.34, 0.46, 0.14],
-    [0.12, 0.06, 0.25, -0.27],
-    [-0.24, 0.2, -0.5, -0.14],
-    [-0.18, 0.34, -0.44, 0.12],
-    [-0.12, 0.06, -0.22, -0.28],
-    [0.05, 0.24, 0.25, 0.35],
-    [-0.05, 0.26, -0.24, 0.33],
-    [0.02, 0.16, 0.03, 0.32],
+/// Two banks of clouds, a thin one below each of them, and another one between them.
+const CLOUDS: [Streak; 5] = [
+    Streak::new(71, [0.12, 0.15], 38.0, 4.6),
+    Streak::new(79, [0.87, 0.12], 32.0, 4.2),
+    Streak::new(73, [0.22, 0.24], 20.0, 2.0),
+    Streak::new(81, [0.96, 0.2], 18.0, 2.0),
+    Streak::new(83, [0.55, 0.2], 24.0, 2.4),
 ];
 
+/// Pale dunes in the distance. As the high ones, they are measured from the village.
+const FAR: Range = Range {
+    dunes: &[
+        Dune::new([-140.0, 9.0, 0.5], [10.0, 3.0], [26.0, 20.0]),
+        Dune::new([-92.0, 7.0, 0.6], [-10.0, 3.0], [30.0, 20.0]),
+        Dune::new([-62.0, 11.0, 0.6], [-6.0, 3.0], [34.0, 20.0]),
+        Dune::new([-14.0, 10.0, 0.6], [-6.0, 3.0], [34.0, 20.0]),
+        Dune::new([14.0, 15.0, 0.6], [-6.0, 3.0], [30.0, 20.0]),
+    ],
+    foot: 2.0,
+    tilt: 2.0,
+    valley: 0.4,
+};
+/// The high dune beside the village, and the one behind that.
+const HIGH: Range = Range {
+    dunes: &[
+        Dune::new([-27.0, 17.0, 0.7], [-2.0, 8.0], [32.0, 24.0]),
+        Dune::new([24.0, 16.0, 0.8], [-6.0, 5.0], [28.0, 20.0]),
+    ],
+    foot: 1.0,
+    tilt: 3.0,
+    valley: 0.0,
+};
+/// Those by the lake, measured from the sun. The one on its right is the way of the caravan.
+const NEAR: Range = Range {
+    dunes: &[
+        Dune::new([-24.0, 8.0, 0.7], [6.0, 4.0], [26.0, 20.0]),
+        Dune::new([42.0, 9.5, 0.7], [-10.0, 6.0], [36.0, 26.0]),
+    ],
+    foot: 0.0,
+    tilt: 1.5,
+    valley: 0.6,
+};
+
+const SAND: Rgb = Rgb::hex(0xe8964a);
+const GRASS: Rgb = Rgb::hex(0x6a7a38);
+/// What is left of all colours in the shade, in the evening.
+const DUSK: Rgb = Rgb::hex(0x401a40);
+
 impl View {
-    /// Dunes around a lake, and palms on its shore.
-    pub(super) fn oasis(&mut self) {
-        // How high they are, how much they swing, how long and where their waves are, and how bright.
-        const DUNES: [[f32; 5]; 3] = [
-            [11.0, 4.0, 27.0, 0.3, 0.5],
-            [6.5, 4.0, 35.0, 2.2, 0.3],
-            [2.5, 2.2, 43.0, 4.4, 0.12],
-        ];
-        let (unit, middle, sun) = (self.unit, self.width as f32 / 2.0, self.sun.x);
-        for [lift, swing, length, start, brightness] in DUNES {
-            let tone = self.look.ink.mix(self.look.land, 2.0 * brightness);
-            let height = |x: f32| {
-                let angle = 2.0 * (x - middle) / (length * unit) + start;
-                (lift + swing * angle.sin() + 1.4 * (2.15 * angle).sin()) * unit
-            };
-            for x in 0..self.width {
-                let top = (self.horizon as f32 - height(x as f32)).round() as i32;
-                // Close to the sun, crests shine, and so do the sides that face it. Right below it, no
-                // side does.
-                let away = (x - sun).abs() as f32 / (0.7 * self.width as f32);
-                let shine = brightness * (1.0 - away).max(0.0);
-                let sunny = tone.mix(self.look.glow, 0.36 * shine * (6.0 * away).min(1.0));
-                for y in top.max(0)..self.horizon {
-                    // The ridge between two sides winds down from the crest.
-                    let depth = (y - top) as f32 / unit;
-                    let ridge = x as f32 - (1.3 * depth + 1.6 * (0.55 * depth).sin()) * unit;
-                    let is_rising = height(ridge + 1.0) > height(ridge - 1.0);
-                    let is_sunny = is_rising == (x >= sun);
-                    self.picture.dot(x, y, if is_sunny { sunny } else { tone });
-                }
-                self.picture.dot(x, top, tone.mix(self.look.glow, shine));
-            }
+    /// Dunes around a lake, a village and palms on its shore, and somebody who is on the way there.
+    /// Returns the lights of the village.
+    pub(super) fn oasis(&mut self, landscape: &Landscape, drift: i32) -> Vec<Star> {
+        let words = &landscape.words;
+        let light = self.evening_light();
+        let village = self.place_of_village();
+        let light_there = self.light_at_village(village, words, &light);
+        let palms = self.palms_beside_sun(landscape.title.is_some());
+
+        self.streaks(&CLOUDS, drift);
+        self.desert(village, words, &light, light_there.haze);
+        let land = self.picture.clone();
+        self.caravan(self.way_of_caravan(&palms[0], words), &light);
+        let lights = self.kasbah(village, &light_there, words);
+        self.green_shore(&light);
+        for palm in &palms {
+            self.date_palm(palm, &light);
         }
-        for x in 0..self.width {
-            self.column(x, shore(self.horizon, x), self.look.ink);
-        }
-        // As in the garden, the sun is in the middle of the room that there is.
-        let Sun { x, radius, .. } = self.sun;
-        let (room, radius) = ((2 * x).max(24) as f32, radius as f32);
-        let height = (0.56 * self.horizon as f32).min(0.8 * room);
-        let foot = (x as f32 - 1.55 * radius).max(0.1 * height);
-        self.palm(foot, height, 0.2);
-        self.palm(foot - 0.55 * radius, 0.66 * height, -0.16);
-        // On the other side, there is something else in the way if the room is small.
-        if room > 36.0 {
-            let far = self.width as f32 - 0.9 * x as f32;
-            self.palm(far, 0.24 * self.horizon as f32, -0.15);
-            self.palm(far + 0.4 * radius, 0.17 * self.horizon as f32, 0.2);
-        }
-        self.lake(0.5);
+        self.calm_water(
+            &Water {
+                dark: [0.42, 0.86],
+                rough: [0.7, 2.7],
+                glitter: 0.9,
+            },
+            &land,
+        );
+        let (lantern, windows) = lights.split_at(1);
+        self.lamplight(windows, 0.4);
+        self.lamplight(lantern, 1.0);
+        lights
     }
 
-    /// Its trunk leans to one side.
-    fn palm(&mut self, foot: f32, height: f32, lean: f32) {
-        let (ink, unit, ground) = (self.look.ink, self.unit, self.horizon as f32);
-        let bent = |part: f32| foot + lean * height * part.powf(1.8);
-        let steps = height.round() as i32;
-        for step in 0..=steps {
-            let part = step as f32 / steps as f32;
-            let half = 0.5 * unit * (1.5 - 0.7 * part);
-            let [left, right] = [-half, half].map(|side| (bent(part) + side).round() as i32);
-            let y = (ground - part * height).round() as i32;
-            self.picture
-                .paint((left, y), ((right - left).max(1), 1), ink);
+    /// The light of a low sun. Even the shade has a colour in it.
+    fn evening_light(&self) -> Light {
+        let Look { sun, glow, .. } = self.look;
+        let usual = self.light();
+        Light {
+            sun: sun.mix(glow, 0.45),
+            night: DUSK,
+            strength: (1.5 * usual.strength).min(0.5 + 0.5 * usual.strength),
+            ..usual
         }
-        for [bend, over, right, up] in LEAVES {
-            let steps = (2.0 * height * right.hypot(up)).ceil() as i32;
-            let mut last = None;
-            for step in 0..=steps {
-                let part = step as f32 / steps as f32;
-                let [first, second] = [2.0 * part * (1.0 - part), part * part];
-                let x = (bent(1.0) + height * (first * bend + second * right)).round() as i32;
-                let y = (ground - height * (1.0 + first * over + second * up)).round() as i32;
-                // It is as wide as this somewhere in the middle, and looks like a comb below.
-                let wide = 0.1 * height * (PI * (0.86 * part + 0.14).min(1.0)).sin();
-                let wide = if x.rem_euclid(3) == 0 {
-                    1.35 * wide
-                } else {
-                    0.75 * wide
-                };
-                let rows = if last == Some(x) || height < 24.0 {
-                    1
-                } else {
-                    wide.round().max(1.0) as i32
-                };
-                self.picture.paint((x, y), (1, rows), ink);
-                last = Some(x);
+    }
+
+    /// The middle of the village. At least the tower on its left has to fit into a narrow window.
+    fn place_of_village(&self) -> i32 {
+        opposite(&self.sun, self.width).min(self.width + self.in_pixels(4.0))
+    }
+
+    /// The village gets lost in the dusk if words are in front of it.
+    fn light_at_village(&self, middle: i32, words: &[Place], light: &Light) -> Light {
+        // If there is only that tower, nothing else counts.
+        let left = if middle > self.width { -14.0 } else { -40.0 };
+        let ends = [left, 24.0].map(|right| middle + (right * self.unit) as i32);
+        let haze = self.low_light(ends, self.in_pixels(26.0), words).haze;
+        Light {
+            night: light.night.mix(self.look.night, haze),
+            haze,
+            ..*light
+        }
+    }
+
+    /// Those which are at least partly between two heights above the lake.
+    fn words_between(&self, low: f32, high: f32, words: &[Place]) -> Vec<Place> {
+        let [bottom, top] = [low, high].map(|height| self.horizon - self.in_pixels(height));
+        let is_there = |((_, y), (_, height)): &&Place| *y < bottom && y + height > top;
+        words.iter().filter(is_there).copied().collect()
+    }
+
+    /// Where there is room for the caravan: on the right of the sun and of the palms, and on the left
+    /// of words or of the board.
+    fn way_of_caravan(&self, palm: &Palm, words: &[Place]) -> [i32; 2] {
+        let words = self.words_between(4.0, 20.0, words);
+        let ends = words.iter().map(|((x, _), _)| x - self.in_pixels(8.0));
+        let sun = self.sun.x as f32 + 0.35 * self.sun.radius as f32;
+        let start = sun.max(palm.foot[0] + 0.5 * palm.height) as i32;
+        let end = ends.fold(self.width / 2 - self.in_pixels(16.0), i32::min);
+        [start, end]
+    }
+
+    /// Three ranges of dunes. The further away sand is, and the closer to the sun, the paler it looks.
+    /// `lost` is how much of the high ones gets lost in the dusk.
+    fn desert(&mut self, village: i32, words: &[Place], light: &Light, lost: f32) {
+        let Look { glow, night, .. } = self.look;
+        let (haze, unit, horizon) = (glow.mix(night, 0.5), self.unit, self.horizon);
+        let (sun, width) = (self.sun.x, self.width as f32);
+        let sand = [0, 1, 2, 3].map(|side| light.on(SAND, side));
+        // No sand is close to words above that.
+        let words = self.words_between(0.0, 32.0, words);
+        let calm = |place, color: Rgb| match shade_behind(&words, place, unit) {
+            0.0 => color,
+            shade => color.mix(sand[0], shade),
+        };
+
+        self.dunes(&FAR, village, |(x, y), side| {
+            let near = 1.0 - (x - sun).abs() as f32 / (0.8 * width);
+            let pale = 0.6 + (6.0 * near.max(0.0)).round() / 20.0;
+            calm((x, y), sand[side].mix(haze, pale))
+        });
+        self.dunes(&HIGH, village, |(x, y), side| {
+            let low = 1.0 - (horizon - y) as f32 / (13.0 * unit);
+            let pale = (4.0 * low.max(0.0)).round() / 8.0;
+            calm((x, y), sand[side].mix(haze, pale).mix(night, lost))
+        });
+        self.dunes(&NEAR, sun, |place, side| {
+            calm(place, sand[side].mix(night, 0.3))
+        });
+    }
+
+    /// The shore, with grass in some places.
+    fn green_shore(&mut self, light: &Light) {
+        let unit = self.unit;
+        let earth = light.on(SAND, 0).mix(self.look.ink, 0.3);
+        let grass = [0, 1, 2].map(|side| light.on(GRASS, side));
+        for x in 0..self.width {
+            let right = x as f32 / unit;
+            let top = self.horizon - self.in_pixels(0.9 + 1.6 * smooth(31, right / 11.0));
+            self.picture.paint((x, top), (1, self.horizon - top), earth);
+            let clump = smooth(32, right / 8.0) - 0.3;
+            if clump < 0.0 {
+                continue;
+            }
+            // Every blade has a length and a tone of its own.
+            let i = x as usize;
+            let tall = self.in_pixels(4.6 * clump * (0.3 + 0.7 * noise(33, i)));
+            let blade = [1, 1, 2][pick(34, i, 3)];
+            for up in 0..=tall {
+                let tone = if 3 * up <= tall { 0 } else { blade };
+                self.picture.dot(x, top - up, grass[tone]);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::*;
+    use crate::render::fancy::tests::home;
+    use crate::render::fancy::{main_menu, solo};
+
+    const SIZE: (i32, i32) = (251, 126);
+    const SIZES: [(i32, i32); 7] = [
+        SIZE,
+        (200, 120),
+        (160, 100),
+        (125, 126),
+        (125, 62),
+        (84, 126),
+        (80, 48),
+    ];
+
+    fn oasis(size: (i32, i32), lines: i32) -> Landscape {
+        let sun = solo::sun(GameMode::Sprint, size, lines as f32 / 40.0);
+        Landscape::new(GameMode::Sprint, 1, sun, size)
+    }
+
+    /// How bright it is on the whole in a part of the window.
+    fn light_in(landscape: &Landscape, place: Place) -> f32 {
+        let picture = landscape.at_rest(SIZE).picture;
+        picture.colors_in(place).map(Rgb::light).sum()
+    }
+
+    /// It is hardly there before the first lines are done. From then on, one can always see how high it
+    /// is.
+    #[test]
+    fn the_sun_tells_how_many_lines_are_done() {
+        for size in SIZES {
+            for lines in 2..=40 {
+                let landscape = oasis(size, lines);
+                let picture = landscape.at_rest(size).picture;
+                let Sun { x, y, radius } = landscape.sun;
+                let is_sun = |x, y| picture.color_at(x, y) == Some(landscape.look.sun);
+                let mut edge = y - radius..y - radius + 4;
+                let is_seen = edge.any(|y| (x - radius..x + radius).any(|x| is_sun(x, y)));
+                assert!(is_seen, "{size:?}, {lines} lines");
+            }
+        }
+    }
+
+    /// Only the end of a leaf may be in front of the right two thirds of its upper half. While it is
+    /// low, dunes and the caravan can hide all but its edge.
+    #[test]
+    fn palms_are_beside_the_sun() {
+        for size in SIZES {
+            for lines in [4, 20, 37] {
+                let landscape = oasis(size, lines);
+                let picture = landscape.at_rest(size).picture;
+                let sun = landscape.sun;
+                let left = sun.x - sun.radius / 3;
+                let bottom = sun.y - if lines < 20 { sun.radius - 2 } else { 0 };
+                let is_covered = |(x, y): &(i32, i32)| {
+                    let is_there = picture.color_at(*x, *y) == Some(landscape.look.sun);
+                    *x >= left && *y < bottom && !is_there
+                };
+                let covered = sun.disc().filter(is_covered).count();
+                assert!(covered <= 1, "{covered} pixels in {size:?}, {lines} lines");
+            }
+        }
+    }
+
+    #[test]
+    fn the_village_gets_brighter_while_the_sun_rises() {
+        let light = |lines| {
+            let landscape = oasis(SIZE, lines);
+            let village = opposite(&landscape.sun, SIZE.0);
+            light_in(&landscape, ((village - 20, 30), (40, 45)))
+        };
+        let [low, middle, high] = [0, 8, 20].map(light);
+        assert!(low < middle && middle < high, "{low} {middle} {high}");
+    }
+
+    /// Only the sand behind them and next to them gets darker.
+    #[test]
+    fn sand_gives_way_to_words() {
+        let mut landscape = oasis(SIZE, 20);
+        let sunny_slope = opposite(&landscape.sun, SIZE.0) - 72;
+        let [near, far] = [sunny_slope, 0].map(|x| ((x, 60), (20, 12)));
+        let bright = [near, far].map(|place| light_in(&landscape, place));
+        landscape.give_way(vec![near]);
+        let calm = [near, far].map(|place| light_in(&landscape, place));
+        assert!(calm[0] < 0.8 * bright[0], "{calm:?} {bright:?}");
+        assert_eq!(calm[1], bright[1]);
+    }
+
+    /// The image of a camel would look like a stain there.
+    #[test]
+    fn the_lake_is_calm_behind_words() {
+        let mut landscape = oasis(SIZE, 20);
+        let below_camels = ((69, landscape.horizon + 8), (22, 8));
+        let dark = light_in(&landscape, below_camels);
+        landscape.give_way(vec![below_camels]);
+        let calm = light_in(&landscape, below_camels);
+        assert!(calm > 1.15 * dark, "{calm} {dark}");
+    }
+
+    /// At least a tower with a light in it.
+    #[test]
+    fn some_of_the_village_is_on_every_main_page() {
+        for size in SIZES {
+            let landscape = main_menu::landscape(&home(GameMode::Sprint), size);
+            let lights = landscape.at_rest(size).stars;
+            assert!(lights.iter().any(|light| light.x < size.0), "{size:?}");
+        }
+    }
+
+    /// The lantern above the gate shines on the water.
+    #[test]
+    fn there_is_light_in_the_village() {
+        let landscape = oasis(SIZE, 20);
+        let painting = landscape.at_rest(SIZE);
+        let village = opposite(&landscape.sun, SIZE.0);
+        assert!(painting.stars.len() > 4);
+        for light in &painting.stars {
+            assert!((village - 40..SIZE.0).contains(&light.x) && light.y < landscape.horizon);
+        }
+        let lantern = painting.stars[0];
+        let below = |x| painting.picture.color_at(x, landscape.horizon + 12);
+        let [bright, dark] = [lantern.x, lantern.x - 90].map(|x| below(x).unwrap().light());
+        assert!(bright > 1.2 * dark, "{bright} {dark}");
     }
 }

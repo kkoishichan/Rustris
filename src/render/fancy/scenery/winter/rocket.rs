@@ -1,10 +1,11 @@
 //! A rocket on the other bank of a frozen river. The more points somebody has, the larger it is, and
 //! when the game is over, it takes off.
 
-use super::super::color::Rgb;
-use super::layer::Layer;
-use super::light::{WARM, warmth};
-use super::{CALM, Place, Star, Sun, View, haze};
+use super::super::super::color::Rgb;
+use super::super::super::look::ALERT;
+use super::super::layer::Layer;
+use super::super::light::{WARM, warmth};
+use super::super::{Place, Star, Sun, View, haze};
 use crate::render::noise::smooth;
 
 /// So many points are enough for each of the rockets, as on the console.
@@ -170,14 +171,7 @@ impl View {
                 self.rocket(parts, (x, base), size, haze);
             }
         }
-        Star {
-            x: mast,
-            y: top - 1,
-            height: 1,
-            color: Rgb::hex(0xff5a45),
-            brightness: 0.75,
-            calm: CALM[1],
-        }
+        Star::lamp((mast, top - 1), ALERT, 0.75)
     }
 
     /// Light falls on its foot: at first from lamps on the ground, and then from its own fire.

@@ -5,7 +5,7 @@ use std::time::Duration;
 use super::brush::Brush;
 use super::color::Rgb;
 use super::look::{ACCENT, ALERT, BLOSSOM, GHOST_DENSITY, PAPER, STONE, piece_color};
-use super::motion::wave;
+use super::motion::{wave, wave_in_row};
 use crate::game::{BOARD_WIDTH, HardDrop, VISIBLE_HEIGHT};
 use crate::render::board::{Cell, Field};
 use crate::render::noise::noise;
@@ -210,13 +210,14 @@ impl Brush<'_> {
 
     /// The water below a board shows the lower part of it.
     fn mirror(&mut self, (x, y): (i32, i32), block: i32) {
-        let wave = wave(self.clock.drift());
+        let drift = self.clock.drift();
         let floor = y + block * ROWS;
         let top = floor + 1;
         let (height, end) = (2 * self.picture.height, top + MIRRORED * block);
         for y in top..end.min(height) {
             let depth = (y - top) as f32;
-            let shift = (0.8 * (1.9 * (depth / 2.0).floor() + wave).sin()).round() as i32;
+            let angle = 1.9 * (y / 2 - top / 2) as f32 + wave(wave_in_row(drift, y));
+            let shift = (0.8 * angle.sin()).round() as i32;
             let way = depth / (end - top) as f32;
             let darkness = 0.7 + 0.25 * way;
             // At its lower end, there is nothing but water.
@@ -241,7 +242,7 @@ impl Brush<'_> {
 mod tests {
     use super::*;
     use crate::render::fancy::look::Look;
-    use crate::render::fancy::motion::Clock;
+    use crate::render::fancy::motion::{Clock, WATER_STEPS};
     use crate::render::fancy::picture::Picture;
     use crate::render::fancy::scenery::Sun;
 
@@ -308,6 +309,29 @@ mod tests {
                 let expected = solid.map(|color| Rgb::BLACK.mix(color, GHOST_DENSITY));
                 assert_eq!(ghost.color_at(x, y), expected, "{x} {y} {block}");
             }
+        }
+    }
+
+    /// Like all the water around it.
+    #[test]
+    fn a_row_of_an_image_only_moves_in_one_of_a_few_steps() {
+        let image = |step: i32| {
+            painted((42, 114), 0, |brush| {
+                let drift = Duration::from_millis(200) * step as u32;
+                *brush.clock = Clock::new(Duration::ZERO, drift, false);
+                brush.picture.paint((21, 0), (1, 80), PAPER);
+                brush.mirror((1, 0), 4);
+            })
+        };
+        for step in 1..=WATER_STEPS {
+            let [before, after] = [step - 1, step].map(image);
+            let moves = |y: &i32| (0..42).any(|x| before.color_at(x, *y) != after.color_at(x, *y));
+            let rows: Vec<_> = (0..114).filter(moves).collect();
+            assert!(!rows.is_empty(), "{step}");
+            assert!(
+                rows.iter().all(|y| (step + y / 2) % WATER_STEPS == 0),
+                "{step}: {rows:?}"
+            );
         }
     }
 

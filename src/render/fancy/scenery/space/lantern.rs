@@ -1,7 +1,7 @@
 //! Lanterns of paper that float on the water.
 
-use super::Place;
-use super::layer::Layer;
+use super::super::Place;
+use super::super::layer::Layer;
 use crate::render::noise::noise;
 
 /// Those that would be lower than this are only a spark.
@@ -40,6 +40,13 @@ impl Lantern {
             1.0 - other.part * (1.0 - gap / GAP).clamp(0.0, 1.0)
         });
         parts.fold(1.0, f32::min)
+    }
+
+    /// How much of its light there is at the lower edge of the window. It is out as long as one sees
+    /// less than half of it there: its tip alone would be a dash.
+    pub fn part_above(&self, edge: i32) -> f32 {
+        let below = (self.place[1] - edge as f32) / self.height;
+        (6.0 - 10.0 * below).clamp(0.0, 1.0)
     }
 
     /// Whether some of it is behind something in this place.
@@ -126,5 +133,27 @@ impl Lantern {
         let middle = [left as f32 + width as f32 / 2.0, foot as f32];
         let size = [1.8, 0.85].map(|part| part * height as f32);
         light.glow(middle, (0.14 + 0.5 * self.flare) * part, size);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Those that count have their foot above the edge, so nothing changes for them.
+    #[test]
+    fn a_lantern_lights_up_on_its_way_into_the_window() {
+        let part = |foot: f32| {
+            let lantern = Lantern {
+                place: [20.0, foot],
+                height: 10.0,
+                number: 0,
+                part: 1.0,
+                flare: 0.0,
+            };
+            lantern.part_above(100)
+        };
+        assert_eq!([120.0, 107.0, 105.0, 100.0].map(part), [0.0, 0.0, 1.0, 1.0]);
+        assert!((0.4..0.6).contains(&part(105.5)));
     }
 }

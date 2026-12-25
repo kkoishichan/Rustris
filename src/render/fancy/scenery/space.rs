@@ -1,16 +1,25 @@
 //! A black hole above a bay with mountains like towers, and a river of light that leads there.
 
+mod bay;
+mod candlelight;
+mod fleet;
+mod lantern;
+mod limestone;
+mod path;
+mod pavilion;
+mod river;
+mod towers;
+
 use std::collections::HashMap;
 
 use super::super::color::Rgb;
 use super::super::hole::{self, Part, nearness};
 use super::super::look::{Flame, Look, gas};
-use super::fleet::Fleet;
 use super::layer::Layer;
-use super::river::River;
-use super::towers::Towers;
-use super::{Landscape, Place, Ring, Sun, View};
+use super::{Landscape, MIRRORED, Place, Ring, Sun, View};
 use crate::render::noise::noise;
+use fleet::Fleet;
+use river::River;
 
 /// How much of the light of the gas gets lost behind something to read, and how much of the light
 /// behind that.
@@ -69,25 +78,42 @@ pub fn hidden_light(
 }
 
 impl View {
-    pub(super) fn space(&mut self, landscape: &Landscape, tick: i32, rings: &[Ring]) {
+    pub(super) fn space(&mut self, landscape: &Landscape, rings: &[Ring]) {
         let space = &landscape.space;
         let size = (self.width, self.height);
         let calm = Layer::around(&space.in_front, size);
         let river = River::new(size, self.horizon, &self.sun, space.ford);
         let gas = gas(nearness(landscape.level));
-        self.hole(gas, space.heat, &calm);
-        self.coast();
-        self.ribbon(&river, gas, space.heat, &calm);
-        self.lake(0.55);
         let mut clear = calm.clone();
         clear.raise(&space.boards);
+        self.hole(gas, space.heat, &calm);
+        self.bay(space, gas, &river, [&calm, &clear]);
+        self.ribbon(&river, gas, space.heat, &calm);
+        self.lake();
         let fleet = Fleet::new(&river, space);
         fleet.draw(
             &mut self.picture,
-            (tick, rings),
+            (self.tick, rings),
             space.flame,
             [&calm, &clear],
         );
+    }
+
+    /// Water that mirrors everything above it, darker and darker towards the lower edge.
+    fn lake(&mut self) {
+        for y in self.horizon..self.height {
+            let depth = (y - self.horizon) as f32;
+            let source = (self.horizon - 1 - (MIRRORED * depth).round() as i32).max(0);
+            let shift = (1.3 * (1.9 * depth + self.ripple(y)).sin()).round() as i32;
+            let dark = 0.55 + 0.3 * depth / (self.height - self.horizon) as f32;
+            for x in 0..self.width {
+                let above = self
+                    .picture
+                    .color_at((x + shift).clamp(0, self.width - 1), source);
+                let above = above.unwrap_or(self.look.night);
+                self.picture.dot(x, y, above.mix(self.look.ink, dark));
+            }
+        }
     }
 
     /// Without its light, one could still see the shadow. `calm` tells how close something to read is.
@@ -171,48 +197,11 @@ impl View {
         pixels.extend(alone);
         pixels
     }
-
-    /// Mountains one behind the other, further and further away. The hole is above open water, so they
-    /// only begin where its disc ends, and get higher from there on.
-    fn coast(&mut self) {
-        let Look {
-            glow,
-            night,
-            land,
-            ink,
-            ..
-        } = self.look;
-        let [columns, _] = hole::area(&self.sun);
-        let (start, end) = (columns.end as f32, self.width as f32);
-        let far = |part: f32| glow.mix(night, part);
-        // Where each range begins, and how low its first mountains are, both as parts.
-        let ranges = [
-            (550, [9.0, 7.0], [0.0, 0.7], [far(0.7), far(0.58)]),
-            (650, [18.0, 9.0], [0.3, 0.75], [far(0.92), far(0.8)]),
-            (
-                750,
-                [30.0, 11.0],
-                [0.62, 0.75],
-                [land.mix(ink, 0.45), land.mix(ink, 0.2)],
-            ),
-        ];
-        for (seed, size, [first, low], tones) in ranges {
-            let row = Towers { seed, size, tones };
-            self.towers(&row, |x| {
-                let part = ((x - start) / (end - start) - first) / (1.0 - first);
-                if part < 0.0 {
-                    0.0
-                } else {
-                    low + (1.0 - low) * part
-                }
-            });
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::river::Strand;
+    use super::river::Strand;
     use super::*;
     use crate::game::GameMode;
 

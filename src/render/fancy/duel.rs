@@ -33,22 +33,27 @@ pub const MOON_STEPS: u32 = 13;
 fn sun(state: &DuelState, size: (i32, i32)) -> Sun {
     let (room, scale) = (Room::new(size), scale_for(size));
     let (x, _) = room.center();
+    // It sets as large as it was, or another one would come with a wave when the match begins.
+    let radius = match room.words {
+        Words::Between => (9 * scale).min((room.middle.end - room.middle.start) / 2),
+        _ => 9 * scale,
+    };
     match state {
         // As far above the houses as possible, but not behind any pieces.
         DuelState::Countdown { .. } if room.words == Words::Between => {
-            let radius = (9 * scale).min((room.middle.end - room.middle.start) / 2);
             let y = room.y + radius - 2;
             Sun { x, y, radius }
         }
         DuelState::Countdown { .. } | DuelState::Playing { .. } | DuelState::Menu(_) => Sun {
             x,
-            y: horizon(size.1) + 12 * scale,
-            radius: 9 * scale,
+            y: horizon(size.1) + 3 * scale + radius,
+            radius,
         },
+        // It is as wide as the board. If it were wider, a thin line of it would be left beside that.
         DuelState::Over { won, .. } => Sun {
             x: room.boards[usize::from(*won != Some(true))] + room.board_width() / 2,
             y: room.y + 12 * scale,
-            radius: 11 * scale,
+            radius: room.board_width() / 2,
         },
     }
 }
@@ -66,7 +71,9 @@ pub fn moon(level: u32, size: (i32, i32)) -> Sun {
 pub fn palace(level: u32, size: (i32, i32)) -> Landscape {
     Landscape {
         dimmed: DIMMED[1],
+        has_wind: false,
         lights: level.saturating_sub(1) as usize,
+        front: Room::new(size).front(),
         ..Landscape::new(GameMode::Challenge, level, moon(level, size), size)
     }
 }
@@ -75,6 +82,7 @@ pub fn palace(level: u32, size: (i32, i32)) -> Landscape {
 fn city(Duel { game, opponent, .. }: &Duel, state: &DuelState, size: (i32, i32)) -> Landscape {
     let lines = [game.lines, opponent.map_or(0, |board| board.lines)];
     Landscape {
+        has_wind: false,
         windows: match state {
             DuelState::Over {
                 won: Some(true), ..
@@ -84,6 +92,7 @@ fn city(Duel { game, opponent, .. }: &Duel, state: &DuelState, size: (i32, i32))
             } => [0, PARTY],
             _ => lines.map(|lines| lines as usize),
         },
+        front: Room::new(size).front(),
         ..Landscape::new(game.mode, game.level, sun(state, size), size)
     }
 }
@@ -173,7 +182,7 @@ mod tests {
     use crate::render::fancy::main_menu;
     use crate::render::fancy::picture::Picture;
     use crate::render::fancy::tests::home;
-    use crate::render::tests::{IN_A_MATCH, duel};
+    use crate::render::tests::{IN_A_MATCH, counting, duel};
 
     /// Windows that somebody could have, and some strange ones.
     const SIZES: [(i32, i32); 9] = [
@@ -216,6 +225,21 @@ mod tests {
         let x = landscape.sun.x + (away * horizon as f32).round() as i32;
         let is_free = |y: &i32| picture.color_at(x, *y) != Some(look.ink);
         horizon - (0..horizon).take_while(is_free).count() as i32
+    }
+
+    /// If it were not the same one, it would not sink when the match begins, but go in a wave.
+    #[test]
+    fn the_sun_that_counts_down_is_the_one_that_sets() {
+        let game = Game::new(GameMode::Versus, &Settings::default());
+        let opponent = game.snapshot();
+        let duel = duel(&game, &opponent);
+        for size in SIZES {
+            let states = [counting(Some(1)), IN_A_MATCH];
+            let [before, after] = states.map(|state| landscape(&duel, &state, size));
+            assert!(after.is_like(&before), "{size:?}");
+            let Sun { y, radius, .. } = after.sun;
+            assert!(y - radius > after.horizon, "{size:?}");
+        }
     }
 
     #[test]
@@ -264,8 +288,7 @@ mod tests {
             let visible = |level| {
                 let landscape = palace(level, size);
                 let picture = painted(&landscape, size);
-                let pixels = pixels_of(size).filter(|(_, y)| *y < landscape.horizon);
-                let colors = pixels.filter_map(|(x, y)| picture.color_at(x, y));
+                let colors = picture.colors_in(((0, 0), (size.0, landscape.horizon)));
                 colors.filter(|color| *color == landscape.look.sun).count()
             };
             let (edge, whole) = (visible(1), visible(MOON_STEPS));
@@ -281,7 +304,8 @@ mod tests {
     fn every_beaten_bot_lights_a_window() {
         for size in SIZES {
             let start = palace(1, size);
-            let mut before = painted(&start, size);
+            let dark = painted(&start, size);
+            let mut before = dark.clone();
             for level in 2..=20 {
                 let landscape = Landscape {
                     sun: start.sun,
@@ -294,10 +318,13 @@ mod tests {
                 assert!(!window.is_empty(), "{level} in {size:?}");
                 for &(x, y) in &window {
                     assert_eq!(x, window[0].0, "{level} in {size:?}");
-                    // It has been dark, and it does not touch any other one.
-                    let beside = [x - 1, x + 1].map(|x| picture.color_at(x, y));
-                    let walls = [before.color_at(x, y), beside[0], beside[1]];
-                    assert_eq!(walls, [Some(start.look.ink); 3], "{level} in {size:?}");
+                    // It has been dark, and it does not touch any other one: beside it, there is still
+                    // the wall that was there in the beginning.
+                    let was = before.color_at(x, y);
+                    assert_eq!(was, Some(start.look.ink), "{level} in {size:?}");
+                    let [now, then] =
+                        [&picture, &dark].map(|p| [x - 1, x + 1].map(|x| p.color_at(x, y)));
+                    assert_eq!(now, then, "{level} in {size:?}");
                 }
                 before = picture;
             }

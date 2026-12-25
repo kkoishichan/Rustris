@@ -3,9 +3,9 @@
 use std::f32::consts::PI;
 use std::ops::RangeInclusive;
 
-use super::super::color::Rgb;
-use super::light::Light;
-use super::{CALM, Place, Star, View, WINDOW_LIGHTS, haze};
+use super::super::super::color::Rgb;
+use super::super::light::{Light, round_side};
+use super::super::{Place, Star, View, WINDOW_LIGHTS, haze};
 
 /// How high it is if there is enough room, as a part of the sky, and how high it is at least.
 const HIGHEST: f32 = 0.74;
@@ -166,17 +166,6 @@ fn onion(up: f32) -> f32 {
     ONION[from] + (ONION[from + 1] - ONION[from]) * part
 }
 
-/// How much of the light of the moon there is on something round, from its left side (-1) to its right
-/// side (1).
-fn light_on(across: f32) -> usize {
-    match across {
-        ..-0.45 => 3,
-        ..0.0 => 2,
-        ..0.55 => 1,
-        _ => 0,
-    }
-}
-
 impl Skin {
     /// Whether the second colour is there. `angle` goes from -0.5 at the left edge to 0.5.
     fn is_second(self, angle: f32, up: f32) -> bool {
@@ -205,13 +194,11 @@ impl View {
         let lit = TOWERS.iter().filter(|tower| tower.half > 0.07);
         let window = |tower: &Tower| {
             let length = |part: f32| (part * site.height).round() as i32;
+            let x = site.x + length(tower.x) + length(tower.half) / 3;
+            let y = ground.1 - length(tower.wall) + length(0.09);
             Star {
-                x: site.x + length(tower.x) + length(tower.half) / 3,
-                y: ground.1 - length(tower.wall) + length(0.09),
                 height: length(0.035).max(1),
-                color: WINDOW_LIGHTS[0],
-                brightness: 1.0 - site.haze,
-                calm: CALM[1],
+                ..Star::lamp((x, y), WINDOW_LIGHTS[0], 1.0 - site.haze)
             }
         };
         lit.map(window).collect()
@@ -223,7 +210,7 @@ impl View {
         let half = length(tower.half).max(1);
         let top = base - length(tower.wall);
         for right in -half..=half {
-            let side = light_on(right as f32 / (half as f32 + 0.5));
+            let side = round_side(right as f32 / (half as f32 + 0.5));
             let stone = light.on(STONE, side);
             self.picture.paint((x + right, top), (1, base - top), stone);
             // The dome stands on a crown of little gables, on which there is snow.
@@ -259,7 +246,7 @@ impl View {
                 } else {
                     tower.colors[usize::from(is_second)]
                 };
-                let side = light_on(across + 0.2 - 0.3 * (up - 0.3).max(0.0));
+                let side = round_side(across + 0.2 - 0.3 * (up - 0.3).max(0.0));
                 self.picture
                     .dot(x + right, base - 1 - row, light.on(color, side));
             }
@@ -280,7 +267,7 @@ impl View {
         let [half, high, roof] = [0.52, 0.09, 0.05].map(|part| (part * size).round() as i32);
         let shadow = light.on(STONE, 0).mix(self.look.ink, 0.45);
         for right in -half..=half {
-            let stone = light.on(STONE, light_on(right as f32 / half as f32));
+            let stone = light.on(STONE, round_side(right as f32 / half as f32));
             self.picture
                 .paint((middle + right, base - high), (1, high), stone);
             let column = right.rem_euclid(4);
