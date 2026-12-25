@@ -3,7 +3,7 @@
 use super::color::Rgb;
 use super::look::{PAPER, RAINBOW};
 use super::picture::Picture;
-use crate::render::letters::{columns, dots};
+use crate::render::letters::columns;
 
 /// Its letters, whose dots are pixels.
 #[rustfmt::skip]
@@ -44,23 +44,24 @@ pub fn draw(
     let mut left = x;
     for (i, (rows, color)) in LETTERS.into_iter().zip(RAINBOW).enumerate() {
         let top = y - lifted(i);
-        let place = |(x, y): (i32, i32)| (left + x * size, top + y * size);
-        let mut shaded: Vec<(i32, i32)> = Vec::new();
-        for (x, y) in dots(rows).map(place) {
-            // Everything from the dot to where its shadow ends.
-            let pixels = (1..=size).flat_map(|by| (0..size * size).map(move |i| (by, i)));
-            shaded.extend(pixels.map(|(by, i)| (x + by + i % size, y + by + i / size)));
-        }
-        // No pixel gets darker because more than one dot is above it.
-        shaded.sort_unstable();
-        shaded.dedup();
-        for (x, y) in shaded {
-            picture.blend(x, y, shadow, SHADOW);
-        }
-        for (x, y) in dots(rows) {
-            picture.paint(place((x, y)), (size, size), color);
-            if !dots(rows).any(|dot| dot == (x, y - 1)) {
-                picture.paint(place((x, y)), (size, 1), color.mix(PAPER, 0.6));
+        let light = color.mix(PAPER, 0.6);
+        let dots: Vec<_> = rows.split(' ').map(str::as_bytes).collect();
+        // What there is at a pixel, counted from the letter's upper left corner.
+        let dot_at = |right: i32, down: i32| {
+            let [column, row] = [right, down].map(|way| usize::try_from(way.div_euclid(size)).ok());
+            dots.get(row?)?.get(column?)
+        };
+        let is_dot = |right, down| dot_at(right, down) == Some(&b'#');
+        // Its shadow reaches further than itself.
+        for down in 0..height(size) {
+            for right in 0..(columns(rows) + 1) * size {
+                let (x, y) = (left + right, top + down);
+                if is_dot(right, down) {
+                    let is_edge = down % size == 0 && !is_dot(right, down - 1);
+                    picture.dot(x, y, if is_edge { light } else { color });
+                } else if (1..=size).any(|by| is_dot(right - by, down - by)) {
+                    picture.blend(x, y, shadow, SHADOW);
+                }
             }
         }
         left += (columns(rows) + GAP) * size;
