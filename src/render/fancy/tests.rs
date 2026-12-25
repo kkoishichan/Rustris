@@ -148,6 +148,70 @@ fn everything_can_be_read_at_every_hour() {
     assert!(flaws.is_empty(), "{}", flaws.join("\n"));
 }
 
+/// The home page of Endless and a game, both at this level.
+fn show_space(level: u32, mut show: impl FnMut(&Screen)) {
+    let about = MainMenu {
+        mode: resting(GameMode::Endless),
+        level,
+        objective: "As long as you can",
+        best: "Best 1,312,480",
+        alert: "Settings not saved",
+    };
+    let menu = Panel::new("").item((), "Endless");
+    show(&Screen::Main(about, menu.at(())));
+    let mut game = quiet_game(GameMode::Endless);
+    (game.level, game.lines) = (level, 10 * level - 5);
+    show(&playing(&game));
+}
+
+/// Its gas gets as bright as words.
+#[test]
+fn everything_can_be_read_near_a_black_hole() {
+    let flaws = std::thread::scope(|scope| {
+        let checks = SIZES.map(|size| {
+            scope.spawn(move || {
+                let mut flaws = Vec::new();
+                for level in 1..=20 {
+                    show_space(level, |screen| flaws.extend(lost_words(screen, size)));
+                }
+                flaws
+            })
+        });
+        let flaws = checks.into_iter().flat_map(|check| check.join().unwrap());
+        flaws.collect::<Vec<String>>()
+    });
+    assert!(flaws.is_empty(), "{}", flaws.join("\n"));
+}
+
+/// Neither the title nor a board may hide it, and not much of it is behind the planet.
+#[test]
+fn a_black_hole_can_be_seen_in_every_window() {
+    for (width, height) in SIZES {
+        for level in [1, 10, 20] {
+            show_space(level, |screen| {
+                let landscape = landscape(screen, (width as i32, height as i32), None);
+                let mut frame = draw_at_rest(screen, (width, height));
+                let mut count = |color: Rgb| {
+                    let color = color.mix(landscape.look.ink, landscape.dimmed);
+                    let [columns, rows] = hole::area(&landscape.sun);
+                    let places = rows.flat_map(|y| columns.clone().map(move |x| (2 * x, y)));
+                    let colors = places.filter_map(|place| color_at(&mut frame, place));
+                    colors.filter(|other| *other == color).count()
+                };
+                let shadow = count(Rgb::BLACK);
+                let tones = [0.2, 0.4, 0.6, 0.8, 1.0];
+                let gas = tones.map(|part| count(look::gas(part * landscape.heat)));
+                let gas = gas.iter().sum::<usize>();
+                // Nearly half of what it would be without gas in front of it.
+                let least = 1.4 * landscape.sun.radius.pow(2) as f32;
+                let place = format!("at level {level} in {width} x {height}");
+                assert!(shadow as f32 > least, "{shadow} pixels {place}");
+                assert!(gas > shadow, "{gas} pixels of gas {place}");
+            });
+        }
+    }
+}
+
 /// There is nothing that more could be said about.
 fn great_action() -> ClearAction {
     ClearAction {
@@ -286,6 +350,9 @@ fn news_can_be_read_in_front_of_the_sun() {
     for lines in (0..40).step_by(4) {
         check(GameMode::Sprint, 1, lines);
     }
+    for lines in (0..200).step_by(4) {
+        check(GameMode::Endless, lines / 10 + 1, lines);
+    }
 }
 
 /// Nobody should have to search for a piece, or for the place where it is going to land.
@@ -337,6 +404,7 @@ fn pieces_stand_out_from_the_glass() {
     for mode in GameMode::ALL {
         let levels = match mode {
             GameMode::Marathon => 15,
+            GameMode::Endless => 20,
             GameMode::Challenge => duel::MOON_STEPS,
             _ => 1,
         };
@@ -348,7 +416,6 @@ fn pieces_stand_out_from_the_glass() {
     }
 }
 
-/// It would only distract, and slow terminals have enough to do.
 /// Where there is water, the boards and what is on them can be seen once more.
 #[test]
 fn boards_are_mirrored_by_the_water() {
@@ -396,6 +463,7 @@ fn boards_are_mirrored_by_the_water() {
     }
 }
 
+/// It would only distract, and slow terminals have enough to do.
 #[test]
 fn nothing_moves_around_a_player_who_does_nothing() {
     for mode in GameMode::ALL {
@@ -472,7 +540,7 @@ fn a_new_place_spreads_from_the_sun() {
 fn nothing_flickers_while_a_key_is_being_held() {
     let mut style = Fancy::default();
     let colors = (0..90).map(|press| {
-        let mode = [GameMode::Sprint, GameMode::Ultra][press % 2];
+        let mode = GameMode::ALL[press % GameMode::ALL.len()];
         let now = press as u32 * Duration::from_millis(33);
         edges(&mut style, mode, now).map(|row| row[row.len() - 1])
     });

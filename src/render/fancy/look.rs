@@ -1,6 +1,7 @@
 //! The colours of every place.
 
 use super::color::Rgb;
+use super::hole;
 use crate::game::{GameMode, KIND_COUNT};
 
 /// All text that matters.
@@ -30,6 +31,25 @@ const PIECES: [Rgb; KIND_COUNT] = [
 pub const RAINBOW: [Rgb; KIND_COUNT] = [
     PIECES[4], PIECES[5], PIECES[1], PIECES[3], PIECES[0], PIECES[6], PIECES[2],
 ];
+
+/// Gas that falls into a black hole, from cold to hot.
+const GAS: [Rgb; 8] = [
+    Rgb::hex(0x2a0c1c),
+    Rgb::hex(0x5c1420),
+    Rgb::hex(0x9c241c),
+    Rgb::hex(0xdc4c18),
+    Rgb::hex(0xff8a24),
+    Rgb::hex(0xffac30),
+    Rgb::hex(0xffcc62),
+    Rgb::hex(0xfff3d8),
+];
+
+/// The colour of such gas if its heat is from 0 to 1.
+pub fn gas(heat: f32) -> Rgb {
+    let place = heat.clamp(0.0, 1.0) * (GAS.len() - 1) as f32;
+    let step = (place as usize).min(GAS.len() - 2);
+    GAS[step].mix(GAS[step + 1], place - step as f32)
+}
 
 pub fn piece_color(kind: usize) -> Rgb {
     PIECES.get(kind).copied().unwrap_or(STONE)
@@ -75,8 +95,15 @@ const HOURS: [Look; 15] = [
 const DESERT: Look = Look::hex([0xfff0b0, 0xf2952c, 0x5c1522, 0x6e2418, 0x1c0b10]);
 /// The sea, where the sun goes down.
 const SEA: Look = Look::hex([0xffe9b0, 0xe8a25c, 0x0a4450, 0x0b5058, 0x051a22]);
-/// Far out.
-const SPACE: Look = Look::hex([0xe8f1ff, 0x4f7fd0, 0x10144a, 0x1a2268, 0x080a1e]);
+/// Near a black hole, from the first level to the last one.
+const SPACE: [Look; 6] = [
+    Look::hex([0xffc890, 0x4a1e54, 0x0f1242, 0x1c1a50, 0x070818]),
+    Look::hex([0xffd0a0, 0x6c2068, 0x220f48, 0x35165e, 0x0c0619]),
+    Look::hex([0xffd8a0, 0x82204c, 0x340c36, 0x4c1244, 0x120512]),
+    Look::hex([0xffe4b4, 0x46308e, 0x17104e, 0x25186c, 0x08061b]),
+    Look::hex([0xffeccc, 0x1e56a4, 0x081c54, 0x0e2a72, 0x040a1f]),
+    Look::hex([0xfff6e4, 0x2470a0, 0x051838, 0x0a2a54, 0x030a16]),
+];
 /// A garden in the light of the moon.
 const GARDEN: Look = Look::hex([0xfff4d8, 0x7fae92, 0x123a3a, 0x1b4a44, 0x06171a]);
 /// The palace of a king who lives in a mountain.
@@ -98,13 +125,27 @@ impl Look {
     /// The look of the place that belongs to a mode, at the hour that belongs to a level.
     pub fn of(mode: GameMode, level: u32) -> Self {
         match mode {
-            GameMode::Endless if level <= 1 => SPACE,
-            GameMode::Marathon | GameMode::Endless => Self::at_level(level),
+            GameMode::Marathon => Self::at_level(level),
+            GameMode::Endless => Self::in_space(hole::nearness(level)),
             GameMode::Sprint => DESERT,
             GameMode::Ultra => SEA,
             GameMode::Zen => GARDEN,
             GameMode::Challenge => PALACE,
             GameMode::Versus => CITY,
+        }
+    }
+
+    fn in_space(nearness: f32) -> Self {
+        let place = nearness * (SPACE.len() - 1) as f32;
+        let step = (place as usize).min(SPACE.len() - 2);
+        let part = place - step as f32;
+        let (from, to) = (SPACE[step], SPACE[step + 1]);
+        Self {
+            sun: from.sun.mix(to.sun, part),
+            glow: from.glow.mix(to.glow, part),
+            night: from.night.mix(to.night, part),
+            land: from.land.mix(to.land, part),
+            ink: from.ink.mix(to.ink, part),
         }
     }
 

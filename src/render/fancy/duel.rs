@@ -3,7 +3,7 @@
 
 use super::Act;
 use super::brush::Brush;
-use super::look::{ALERT, Look};
+use super::look::ALERT;
 use super::motion::{Clock, Phase};
 use super::scenery::{Landscape, Ring, Sun, horizon};
 use crate::game::{Game, GameMode, VISIBLE_HEIGHT};
@@ -64,8 +64,7 @@ pub fn moon(level: u32, (width, rows): (i32, i32)) -> Sun {
 /// In a window with these columns and rows.
 pub fn landscape(duel: &Duel, state: &DuelState, size: (i32, i32)) -> Landscape {
     let Game { mode, level, .. } = *duel.game;
-    let look = Look::of(mode, level);
-    let mut landscape = Landscape::new(mode, look, sun(duel.game, state, size), size);
+    let mut landscape = Landscape::new(mode, level, sun(duel.game, state, size), size);
     // Every bot that has been beaten lights a window of the palace.
     landscape.lights = level.saturating_sub(1) as usize;
     landscape.dimmed = match state {

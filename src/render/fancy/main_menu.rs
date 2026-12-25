@@ -2,10 +2,9 @@
 
 use super::Act;
 use super::brush::Brush;
-use super::look::Look;
 use super::motion::Phase;
 use super::scenery::{Landscape, Sun, glare, horizon};
-use super::{solo, title};
+use super::{hole, solo, title};
 use crate::game::GameMode;
 use crate::render::pages::main_menu::Room;
 use crate::render::pages::scale_for;
@@ -23,7 +22,7 @@ pub fn landscape(mode: GameMode, level: u32, size: (i32, i32)) -> Landscape {
         GameMode::Marathon => 0.34,
         GameMode::Sprint => 0.2,
         GameMode::Ultra => 0.12,
-        GameMode::Endless => 0.47,
+        GameMode::Endless => 0.0,
         GameMode::Challenge => 0.6,
         GameMode::Zen | GameMode::Versus => 0.42,
     };
@@ -35,13 +34,31 @@ pub fn landscape(mode: GameMode, level: u32, size: (i32, i32)) -> Landscape {
     let Sun { x, radius, .. } = solo::sun(size, 0.0);
     let x = x.min(room.margin - glare(radius, horizon));
     let mut sun = Sun::new(x, horizon, radius, height);
-    if mode == GameMode::Challenge {
-        make_room_for_palace(&mut sun, horizon, size);
+    match mode {
+        GameMode::Endless => sun = black_hole(level, &room, horizon, size),
+        GameMode::Challenge => make_room_for_palace(&mut sun, horizon, size),
+        _ => {}
     }
     Landscape {
         horizon,
-        ..Landscape::new(mode, Look::of(mode, level), sun, size)
+        ..Landscape::new(mode, level, sun, size)
     }
+}
+
+/// It is between the title and the name of the mode if there is enough room, and else beside the name.
+/// Everybody should see the arch above it, even if the rest is behind the planet then.
+fn black_hole(level: u32, room: &Room, horizon: i32, (width, rows): (i32, i32)) -> Sun {
+    let mut hole = solo::black_hole(level, (width, rows), 0.0);
+    let reach = hole::reach(hole.radius);
+    // The shadow of the title may fall on it.
+    let scale = scale_for((width, 2 * rows));
+    let highest = room.title + title::height(scale) - scale + reach;
+    let lowest = room.mode - reach;
+    if highest > lowest {
+        hole.x = hole.x.min(room.margin_of(GameMode::Endless, width) - reach);
+    }
+    hole.y = lowest.max(highest).min(horizon);
+    hole
 }
 
 /// There has to be room for the palace on both sides of its moon. The first letter of the title is just

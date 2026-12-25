@@ -2,7 +2,8 @@
 
 use super::Act;
 use super::brush::Brush;
-use super::look::{BLOSSOM, Look, piece_color};
+use super::hole;
+use super::look::{BLOSSOM, piece_color};
 use super::motion::{Clock, Phase};
 use super::scenery::{Landscape, Ring, Sun, horizon};
 use crate::game::{BOARD_WIDTH, EMPTY, Game, GameMode, Progress, VISIBLE_HEIGHT};
@@ -13,10 +14,12 @@ use crate::render::{Ending, SoloState};
 
 /// How much light the landscape loses, and how much if there is a lot to read in front of the sun.
 const DIMMED: [f32; 2] = [0.4, 0.47];
+/// The same in space, where it is dark anyway. Glowing gas would look like dust without its light.
+const DIMMED_SPACE: f32 = 0.2;
 /// How red the sun gets on its way down. Something may be called out in front of it.
 const HAZE: f32 = 0.7;
 /// How high the sun is when only its light can still be seen.
-pub const SUNSET: f32 = -0.4;
+const SUNSET: f32 = -0.4;
 /// When the board rises at the beginning of a game, and how long that takes.
 const RISE_START: i32 = 5;
 const RISE_STEPS: i32 = 8;
@@ -35,34 +38,79 @@ pub fn sun((width, rows): (i32, i32), height: f32) -> Sun {
     Sun::new(x, horizon(2 * rows), radius, height)
 }
 
+/// A black hole is there as well. Its gas passes between the piece on hold and what is called out.
+pub fn black_hole(level: u32, size: (i32, i32), height: f32) -> Sun {
+    let Sun { x, .. } = sun(size, height);
+    let radius = hole::radius(level, size);
+    let room = Room::new((size.0, 2 * size.1));
+    let highest = room.y + 4 * room.block + 9 * radius / 10;
+    let way = (1.0 - height) * size.1 as f32 / 6.0;
+    Sun {
+        x,
+        y: highest + way.round() as i32,
+        radius,
+    }
+}
+
+/// When words are where the sun would be, only its light can still be seen.
+pub fn sunset(mode: GameMode, level: u32, size: (i32, i32)) -> Sun {
+    if mode != GameMode::Endless {
+        return sun(size, SUNSET);
+    }
+    let hole = black_hole(level, size, SUNSET);
+    // Together with its gas, it is much larger.
+    let y = horizon(2 * size.1) + 2 * hole::reach(hole.radius);
+    Sun { y, ..hole }
+}
+
 pub fn landscape(game: &Game, state: &SoloState, size: (i32, i32)) -> Landscape {
-    let look = Look::of(game.mode, game.level);
-    let sun = sun(size, sun_height(game, state));
-    let mut landscape = Landscape::new(game.mode, look, sun, size);
+    let height = sun_height(game, state);
+    let sun = match game.mode {
+        GameMode::Endless => black_hole(game.level, size, height),
+        _ => sun(size, height),
+    };
+    let has_high_numbers = Room::new((size.0, 2 * size.1)).has_high_numbers();
+    let mut landscape = Landscape {
+        dimmed: DIMMED[usize::from(has_high_numbers)],
+        haze: HAZE,
+        is_eclipsed: matches!(state, SoloState::Paused(_)),
+        // They would stand still in the air.
+        petals: 0,
+        ..Landscape::new(game.mode, game.level, sun, size)
+    };
     // There are more of them with every line.
     match game.mode {
-        GameMode::Endless => landscape.stars = 10 + game.lines as usize,
+        GameMode::Endless => {
+            landscape.stars = 10 + game.lines as usize;
+            landscape.dimmed = DIMMED_SPACE;
+            match ending(state) {
+                Some(Ending::Lost) => {
+                    landscape.heat = hole::COLD;
+                    landscape.look.glow = landscape.look.night;
+                }
+                Some(Ending::Record) => landscape.heat = hole::FLARING,
+                _ => {}
+            }
+        }
         GameMode::Zen => landscape.bloom = (0.3 + 0.007 * game.lines as f32).min(1.0),
         _ => {}
     }
-    // They would stand still in the air.
-    landscape.petals = 0;
-    let is_paused = matches!(state, SoloState::Paused(_));
-    let has_high_numbers = Room::new((size.0, 2 * size.1)).has_high_numbers();
-    Landscape {
-        dimmed: DIMMED[usize::from(has_high_numbers)],
-        haze: HAZE,
-        is_eclipsed: is_paused,
-        ..landscape
+    landscape
+}
+
+fn ending(state: &SoloState) -> Option<Ending> {
+    match state {
+        SoloState::Over { ending, .. } => Some(*ending),
+        _ => None,
     }
 }
 
 /// From 0 to 1.
 fn sun_height(game: &Game, state: &SoloState) -> f32 {
     let Progress { level, goal } = Progress::of(game);
-    match state {
-        SoloState::Over { ending, .. } if *ending == Ending::Record => 1.0,
-        SoloState::Over { ending, .. } if *ending == Ending::Lost => SUNSET,
+    match ending(state) {
+        Some(Ending::Record) => 1.0,
+        Some(Ending::Lost) => SUNSET,
         // It is the clock: when it has sunk into the sea, the time is up.
         _ if game.mode == GameMode::Ultra => 1.0 - 1.35 * goal.unwrap_or(1.0),
         // The moon is in no hurry.
@@ -161,6 +209,7 @@ mod tests {
     use crate::game::{Action, Settings};
     use crate::render::Panel;
     use crate::render::board::Field;
+    use crate::render::fancy::look::Look;
     use crate::render::fancy::tests::draw_at_rest;
     use crate::render::tests::playing;
 

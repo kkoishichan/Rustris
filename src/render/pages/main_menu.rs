@@ -29,7 +29,7 @@ pub struct Room {
     pub margin: i32,
     /// Where the title begins, the mode, what there is to say about it, and the items.
     pub title: i32,
-    mode: i32,
+    pub mode: i32,
     pub about: i32,
     items: i32,
     /// How many items are one below the other, and how far it is from one to the next.
@@ -94,6 +94,11 @@ impl Room {
     /// page in letters of our own does without a line about the keys.
     pub fn has_keys(&self) -> bool {
         self.fonts[1] == Font::Plain
+    }
+
+    /// The columns on each side of this mode that are free in a window with so many of them.
+    pub fn margin_of(&self, mode: GameMode, width: i32) -> i32 {
+        slider::margin(width, &[mode], self.fonts[0])
     }
 
     fn grid(&self) -> Grid {

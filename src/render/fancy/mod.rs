@@ -7,6 +7,7 @@ mod board;
 mod brush;
 mod color;
 mod duel;
+mod hole;
 mod look;
 mod main_menu;
 mod motion;
@@ -23,7 +24,6 @@ use super::{Duel, DuelState, Screen, SoloState, pages};
 use crate::game::GameMode;
 use crate::terminal::Frame;
 use brush::Brush;
-use look::Look;
 use motion::{Clock, Phase};
 use picture::Glass;
 use scenery::{Landscape, Painting, Ring};
@@ -142,7 +142,7 @@ impl Fancy {
 
 /// What is behind a screen, and what has been there before.
 fn landscape(screen: &Screen, size: (i32, i32), before: Option<&Backdrop>) -> Landscape {
-    let (mode, look) = match screen {
+    let (mode, level) = match screen {
         Screen::Main(about, _) => return main_menu::landscape(about.mode.mode, about.level, size),
         Screen::Solo(game, _) if game.mode.is_match() => {
             // During a pause, it stays where it is.
@@ -159,24 +159,23 @@ fn landscape(screen: &Screen, size: (i32, i32), before: Option<&Backdrop>) -> La
         }
         Screen::Solo(game, state) => return solo::landscape(game, state, size),
         Screen::Duel(duel, state) => return duel::landscape(duel, state, size),
-        Screen::Settings(mode, level, _) => (*mode, Look::of(*mode, *level)),
-        Screen::Records(slide, ..) => (slide.mode, Look::of(slide.mode, 1)),
+        Screen::Settings(mode, level, _) => (*mode, *level),
+        Screen::Records(slide, ..) => (slide.mode, 1),
         // Only the way to a match has such pages.
-        Screen::Panel(_) | Screen::Lobby(..) => (GameMode::Versus, Look::of(GameMode::Versus, 1)),
+        Screen::Panel(_) | Screen::Lobby(..) => (GameMode::Versus, 1),
         // It goes with every place.
         Screen::Controls(..) => {
             let before = before.map(|backdrop| &backdrop.landscape.current);
-            let place = before.map(|landscape| (landscape.place, landscape.look));
-            place.unwrap_or((GameMode::Marathon, Look::at_level(1)))
+            let place = before.map(|landscape| (landscape.place, landscape.level));
+            place.unwrap_or((GameMode::Marathon, 1))
         }
     };
     let sun = match mode {
         // The moon is dark enough for words in front of it.
         GameMode::Challenge => duel::moon(duel::MOON_STEPS / 2, size),
-        // Words are where the sun would be.
-        _ => solo::sun(size, solo::SUNSET),
+        _ => solo::sunset(mode, level, size),
     };
-    let page = Landscape::new(mode, look, sun, size);
+    let page = Landscape::new(mode, level, sun, size);
     // During a game, everything stays where it is.
     let before = before.filter(|backdrop| backdrop.size == size);
     let before = before.map(|backdrop| &backdrop.landscape.current);
@@ -234,9 +233,10 @@ impl Backdrop {
         if size != self.size {
             *self = Self::new(next, size, clock.now);
         } else if !next.is_like(current) {
-            // A key that is being held changes what is under the sun many times per second. The window
-            // would flicker if one wave did not wait for the other.
-            if next.sun.x == current.sun.x && self.wave_step(clock).is_some() {
+            // A key that is being held brings another place many times per second. The window would
+            // flicker if one wave did not wait for the other.
+            let can_wait = next.place != current.place || next.sun.x == current.sun.x;
+            if can_wait && self.wave_step(clock).is_some() {
                 return;
             }
             self.landscape.current.sun.y = self.sun_at(clock);

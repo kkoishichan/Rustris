@@ -4,7 +4,8 @@
 //! that even a slow terminal can keep up.
 
 use super::color::Rgb;
-use super::look::{BLOSSOM, Look, PAPER};
+use super::hole::{self, Sight};
+use super::look::{BLOSSOM, Look, PAPER, gas};
 use super::motion::wave;
 use super::picture::Picture;
 use crate::game::GameMode;
@@ -131,7 +132,7 @@ impl Sun {
         (dx / HALO_WIDTH).hypot(dy)
     }
 
-    fn offset(&self, x: i32, y: i32) -> [f32; 2] {
+    pub fn offset(&self, x: i32, y: i32) -> [f32; 2] {
         [
             x as f32 + 0.5 - self.x as f32,
             y as f32 + 0.5 - self.y as f32,
@@ -150,6 +151,7 @@ pub struct Ring {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Landscape {
     pub place: GameMode,
+    pub level: u32,
     pub look: Look,
     /// How much light it has lost, from 0 to 1.
     pub dimmed: f32,
@@ -168,11 +170,13 @@ pub struct Landscape {
     pub windows: [usize; 2],
     /// How many windows of the palace are lit.
     pub lights: usize,
+    /// How hot the gas is that falls into the black hole, from 0 to 1.
+    pub heat: f32,
 }
 
 impl Landscape {
     /// For a window with these columns and rows.
-    pub fn new(place: GameMode, look: Look, sun: Sun, (width, rows): (i32, i32)) -> Self {
+    pub fn new(place: GameMode, level: u32, sun: Sun, (width, rows): (i32, i32)) -> Self {
         let stars = match place {
             GameMode::Marathon => width / 3,
             GameMode::Endless => 2 * width / 3,
@@ -182,7 +186,8 @@ impl Landscape {
         };
         Self {
             place,
-            look,
+            level,
+            look: Look::of(place, level),
             dimmed: 0.0,
             haze: 0.0,
             sun,
@@ -193,6 +198,7 @@ impl Landscape {
             petals: PETALS,
             windows: [12, 12],
             lights: 7,
+            heat: hole::heat(level),
         }
     }
 
@@ -202,7 +208,8 @@ impl Landscape {
             let Sun { x, radius, .. } = landscape.sun;
             (landscape.place, x, radius, landscape.horizon)
         };
-        self.look == other.look && place(self) == place(other)
+        let light = |landscape: &Self| (landscape.look, landscape.heat);
+        light(self) == light(other) && place(self) == place(other)
     }
 
     /// Whether anything in it moves by itself. In the desert, there is only sand.
@@ -226,21 +233,27 @@ impl Landscape {
             wave: wave(tick),
         };
         let mut stars = view.stars(self.stars, tick);
-        let sky: Vec<_> = stars.iter().map(|star| view.color_of(star)).collect();
-        view.disc(self.is_eclipsed);
-        if !self.is_eclipsed {
-            match self.place {
-                GameMode::Marathon | GameMode::Ultra => view.clouds(tick / 3),
-                GameMode::Endless => view.ring_of_saturn(),
-                GameMode::Sprint | GameMode::Zen | GameMode::Challenge | GameMode::Versus => {}
+        let is_hole = self.place == GameMode::Endless;
+        if is_hole {
+            for star in &mut stars {
+                (star.x, star.y) = hole::deflected(&self.sun, (star.x, star.y));
             }
+        }
+        let sky: Vec<_> = stars.iter().map(|star| view.color_of(star)).collect();
+        if is_hole {
+            view.hole(self.heat, tick);
+        } else {
+            view.disc(self.is_eclipsed);
+        }
+        if matches!(self.place, GameMode::Marathon | GameMode::Ultra) && !self.is_eclipsed {
+            view.clouds(tick / 3);
         }
         let (mut windows, mut lights) = (Vec::new(), Vec::new());
         match self.place {
             GameMode::Marathon => view.mountains(),
             GameMode::Sprint => view.dunes(),
             GameMode::Ultra => view.sea(),
-            GameMode::Endless => view.planet(),
+            GameMode::Endless => view.planet(self.heat),
             GameMode::Zen => view.garden(self.bloom, self.petals, tick),
             GameMode::Challenge => lights = view.palace(self.lights),
             GameMode::Versus => windows = view.city(self.windows),
@@ -356,6 +369,7 @@ fn sunlight(look: &Look, haze: f32, y: i32, height: i32) -> Rgb {
 /// The pixels of a sky, in which the sun has a halo of flat rings.
 fn sky(landscape: &Landscape, (width, height): (i32, i32), rings: &[Ring]) -> Vec<Rgb> {
     let Landscape {
+        place,
         look,
         sun,
         horizon,
@@ -368,6 +382,8 @@ fn sky(landscape: &Landscape, (width, height): (i32, i32), rings: &[Ring]) -> Ve
     let color = |(x, y)| {
         let distance = sun.distance(x, y) - sun.radius as f32;
         let tone = match edges.iter().filter(|edge| distance > **edge).count() {
+            // It is the gas that shines there, and not the hole.
+            0 if *place == GameMode::Endless => look.glow,
             0 => look.glow.mix(sunlight(look, *haze, y, height), 0.3),
             1 => look.glow,
             ring => outer[ring - 2],
@@ -668,14 +684,8 @@ impl View {
         }
     }
 
-    fn planet(&mut self) {
-        let Look {
-            sun,
-            glow,
-            land,
-            ink,
-            ..
-        } = self.look;
+    fn planet(&mut self, heat: f32) {
+        let Look { land, ink, .. } = self.look;
         let radius = 1.5 * self.width as f32;
         for x in 0..self.width {
             let away = x as f32 + 0.5 - self.width as f32 / 2.0;
@@ -684,9 +694,9 @@ impl View {
             // Its edge gets darker on the way around it.
             let from_sun = (x - self.sun.x).abs() as f32 / self.width as f32;
             let dark = (1.6 * from_sun).min(0.8);
-            let air = glow.mix(land, dark);
+            let [edge, air] = [0.9, 0.7].map(|part| gas(part * heat).mix(land, dark));
             for (depth, color) in [
-                (-1, air.mix(sun, 0.4 * (1.0 - dark))),
+                (-1, edge),
                 (0, air),
                 (1, air.mix(land, 0.6)),
                 (3, land),
@@ -698,25 +708,16 @@ impl View {
         }
     }
 
-    fn ring_of_saturn(&mut self) {
-        let Sun {
-            x: middle,
-            y: top,
-            radius,
-        } = self.sun;
-        let size = radius as f32;
-        for y in top - radius..top + radius {
-            let light = sunlight(&self.look, self.haze, y, self.height);
-            let color = self.look.glow.mix(light, 0.5);
-            for x in middle - 2 * radius..middle + 2 * radius {
-                let [dx, dy] = self.sun.offset(x, y);
-                // It is tilted.
-                let height = dy + 0.14 * dx;
-                let is_within = |width: f32, share: f32| (dx / width).hypot(height / share) < size;
-                let is_ring = is_within(1.95, 0.42) && !is_within(1.45, 0.2);
-                let is_behind = height < 0.0 && dx.hypot(dy) < size;
-                if is_ring && !is_behind {
-                    self.picture.dot(x, y, color);
+    fn hole(&mut self, heat: f32, tick: i32) {
+        let [columns, rows] = hole::area(&self.sun);
+        let columns = columns.start.max(0)..columns.end.min(self.width);
+        for y in rows {
+            let row = hole::row(&self.sun, y, columns.clone(), tick);
+            for (x, sight) in columns.clone().zip(row) {
+                match sight {
+                    Sight::Sky => {}
+                    Sight::Shadow => self.picture.dot(x, y, Rgb::BLACK),
+                    Sight::Gas(part) => self.picture.dot(x, y, gas(part * heat)),
                 }
             }
         }
