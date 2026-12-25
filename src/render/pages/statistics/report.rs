@@ -44,10 +44,7 @@ impl Report {
         };
         let games = format!("in {}", text::count(summary.games, noun));
         let since = statistics.since().filter(|_| mode.is_none());
-        let more = since.map(|(year, month)| {
-            let month = MONTHS.get(month.wrapping_sub(1)).unwrap_or(&"");
-            format!("{games} since {month} {year}")
-        });
+        let more = since.map(|(year, month)| format!("{games} since {} {year}", MONTHS[month - 1]));
 
         let sent = ("Lines sent", tally.sent);
         let mut numbers = match mode {

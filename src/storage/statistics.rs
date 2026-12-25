@@ -91,10 +91,13 @@ impl Statistics {
         super::load(&statistics_path())
     }
 
-    /// Year and month in which the first game was counted, unless there has not been any.
-    pub fn since(&self) -> Option<(&str, usize)> {
+    /// Year and month, from 1 to 12, in which the first game was counted, unless there has not been any.
+    /// A file that somebody has changed could have anything there, even commands for the terminal.
+    pub fn since(&self) -> Option<(u16, usize)> {
         let mut parts = self.since.split('-');
-        Some((parts.next()?, parts.next()?.parse().ok()?))
+        let year = parts.next()?.parse().ok()?;
+        let month = parts.next()?.parse().ok()?;
+        (1..=12).contains(&month).then_some((year, month))
     }
 
     /// The games in this mode, or in all of them together.
@@ -358,12 +361,15 @@ mod tests {
         let mut statistics = Statistics::default();
         assert_eq!(statistics.since(), None);
         statistics.count_in(&dir.file(), &play(GameMode::Zen, 1), None);
-        let (year, month) = statistics.since().unwrap();
-        assert!(year.parse::<u32>().unwrap() >= 2026 && (1..=12).contains(&month));
+        assert!(statistics.since().unwrap().0 >= 2026);
         // The file still tells after many others.
         statistics.since = "2025-03-01T12:00:00Z".to_string();
         super::super::save(&dir.file(), &statistics).unwrap();
         statistics.count_in(&dir.file(), &play(GameMode::Zen, 1), None);
-        assert_eq!(statistics.since(), Some(("2025", 3)));
+        assert_eq!(statistics.since(), Some((2025, 3)));
+        for changed in ["2025", "2025-13-01", "\x1b[2J-03-01"] {
+            statistics.since = changed.to_string();
+            assert_eq!(statistics.since(), None, "{changed:?}");
+        }
     }
 }
