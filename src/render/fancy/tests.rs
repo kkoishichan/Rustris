@@ -16,7 +16,7 @@ use crate::render::letters::{Font, quarters};
 use crate::render::pages::tests::{Area, Sketch, Thing};
 use crate::render::surface::Ink;
 use crate::render::tests::{IN_A_MATCH, duel, in_play, playing, quiet_game, resting, show_all};
-use crate::render::{Ending, MainMenu, Panel, Tone};
+use crate::render::{Ending, MainMenu, Panel, Tone, text};
 
 /// A window for every size of blocks and letters.
 const SIZES: [(usize, usize); 4] = [(80, 24), (120, 40), (160, 50), (200, 60)];
@@ -153,6 +153,25 @@ fn everything_can_be_read_at_every_hour() {
         };
         let mut flaws = Vec::new();
         show_all(levels, |screen| flaws.extend(lost_words(screen, size)));
+        flaws
+    });
+}
+
+/// Beside other words, red ones would be in front of a mountain, or of the image of a cathedral.
+#[test]
+fn what_has_gone_wrong_can_be_read_at_every_place() {
+    let menu = Panel::new("").item((), "Marathon");
+    lost_in([(125, 31), (125, 63), (148, 57), (160, 45)], |size| {
+        let mut flaws = Vec::new();
+        for mode in GameMode::ALL {
+            let about = MainMenu {
+                objective: &text::objective(mode, &Settings::default()),
+                best: "Best 1,312,480",
+                alert: "Settings not saved",
+                ..home(mode)
+            };
+            flaws.extend(lost_words(&Screen::Main(about, menu.at(())), size));
+        }
         flaws
     });
 }

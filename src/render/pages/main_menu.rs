@@ -230,8 +230,12 @@ pub fn draw(u: &mut dyn Surface, about: &MainMenu, menu: Menu) {
     if room.has_two_lines(width) {
         let rows: Vec<Row> = row.into_iter().map(|text| vec![text]).collect();
         write_rows(u, room.about, &rows, font);
+    } else if row.last().is_some_and(|(_, ink)| *ink == Ink::Alert) {
+        // Red is hard to read in front of anything bright, and in most places, the middle is dark. The
+        // landscape still leaves room for both, so it stays where it is.
+        write_row(u, room.about, &row[row.len() - 1..], font, [0, 0]);
     } else {
-        // What has gone wrong can be a bit longer.
+        // A long result comes closer.
         let mut gaps = [gap(font), gap(font) * 2 / 3].into_iter();
         let is_there = gaps.any(|gap| write_row(u, room.about, &row, font, [gap, 2]));
         if !is_there {
