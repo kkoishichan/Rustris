@@ -83,13 +83,7 @@ pub fn run(console: &mut Console, history: &mut History) -> io::Result<()> {
         let settings = console.settings;
         let objective = text::objective(mode, &settings);
         let best = best_result(&history.records, mode, &settings);
-        let alert = if !console.can_save() {
-            "Settings not saved"
-        } else if !history.statistics.is_saved() {
-            "Stats not saved"
-        } else {
-            ""
-        };
+        let alert = warning(console.can_save(), history);
         let screen = |menu| {
             let about = MainMenu {
                 mode: modes.slide(),
@@ -141,6 +135,17 @@ fn best_result(records: &Records, mode: GameMode, settings: &Settings) -> String
         _ if !is_ranked(mode, settings) => format!("{} settings", text::UNRANKED),
         Some(best) => format!("Best {}", text::result(best, mode)),
         None => text::NO_RECORD.to_string(),
+    }
+}
+
+/// What could not be saved, if there is anything.
+fn warning(can_save_settings: bool, history: &History) -> &'static str {
+    if !can_save_settings {
+        "Settings not saved"
+    } else if !history.is_saved() {
+        "Results not saved"
+    } else {
+        ""
     }
 }
 
@@ -241,6 +246,16 @@ mod tests {
         for mode in [GameMode::Zen, GameMode::Versus] {
             assert_eq!(line(mode, &changed), "");
         }
+    }
+
+    /// Whoever starts over from a pause has not seen the result page, which would have told them.
+    #[test]
+    fn the_menu_tells_what_is_not_saved() {
+        let mut history = History::default();
+        assert_eq!(warning(true, &history), "");
+        history.records = Records::unsaved();
+        assert_eq!(warning(true, &history), "Results not saved");
+        assert_eq!(warning(false, &history), "Settings not saved");
     }
 
     #[test]

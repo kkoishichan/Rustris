@@ -3,6 +3,7 @@
 use super::{Placement, Records, ScoreRecord, Statistics};
 use crate::game::{Game, GameMode};
 
+#[derive(Default)]
 pub struct History {
     pub records: Records,
     pub statistics: Statistics,

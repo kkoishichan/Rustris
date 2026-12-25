@@ -159,6 +159,15 @@ impl Records {
         !self.has_unsaved
     }
 
+    /// As they are after a result that could not be saved.
+    #[cfg(test)]
+    pub fn unsaved() -> Self {
+        Self {
+            has_unsaved: true,
+            ..Self::default()
+        }
+    }
+
     fn insert(&mut self, mode: GameMode, record: ScoreRecord) -> Option<usize> {
         let list = &mut self.lists[mode];
         let value = record.value(mode);
