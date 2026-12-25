@@ -20,7 +20,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use crossterm::event::{
+    self, Event, KeyCode, KeyEvent, KeyModifiers, KeyboardEnhancementFlags as KeyboardFlags,
+    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
 use crossterm::style::{self, Colored};
 use crossterm::{cursor, execute, terminal};
 
@@ -43,6 +46,10 @@ const USUAL_SIZE: (usize, usize) = (80, 24);
 
 /// How long to wait for the release of Ctrl+C.
 const MAX_RELEASE_WAIT: Duration = Duration::from_millis(300);
+
+/// Makes the terminal report when a key is let go. Terminals that do not know this ignore it.
+const REPORT_RELEASES: KeyboardFlags =
+    KeyboardFlags::DISAMBIGUATE_ESCAPE_CODES.union(KeyboardFlags::REPORT_EVENT_TYPES);
 
 /// Makes the terminal report clicks and the wheel of the mouse, in a format that suits windows of any
 /// size.
@@ -115,10 +122,9 @@ impl Terminal {
         )?;
         #[cfg(unix)]
         {
-            use event::{KeyboardEnhancementFlags as Flags, PushKeyboardEnhancementFlags};
-
-            // Asks for key releases. Terminals that do not know this ignore it.
-            let flags = Flags::DISAMBIGUATE_ESCAPE_CODES | Flags::REPORT_EVENT_TYPES;
+            // Only with the last flag, the release of Enter is reported as well. Most games begin with
+            // that key, and until a release has come, the next one that is held looks like many.
+            let flags = REPORT_RELEASES | KeyboardFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES;
             execute!(io::stdout(), PushKeyboardEnhancementFlags(flags))?;
             stderr::silence();
         }
@@ -241,7 +247,7 @@ impl Terminal {
         match self.next_event(timeout)? {
             Some(Event::Key(event)) => {
                 self.focused = self.focused.map(|_| true);
-                key = self.keyboard.read(&event, Instant::now());
+                key = self.read_key(&event)?;
                 let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
                 match key.map(|key| key.code) {
                     // Terminals that report releases name the letter that this key has in the
@@ -271,6 +277,21 @@ impl Terminal {
                 self.keyboard.release_all();
             }
             _ => {}
+        }
+        Ok(key)
+    }
+
+    /// Returns the key press that an event stands for, if any.
+    fn read_key(&mut self, event: &KeyEvent) -> io::Result<Option<Key>> {
+        let knew = self.keyboard.follows_keys();
+        let key = self.keyboard.read(event, Instant::now());
+        if cfg!(unix) && self.keyboard.follows_keys() && !knew {
+            // Now that this is known, letters can come as text again. Forms rely on that.
+            execute!(
+                io::stdout(),
+                PopKeyboardEnhancementFlags,
+                PushKeyboardEnhancementFlags(REPORT_RELEASES),
+            )?;
         }
         Ok(key)
     }
@@ -362,7 +383,7 @@ fn restore(out: &mut impl io::Write) -> io::Result<()> {
     #[cfg(unix)]
     execute!(
         out,
-        event::PopKeyboardEnhancementFlags,
+        PopKeyboardEnhancementFlags,
         style::Print(RELEASE_MOUSE),
         // Some terminals have no alternate screen. There, the shell has to go on below the frame.
         cursor::MoveTo(0, 998),

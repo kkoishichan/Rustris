@@ -93,7 +93,8 @@ impl Keyboard {
 /// Whether every release of this key gets reported, provided that any are.
 ///
 /// The kitty protocol does not report that of Enter, Tab and Backspace, except if they are pressed
-/// together with Shift or on the keypad. Windows makes no exceptions.
+/// together with Shift or on the keypad, or if it is asked to: see `Terminal::take_over`. Windows makes
+/// no exceptions.
 fn is_followed(code: KeyCode) -> bool {
     use KeyCode::{BackTab, Backspace, Enter, Tab};
     cfg!(windows) || !matches!(code, Enter | Tab | BackTab | Backspace)
