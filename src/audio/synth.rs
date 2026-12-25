@@ -1,6 +1,8 @@
 //! Makes sounds out of nothing: waves, how they swell and fade, filters, and the room around them.
 
+use std::array::from_fn;
 use std::f32::consts::PI;
+use std::mem::swap;
 
 /// Samples for the left and the right ear.
 pub type Stereo = [f32; 2];
@@ -9,6 +11,8 @@ pub type Stereo = [f32; 2];
 pub const BLOCK: usize = 64;
 pub type Block = [Stereo; BLOCK];
 pub const SILENCE: Block = [[0.0; 2]; BLOCK];
+/// A block for one ear.
+type Samples = [f32; BLOCK];
 
 /// Below this level, a note has ended.
 const FAINTEST: f32 = 0.000_5;
@@ -300,24 +304,28 @@ struct Delay {
 }
 
 impl Delay {
-    fn new(seconds: f32, rate: f32) -> Self {
+    fn new(length: usize) -> Self {
         Self {
-            samples: vec![0.0; (seconds * rate) as usize | 1],
+            samples: vec![0.0; length],
             next: 0,
         }
     }
 
-    /// What was put in long enough ago.
-    fn get(&self) -> f32 {
-        self.samples[self.next]
-    }
-
-    /// Goes on to the next one.
-    fn put(&mut self, sample: f32) {
-        self.samples[self.next] = sample;
-        self.next += 1;
-        if self.next == self.samples.len() {
-            self.next = 0;
+    /// Goes through some samples, each together with the one that was put in long enough ago. What is
+    /// left in the place of that one comes out the next time.
+    fn pass<T>(&mut self, mut samples: &mut [T], mut exchange: impl FnMut(&mut T, &mut f32)) {
+        while !samples.is_empty() {
+            let held = &mut self.samples[self.next..];
+            let count = held.len().min(samples.len());
+            let (now, later) = samples.split_at_mut(count);
+            for (sample, held) in now.iter_mut().zip(held) {
+                exchange(sample, held);
+            }
+            self.next += count;
+            if self.next == self.samples.len() {
+                self.next = 0;
+            }
+            samples = later;
         }
     }
 }
@@ -372,17 +380,17 @@ impl Rope {
     }
 
     fn play(&mut self, output: &mut [f32]) {
-        for output in output {
-            let sample = self.length.get();
+        self.length.pass(output, |output, held| {
+            let sample = *held;
             let mixed = sample + self.dullness * (self.last_sample - sample);
             let dulled = self.loss * mixed;
             let tuned = self.tuning * (dulled - self.last_tuned) + self.last_dulled;
-            self.length.put(tuned);
             self.last_sample = sample;
             self.last_dulled = dulled;
             self.last_tuned = tuned;
+            *held = tuned;
             *output = sample;
-        }
+        });
     }
 }
 
@@ -540,60 +548,64 @@ const ECHO_LEVEL: f32 = 0.37;
 /// A large, soft room. What goes in keeps coming back from its walls.
 pub struct Room {
     things: [[Delay; 4]; 2],
-    walls: [Wall; WALLS.len()],
+    /// What comes back from each wall with the next block. The rest of the way is a block shorter for
+    /// that.
+    echoes: [[f32; WALLS.len()]; BLOCK],
+    distances: [Delay; WALLS.len()],
+    losses: [f32; WALLS.len()],
+    last: [f32; WALLS.len()],
     softness: f32,
-}
-
-struct Wall {
-    distance: Delay,
-    loss: f32,
-    last: f32,
 }
 
 impl Room {
     pub fn new(rate: f32) -> Self {
-        let walls = WALLS.map(|ms| {
-            let seconds = ms / 1000.0;
-            Wall {
-                distance: Delay::new(seconds, rate),
-                loss: 0.001_f32.powf(seconds / ECHO_TIME),
-                last: 0.0,
-            }
-        });
+        // In samples. The numbers are odd, because such ways have little in common.
+        let way = |ms: f32| (ms / 1000.0 * rate) as usize | 1;
+        let distance = |ms| way(ms).saturating_sub(BLOCK).max(1);
         Self {
-            things: THINGS.map(|side| side.map(|ms| Delay::new(ms / 1000.0, rate))),
-            walls,
+            things: THINGS.map(|side| side.map(|ms| Delay::new(way(ms)))),
+            echoes: [[0.0; WALLS.len()]; BLOCK],
+            distances: WALLS.map(|ms| Delay::new(distance(ms))),
+            losses: WALLS.map(|ms| 0.001_f32.powf(ms / 1000.0 / ECHO_TIME)),
+            last: [0.0; WALLS.len()],
             softness: 1.0 - (-2.0 * PI * DULL_FROM / rate).exp(),
         }
     }
 
     /// Adds what comes back while this goes in.
     pub fn play(&mut self, input: &Block, output: &mut Block) {
-        for (input, output) in input.iter().zip(output) {
-            let mut scattered = *input;
-            for (sample, things) in scattered.iter_mut().zip(&mut self.things) {
-                for way in things {
-                    let before = way.get();
-                    let now = *sample + SCATTERING * before;
-                    way.put(now);
-                    *sample = before - SCATTERING * now;
-                }
+        let scattered = self.scatter(input);
+        for (i, echoes) in self.echoes.iter_mut().enumerate() {
+            for (wall, echo) in echoes.iter().enumerate() {
+                output[i][wall % 2] += ECHO_LEVEL * echo;
             }
-            let mut back = [0.0; WALLS.len()];
-            let mut sum = 0.0;
-            for (i, wall) in self.walls.iter_mut().enumerate() {
-                let echo = wall.distance.get();
-                output[i % 2] += ECHO_LEVEL * echo;
-                wall.last += self.softness * (echo - wall.last);
-                back[i] = wall.last * wall.loss;
-                sum += back[i];
-            }
+            let last = self.last;
+            self.last = from_fn(|wall| last[wall] + self.softness * (echoes[wall] - last[wall]));
+            let back: [f32; WALLS.len()] = from_fn(|wall| self.last[wall] * self.losses[wall]);
             // Every wall sends a part of its echo to all others.
-            let shared = sum * 2.0 / WALLS.len() as f32;
-            for (i, wall) in self.walls.iter_mut().enumerate() {
-                wall.distance.put(scattered[i % 2] + back[i] - shared);
+            let shared = back.iter().sum::<f32>() * 2.0 / WALLS.len() as f32;
+            *echoes = from_fn(|wall| scattered[wall % 2][i] + back[wall] - shared);
+        }
+        for (wall, distance) in self.distances.iter_mut().enumerate() {
+            distance.pass(&mut self.echoes, |echoes, held| {
+                swap(&mut echoes[wall], held)
+            });
+        }
+    }
+
+    /// What gets to the walls on the left and on the right.
+    fn scatter(&mut self, input: &Block) -> [Samples; 2] {
+        let mut scattered: [Samples; 2] = from_fn(|side| input.map(|frame| frame[side]));
+        for (samples, things) in scattered.iter_mut().zip(&mut self.things) {
+            for way in things {
+                way.pass(samples, |sample, held| {
+                    let before = *held;
+                    *held = *sample + SCATTERING * before;
+                    *sample = before - SCATTERING * *held;
+                });
             }
         }
+        scattered
     }
 }
 
@@ -724,27 +736,66 @@ mod tests {
         assert!(blocks < 150, "{blocks}");
     }
 
+    /// What comes back from a room for so many seconds after a click.
+    fn echoes(room: &mut Room, click: Stereo, seconds: f32, rate: f32) -> Vec<Stereo> {
+        let mut input = SILENCE;
+        input[0] = click;
+        let mut heard = Vec::new();
+        for _ in 0..(seconds * rate) as usize / BLOCK {
+            let mut output = SILENCE;
+            room.play(&input, &mut output);
+            input = SILENCE;
+            heard.extend(output);
+        }
+        heard
+    }
+
     #[test]
     fn echoes_fade_away() {
-        let mut room = Room::new(RATE);
-        let mut input = SILENCE;
-        input[0] = [1.0, 1.0];
-        let mut second = || {
-            let mut loudest: f32 = 0.0;
-            for _ in 0..RATE as usize / BLOCK {
-                let mut output = SILENCE;
-                room.play(&input, &mut output);
-                input = SILENCE;
-                loudest = output
-                    .as_flattened()
-                    .iter()
-                    .fold(loudest, |a, b| a.max(b.abs()));
-            }
-            loudest
+        let echoes = echoes(&mut Room::new(RATE), [1.0; 2], 5.0, RATE);
+        let loudest = |second: &[Stereo]| {
+            let samples = second.as_flattened().iter();
+            samples.fold(0.0_f32, |a, b| a.max(b.abs()))
         };
-        let seconds = [(); 5].map(|()| second());
+        let seconds: Vec<f32> = echoes.chunks(RATE as usize).map(loudest).collect();
         assert!(seconds[0] > 0.01 && seconds[4] < 0.000_01, "{seconds:?}");
         assert!(seconds.is_sorted_by(|a, b| a > b));
+    }
+
+    #[test]
+    fn echoes_take_the_same_time_on_every_device() {
+        for rate in [8000.0, 44_100.0, 96_000.0] {
+            let echoes = echoes(&mut Room::new(rate), [1.0; 2], 0.1, rate);
+            // The first two walls are the nearest ones, one on each side.
+            for (ear, expected) in WALLS.into_iter().take(2).enumerate() {
+                let first = echoes.iter().position(|frame| frame[ear].abs() > 0.01);
+                let ms = 1000.0 * first.unwrap() as f32 / rate;
+                assert!((ms - expected).abs() < 2000.0 / rate, "{rate} {ms}");
+            }
+        }
+    }
+
+    #[test]
+    fn echoes_from_one_side_get_to_the_other_one() {
+        let echoes = echoes(&mut Room::new(RATE), [1.0, 0.0], 1.0, RATE);
+        let [left, right] = [0, 1].map(|ear| echoes.iter().map(|it| it[ear].powi(2)).sum::<f32>());
+        assert!(right > 0.1 * left, "{left} {right}");
+    }
+
+    #[test]
+    fn delays_can_be_shorter_than_a_block() {
+        for length in [1, 35, BLOCK - 1, BLOCK, BLOCK + 1, 1000] {
+            for count in [BLOCK, 23] {
+                let mut delay = Delay::new(length);
+                let mut samples: Vec<f32> = (0..5000).map(|i| i as f32).collect();
+                for part in samples.chunks_mut(count) {
+                    delay.pass(part, swap);
+                }
+                for (i, sample) in samples.into_iter().enumerate() {
+                    assert_eq!(sample, i.saturating_sub(length) as f32);
+                }
+            }
+        }
     }
 
     #[test]
