@@ -789,6 +789,8 @@ impl<'a> Plan<'a> {
         }
         let mut least = columns.iter().zip(widths);
         let is_whole = least.all(|(column, [least, _])| column.width >= least);
+        // Not even the longest word of a text is cut off.
+        let is_whole = is_whole && head.text_width() >= head.widths()[0];
         Self {
             place: place.clone(),
             head,

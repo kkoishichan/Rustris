@@ -198,7 +198,9 @@ mod tests {
 
     #[test]
     fn every_error_has_room_beside_the_address() {
-        let addr = ([255, 255, 255, 255], 65535).into();
+        let long = ([255, 255, 255, 255], 65535);
+        // Even if everything else takes less room than the error.
+        let short = ([10, 0, 0, 1], 1);
         for error in [
             NetError::Disconnected,
             NetError::Unresponsive,
@@ -208,8 +210,12 @@ mod tests {
             NetError::Io(ErrorKind::ConnectionRefused),
             NetError::Io(ErrorKind::HostUnreachable),
             NetError::Io(ErrorKind::PermissionDenied),
+            // Whatever nobody has thought of is called what the system calls it.
+            NetError::Io(ErrorKind::ArgumentListTooLong),
         ] {
-            assert_tidy(&Screen::Panel(failed(addr, error).at(true)));
+            for addr in [long, short] {
+                assert_tidy(&Screen::Panel(failed(addr.into(), error).at(true)));
+            }
         }
     }
 }
