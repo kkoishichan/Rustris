@@ -428,6 +428,11 @@ mod tests {
                             let is_near_edge = area.x.start < 4 || area.x.end > 2 * 112 - 4;
                             assert!(!is_near_edge, "{text} is too long");
                         }
+                        // What has gone wrong is there wherever that is.
+                        for size in [(34, 23), (84, 63), (125, 31)] {
+                            let is_told = Sketch::of(&screen, size).shows("Could not save");
+                            assert_ne!(is_told, facts.can_save, "in {size:?}");
+                        }
                         cursor = menu.below(cursor);
                         if cursor == Item::Back {
                             break;
@@ -451,6 +456,22 @@ mod tests {
             });
             assert_eq!(with_default.y, without.y);
         });
+    }
+
+    #[test]
+    fn nothing_moves_when_saving_fails() {
+        let page = Page::Main(GameMode::Marathon);
+        for size in [(34, 23), (84, 63), (125, 31)] {
+            let [before, after] = [true, false].map(|can_save| {
+                with_facts(&Settings::default(), true, |facts| {
+                    let facts = Facts { can_save, ..*facts };
+                    let menu = explain(page.items(&facts, Item::Undo), Item::Style, &facts);
+                    let screen = Screen::Settings(GameMode::Marathon, 1, menu.at(Item::Style));
+                    Sketch::of(&screen, size).place_of("Back").clone()
+                })
+            });
+            assert_eq!(before.y, after.y, "in {size:?}");
+        }
     }
 
     #[test]

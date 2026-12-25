@@ -66,10 +66,13 @@ impl Note {
             Line::Text(text, tone) => Some((vec![text.clone()], Ink::from(*tone))),
             _ => None,
         });
+        let texts: Vec<_> = texts.collect();
+        // The default of a setting matters less than what it does, and what has gone wrong matters most.
+        let alert = texts.iter().position(|(_, ink)| *ink == Ink::Alert);
+        let first = alert.unwrap_or(0);
         Self {
-            texts: texts.collect(),
-            // The default of a setting matters less than what it does.
-            needed: 0..1,
+            texts,
+            needed: first..first + 1,
             is_changing: lines.iter().any(|line| matches!(line, Line::Hint(_))),
         }
     }
@@ -81,10 +84,17 @@ impl Note {
     /// Only what has to be there.
     pub fn shortened(&self) -> Self {
         let texts = self.texts.get(self.needed.clone()).unwrap_or_default();
+        let mut texts = texts.to_vec();
+        if self.is_changing {
+            // Explanations have two parts, and what is there instead of one takes as much room.
+            for (parts, _) in &mut texts {
+                parts.resize(2, String::new());
+            }
+        }
         Self {
-            texts: texts.to_vec(),
             needed: 0..texts.len(),
             is_changing: self.is_changing,
+            texts,
         }
     }
 
