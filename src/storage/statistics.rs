@@ -129,14 +129,22 @@ impl Statistics {
         if self.since.is_empty() {
             self.since = timestamp(SystemTime::now());
         }
+        self.sync_with(path);
+    }
+
+    /// Takes in what other running games have saved, and saves what this one could not save before.
+    pub fn sync(&mut self) {
+        self.sync_with(&statistics_path());
+    }
+
+    fn sync_with(&mut self, path: &Path) {
         let _lock = super::lock(path);
-        // Another running game may have saved something in the meantime.
         let all = match super::load::<Option<Self>>(path) {
             Some(file) => file.with(self),
             // The file has been lost, so everything has to be written.
             None => self.clone(),
         };
-        if super::save(path, &all).is_ok() {
+        if self.is_saved() || super::save(path, &all).is_ok() {
             *self = Self {
                 unsaved: PerMode::default(),
                 ..all
@@ -268,9 +276,11 @@ mod tests {
         first.count_in(&dir.file(), &game, Some(1));
         second.count_in(&dir.file(), &game, Some(2));
         first.count_in(&dir.file(), &game, Some(3));
-        let [first, second] = [first, second].map(|all| all.of(Some(GameMode::Ultra)));
-        assert_eq!((first.games, second.games), (3, 2));
-        assert_eq!(first.results, [1, 2, 3]);
+        let ultra = |statistics: &Statistics| statistics.of(Some(GameMode::Ultra));
+        assert_eq!((ultra(&first).games, ultra(&second).games), (3, 2));
+        assert_eq!(ultra(&first).results, [1, 2, 3]);
+        second.sync_with(&dir.file());
+        assert_eq!(second, first);
     }
 
     #[cfg(unix)]
@@ -302,7 +312,12 @@ mod tests {
         for (damaged, expected) in [(None, 2), (Some("{"), 3), (Some(""), 4)] {
             match damaged {
                 Some(content) => fs::write(dir.file(), content).unwrap(),
-                None => fs::remove_file(dir.file()).unwrap(),
+                None => {
+                    fs::remove_file(dir.file()).unwrap();
+                    // Without another game, whoever has deleted it does not get it back.
+                    statistics.sync_with(&dir.file());
+                    assert!(!dir.file().exists());
+                }
             }
             statistics.count_in(&dir.file(), &game, None);
             assert_eq!(statistics.of(None).games, expected);
@@ -323,6 +338,12 @@ mod tests {
             statistics.count_in(&blocker.join("s.json"), &game, None);
             assert_eq!(games(&statistics), expected);
         }
+        // They do not need another one for that.
+        let mut last = statistics.clone();
+        let path = dir.0.join("last.json");
+        last.sync_with(&path);
+        assert_eq!(games(&last), 2);
+        assert_eq!(load::<Statistics>(&path), last);
         // Nothing is counted twice.
         for expected in 3..=4 {
             statistics.count_in(&dir.file(), &game, None);

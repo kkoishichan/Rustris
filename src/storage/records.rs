@@ -69,7 +69,13 @@ fn is_better(mode: GameMode, value: u32, other: u32) -> bool {
 
 /// The leaderboards, best result first.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Records(PerMode<Vec<ScoreRecord>>);
+#[serde(transparent)]
+pub struct Records {
+    lists: PerMode<Vec<ScoreRecord>>,
+    /// Whether there are results that could not be saved yet.
+    #[serde(skip)]
+    has_unsaved: bool,
+}
 
 /// How a game that made it into the leaderboard did.
 #[derive(Debug, PartialEq, Eq)]
@@ -119,7 +125,7 @@ impl Records {
 
     /// The results for `mode`, if they are recorded.
     pub fn list(&self, mode: GameMode) -> &[ScoreRecord] {
-        &self.0[mode]
+        &self.lists[mode]
     }
 
     /// Enters a result into the leaderboard, if it is good enough.
@@ -133,11 +139,28 @@ impl Records {
         self.merge(super::load(path));
         let rank = self.insert(mode, record)?;
         let saved = super::save(path, self).is_ok();
+        self.has_unsaved = !saved;
         Some(Placement { rank, saved })
     }
 
+    /// Takes in what other running games have saved, and saves what this one could not save before.
+    pub fn sync(&mut self) {
+        self.sync_with(&records_path());
+    }
+
+    fn sync_with(&mut self, path: &Path) {
+        let _lock = super::lock(path);
+        self.merge(super::load(path));
+        self.has_unsaved = self.has_unsaved && super::save(path, self).is_err();
+    }
+
+    /// Whether all of them will still be there the next time.
+    pub fn is_saved(&self) -> bool {
+        !self.has_unsaved
+    }
+
     fn insert(&mut self, mode: GameMode, record: ScoreRecord) -> Option<usize> {
-        let list = &mut self.0[mode];
+        let list = &mut self.lists[mode];
         let value = record.value(mode);
         let beats = |other: &ScoreRecord| is_better(mode, value, other.value(mode));
         let rank = list.iter().position(beats).unwrap_or(list.len());
@@ -319,7 +342,8 @@ pub mod tests {
         first.submit_to(&path, GameMode::Ultra, record(1, 0));
         second.submit_to(&path, GameMode::Ultra, record(2, 0));
         first.submit_to(&path, GameMode::Ultra, record(3, 0));
-        for records in [first, load(&path)] {
+        second.sync_with(&path);
+        for records in [first, second, load(&path)] {
             assert_eq!(scores(&records, GameMode::Ultra), [3, 2, 1]);
         }
     }
@@ -339,9 +363,27 @@ pub mod tests {
                 saved: false
             })
         );
+        // Even if there is not another one.
+        let mut last = records.clone();
+        last.sync_with(&path);
+        assert!(!last.is_saved());
+        last.sync_with(&dir.file());
+        assert!(last.is_saved());
+        assert_eq!(load::<Records>(&dir.file()), last);
         records.submit_to(&dir.file(), GameMode::Ultra, record(2, 0));
+        assert!(records.is_saved());
         let saved = load(&dir.file());
         assert_eq!(scores(&saved, GameMode::Ultra), [2, 1]);
+    }
+
+    #[test]
+    fn nobody_gets_back_what_they_have_deleted() {
+        let dir = TempDir::new("deleted");
+        let mut records = Records::default();
+        records.submit_to(&dir.file(), GameMode::Ultra, record(1, 0));
+        fs::remove_file(dir.file()).unwrap();
+        records.sync_with(&dir.file());
+        assert!(!dir.file().exists());
     }
 
     /// Each of them adds its own to what the others have saved.

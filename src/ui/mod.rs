@@ -11,14 +11,20 @@ mod versus;
 
 use std::io;
 
+use crate::storage::History;
 use crate::terminal::Terminal;
 use console::Console;
 
 /// Runs the game until the player quits.
 pub fn run(terminal: Terminal) -> io::Result<()> {
     let mut console = Console::new(terminal);
-    let result = main_menu::run(&mut console);
+    let mut history = History::load();
+    let result = main_menu::run(&mut console, &mut history);
     // Ctrl+C works on every screen, also right after a change.
     console.save_settings();
+    // There may be room on the disk by now.
+    if !history.is_saved() {
+        history.sync();
+    }
     result
 }

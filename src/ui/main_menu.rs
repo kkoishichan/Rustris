@@ -9,7 +9,7 @@ use super::{help, settings, solo, versus};
 use crate::audio::{Audio, Sfx};
 use crate::game::{GameMode, Settings};
 use crate::render::{self, MainMenu, Menu, Overview, Panel, Screen, Slide, text};
-use crate::storage::{History, RANKED_MODES, Records, SUMMARIES, Statistics, is_ranked};
+use crate::storage::{History, RANKED_MODES, Records, SUMMARIES, is_ranked};
 
 /// Lets the player turn to the previous or next of several modes, or of what else is among them.
 struct Modes<T: 'static> {
@@ -65,8 +65,7 @@ enum Item {
     Quit,
 }
 
-pub fn run(console: &mut Console) -> io::Result<()> {
-    let mut history = History::load();
+pub fn run(console: &mut Console, history: &mut History) -> io::Result<()> {
     let mut modes = Modes::new(&GameMode::ALL, GameMode::Marathon);
     let mut cursor = Item::Play;
     let mut choices = None;
@@ -124,12 +123,12 @@ pub fn run(console: &mut Console) -> io::Result<()> {
         console.audio.play(Sfx::MenuSelect);
         match item {
             Item::Play if mode == GameMode::Versus => {
-                versus::run(console, choices.get_or_insert_default(), &mut history)?;
+                versus::run(console, choices.get_or_insert_default(), history)?;
             }
-            Item::Play => solo::run(console, mode, &mut history)?,
+            Item::Play => solo::run(console, mode, history)?,
             Item::Settings => settings::run(console, mode)?,
-            Item::Records => show_records(console, &history.records, mode)?,
-            Item::Statistics => show_statistics(console, &history.statistics, mode)?,
+            Item::Records => show_records(console, history, mode)?,
+            Item::Statistics => show_statistics(console, history, mode)?,
             Item::Help => help::run(console, mode)?,
             Item::Quit => {}
         }
@@ -145,23 +144,22 @@ fn best_result(records: &Records, mode: GameMode, settings: &Settings) -> String
     }
 }
 
-fn show_records(console: &mut Console, records: &Records, mode: GameMode) -> io::Result<()> {
+fn show_records(console: &mut Console, history: &mut History, mode: GameMode) -> io::Result<()> {
+    history.sync();
     let modes = Modes::new(&RANKED_MODES, mode);
     let page = |_, _, _| Panel::new("RECORDS");
     leaf_through(
         console,
         (modes, mode),
-        records,
+        &history.records,
         page,
         |records, slide, menu| Screen::Records(slide, records.list(slide.mode), menu),
     )
 }
 
-fn show_statistics(
-    console: &mut Console,
-    statistics: &Statistics,
-    home: GameMode,
-) -> io::Result<()> {
+fn show_statistics(console: &mut Console, history: &mut History, home: GameMode) -> io::Result<()> {
+    history.sync();
+    let statistics = &history.statistics;
     let modes = Modes::new(&SUMMARIES, None);
     leaf_through(
         console,

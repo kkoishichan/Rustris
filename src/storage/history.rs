@@ -16,6 +16,17 @@ impl History {
         }
     }
 
+    /// Takes in what other running games have saved, and saves what this one could not save before.
+    pub fn sync(&mut self) {
+        self.records.sync();
+        self.statistics.sync();
+    }
+
+    /// Whether everything will still be there the next time.
+    pub fn is_saved(&self) -> bool {
+        self.records.is_saved() && self.statistics.is_saved()
+    }
+
     /// Keeps a game that is over. Unless it `counts`, it has led to no result. Returns where that is
     /// among the best ones, if it is one of them.
     pub fn keep(&mut self, game: &Game, counts: bool) -> Option<Placement> {
