@@ -20,8 +20,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
-    self, Event, KeyCode, KeyEvent, KeyModifiers, KeyboardEnhancementFlags as KeyboardFlags,
-    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+    KeyboardEnhancementFlags as KeyboardFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
 };
 use crossterm::style::{self, Colored};
 use crossterm::{cursor, execute, terminal};
@@ -251,7 +252,10 @@ impl Terminal {
         let mut key = None;
         match self.next_event(timeout)? {
             Some(Event::Key(event)) => {
-                self.focused = self.focused.map(|_| true);
+                // A key that was held may be let go after the player has gone to another window.
+                if event.kind != KeyEventKind::Release {
+                    self.focused = self.focused.map(|_| true);
+                }
                 key = self.read_key(&event)?;
                 let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
                 match key.map(|key| key.code) {
