@@ -98,16 +98,11 @@ impl Surface for Brush<'_> {
         } else {
             (PAPER, PANE)
         };
-        self.picture.shade(corner, size, color, part);
-        let ((left, top), (width, height)) = (corner, size);
-        for y in top..top + height {
-            for x in left..left + width {
-                let light = self.picture.color_at(x, y).map_or(0.0, Rgb::light);
-                // Whatever is darker stays as it is.
-                let part = 0.75 * (1.0 - BRIGHT / light);
-                self.picture.blend(x, y, Rgb::BLACK, part);
-            }
-        }
+        self.picture.change(corner, size, |_, _, behind| {
+            let color = behind.mix(color, part);
+            // Whatever is darker stays as it is.
+            color.mix(Rgb::BLACK, 0.75 * (1.0 - BRIGHT / color.light()))
+        });
     }
 
     /// Pixels are half as high as a row, so it does not have to touch the lines above and below it.

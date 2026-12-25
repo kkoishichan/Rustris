@@ -175,9 +175,8 @@ fn pages_can_be_read_where_a_game_has_been_paused() {
                 (game.level, game.lines) = (level, 11 * level - 5);
                 let pause = Screen::Solo(&game, SoloState::Paused(menu.at(())));
                 let mut style = Fancy::default();
+                style.draw(&mut Frame::new(size), &pause, Duration::ZERO);
                 let mut frame = Frame::new(size);
-                style.draw(&mut frame, &pause, Duration::ZERO);
-                frame.clear(size);
                 style.draw(&mut frame, page, REST);
                 let landscape = style.backdrop.unwrap().landscape;
                 assert!(landscape.before.is_none(), "{mode:?} in {size:?}");

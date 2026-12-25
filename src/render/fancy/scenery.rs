@@ -285,8 +285,9 @@ struct View {
 impl View {
     /// Paints everything from `top` down.
     fn column(&mut self, x: i32, top: i32, color: Rgb) {
-        self.picture
-            .paint((x, top.max(0)), (1, self.height - top.max(0)), color);
+        for y in top.max(0)..self.height {
+            self.picture.dot(x, y, color);
+        }
     }
 
     /// A length in pixels of a window of the usual height, as it is in this one: one of them or more.

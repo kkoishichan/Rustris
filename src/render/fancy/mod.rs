@@ -27,7 +27,7 @@ use crate::terminal::Frame;
 use brush::Brush;
 use motion::{Clock, Phase};
 use outline::Outline;
-use picture::Glass;
+use picture::{Glass, Shown};
 use scenery::{FLIGHT_STEPS, Lands, Landscape, Painting, Ring};
 use solo::Standing;
 
@@ -83,6 +83,7 @@ pub struct Fancy {
     game: Option<Standing>,
     backdrop: Option<Backdrop>,
     glass: [Glass; 2],
+    shown: Option<Shown>,
     /// When the last frame was drawn, and how long clouds and waves have been moving until then.
     last: Duration,
     drift: Duration,
@@ -160,7 +161,7 @@ impl Fancy {
             solo::draw_in_front(&mut brush, game, state);
         }
         painting.light_stars(brush.picture, &brush.words, &brush.places);
-        picture.show(frame);
+        picture.show(frame, &mut self.shown);
         frame.needs_colors = true;
         if let Some(time) = clock.lasts() {
             frame.refresh_after(time);

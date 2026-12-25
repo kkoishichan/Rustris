@@ -14,7 +14,6 @@ mod stderr;
 use std::env;
 use std::fmt;
 use std::io::{self, IsTerminal as _, Write as _};
-use std::mem;
 use std::panic;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -31,7 +30,7 @@ use color::Palette;
 use events::Events;
 use keyboard::Keyboard;
 
-pub use frame::Frame;
+pub use frame::{Cell, Frame, Row};
 pub use keyboard::{Key, MAX_REPEAT_INTERVAL, MAX_REPEAT_INTERVAL_WITH_RELEASES};
 
 /// How often to look whether the window has a new size. crossterm overlooks the news if something else
@@ -83,10 +82,9 @@ pub struct Terminal {
     /// Columns and rows of the window.
     size: (usize, usize),
     size_checked: Instant,
-    /// What the window shows, since when, and room for what comes next.
+    /// What the window shows, and since when.
     shown: Frame,
     shown_at: Instant,
-    frame: Frame,
     /// Set when the contents of the window are not known, so that everything has to be redrawn.
     stale: bool,
     output: String,
@@ -137,7 +135,6 @@ impl Terminal {
             size_checked: Instant::now(),
             shown: Frame::default(),
             shown_at: Instant::now(),
-            frame: Frame::default(),
             stale: true,
             output: String::new(),
             palette: Palette::of_terminal(),
@@ -170,24 +167,24 @@ impl Terminal {
             self.shown.refresh_after(Duration::ZERO);
             return Ok(());
         }
-        self.frame.clear(self.size);
-        self.frame.is_monochrome = !self.allows_colors;
-        paint(&mut self.frame);
-        if let Some(notice) = too_small(self.frame.min_size, self.size) {
-            self.frame.show_only(&notice);
+        let mut frame = self.shown.next(self.size);
+        frame.is_monochrome = !self.allows_colors;
+        paint(&mut frame);
+        if let Some(notice) = too_small(frame.min_size, self.size) {
+            frame.show_only(&notice);
         }
-        let has_colors = self.allows_colors || self.frame.needs_colors;
+        let has_colors = self.allows_colors || frame.needs_colors;
         self.stale |= has_colors != self.has_colors;
         self.has_colors = has_colors;
         self.output.clear();
         if self.stale {
             self.stale = false;
-            self.shown.clear(self.size);
+            self.shown = self.shown.next(self.size);
             self.output.push_str("\x1b[2J");
         }
         // Windows sends other keys for the wheel if a program asks for the mouse in this way.
-        if cfg!(unix) && self.frame.captures_mouse != self.has_mouse {
-            self.has_mouse = self.frame.captures_mouse;
+        if cfg!(unix) && frame.captures_mouse != self.has_mouse {
+            self.has_mouse = frame.captures_mouse;
             if self.has_mouse {
                 self.output.push_str(CAPTURE_MOUSE);
                 self.keyboard.release_arrows();
@@ -196,8 +193,8 @@ impl Terminal {
             }
         }
         let palette = has_colors.then_some(&mut self.palette);
-        output::update(&self.shown, &self.frame, palette, &mut self.output);
-        mem::swap(&mut self.shown, &mut self.frame);
+        output::update(&self.shown, &frame, palette, &mut self.output);
+        self.shown = frame;
         if !self.output.is_empty() {
             // Terminals that know synchronized updates (mode 2026) show the frame all at once.
             let mut stdout = io::stdout().lock();

@@ -208,7 +208,7 @@ impl Surface for Canvas<'_> {
         for row in top - (block + 1) / 2..floor {
             let down = 2 * row - y;
             for right in 0..end - x {
-                let halves = [down, down + 1].map(|y| fill(right, y));
+                let halves = [fill(right, down), fill(right, down + 1)];
                 self.halves((x + right, row), halves);
             }
         }

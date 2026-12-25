@@ -109,7 +109,8 @@ impl<'a> Pen<'a> {
 pub fn update(old: &Frame, new: &Frame, palette: Option<&mut Palette>, output: &mut String) {
     let mut pen = Pen::new(output, palette);
     for (row, (old, new)) in old.rows().zip(new.rows()).enumerate() {
-        if old == new {
+        // Most of them have not even been painted again.
+        if std::ptr::eq(old, new) || old == new {
             continue;
         }
         if old.iter().chain(new).all(Cell::is_plain) {

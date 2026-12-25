@@ -2,9 +2,10 @@
 //! row each. In front of them, there can be a character.
 
 use std::ops::Range;
+use std::rc::Rc;
 
-use super::color::Rgb;
-use crate::terminal::Frame;
+use super::color::{Rgb, mix_rows};
+use crate::terminal::{Cell, Frame, Row};
 
 /// How far the pixels behind frosted glass run into each other.
 const BLUR: usize = 5;
@@ -15,15 +16,12 @@ struct Mark {
     color: Rgb,
 }
 
-/// Pixels with some room for fractions.
-type Exact = [u32; 3];
-
 /// A pane of frosted glass, and what it was made from. While somebody plays, nothing moves behind it.
 #[derive(Default)]
 pub struct Glass {
-    behind: Vec<Exact>,
+    behind: Vec<[u8; 3]>,
     tint: Rgb,
-    pixels: Vec<Rgb>,
+    pixels: Vec<[u8; 3]>,
 }
 
 /// Rows of the window are called `row`, and rows of pixels `y`. Whatever is painted beyond the edges is
@@ -33,34 +31,49 @@ pub struct Picture {
     /// Columns and rows of the window.
     pub width: i32,
     pub height: i32,
-    pixels: Vec<Rgb>,
-    marks: Vec<Option<Mark>>,
+    /// Their channels, as whole rows of these can be compared at once.
+    pixels: Vec<[u8; 3]>,
+    /// What is written in each row of cells. A row is empty as long as nothing is, like most of them.
+    marks: Vec<Vec<Option<Mark>>>,
+}
+
+/// The last picture, and the rows of cells that it has become.
+pub struct Shown {
+    picture: Picture,
+    rows: Vec<Row>,
 }
 
 impl Picture {
     /// From the pixels of a window with this many columns.
     pub fn new(width: i32, pixels: Vec<Rgb>) -> Self {
-        let cells = pixels.len() / 2;
+        let height = pixels.len() as i32 / 2 / width.max(1);
         Self {
             width,
-            height: cells as i32 / width.max(1),
-            pixels,
-            marks: vec![None; cells],
+            height,
+            pixels: pixels.into_iter().map(|Rgb(channels)| channels).collect(),
+            marks: vec![Vec::new(); height as usize],
         }
     }
 
-    fn cell(&self, x: i32, row: i32) -> Option<usize> {
-        let is_inside = (0..self.width).contains(&x) && (0..self.height).contains(&row);
-        is_inside.then_some((row * self.width + x) as usize)
-    }
-
     fn pixel(&self, x: i32, y: i32) -> Option<usize> {
-        self.cell(x, y.div_euclid(2))?;
-        Some((y * self.width + x) as usize)
+        let is_inside = (0..self.width).contains(&x) && (0..2 * self.height).contains(&y);
+        is_inside.then_some((y * self.width + x) as usize)
     }
 
     pub fn color_at(&self, x: i32, y: i32) -> Option<Rgb> {
-        self.pixel(x, y).map(|pixel| self.pixels[pixel])
+        self.pixel(x, y).map(|pixel| Rgb(self.pixels[pixel]))
+    }
+
+    /// The channels of a row of pixels, or of the one that is closest to it in the window.
+    pub fn row(&self, y: i32) -> &[[u8; 3]] {
+        let y = y.clamp(0, 2 * self.height - 1);
+        &self.pixels[self.places(y, 0..self.width)]
+    }
+
+    /// Where some columns of a row are among all pixels.
+    fn places(&self, y: i32, columns: Range<i32>) -> Range<usize> {
+        let start = y * self.width;
+        (start + columns.start) as usize..(start + columns.end) as usize
     }
 
     /// The colours of a rectangle, row by row: the pixel in its upper left corner, and its size.
@@ -75,20 +88,24 @@ impl Picture {
     }
 
     pub fn dot(&mut self, x: i32, y: i32, color: Rgb) {
-        self.blend(x, y, color, 1.0);
+        if let Some(pixel) = self.pixel(x, y) {
+            self.pixels[pixel] = color.0;
+            if let Some(mark) = self.marks[y as usize / 2].get_mut(x as usize) {
+                *mark = None;
+            }
+        }
     }
 
     /// Mixes the colour of a pixel with another one.
     pub fn blend(&mut self, x: i32, y: i32, color: Rgb, part: f32) {
-        if let Some(pixel) = self.pixel(x, y) {
-            self.pixels[pixel] = self.pixels[pixel].mix(color, part);
-            self.marks[(y / 2 * self.width + x) as usize] = None;
+        if let Some(behind) = self.color_at(x, y) {
+            self.dot(x, y, behind.mix(color, part));
         }
     }
 
     /// Paints a rectangle of pixels.
     pub fn paint(&mut self, corner: (i32, i32), size: (i32, i32), color: Rgb) {
-        self.shade(corner, size, color, 1.0);
+        self.change(corner, size, |_, _, _| color);
     }
 
     /// Mixes the colours of a rectangle of pixels with another one.
@@ -99,11 +116,51 @@ impl Picture {
         color: Rgb,
         part: f32,
     ) {
-        for y in y..y + height {
-            for x in x..x + width {
-                self.blend(x, y, color, part);
-            }
+        let columns = inside(x, width, self.width);
+        let color = vec![color.0; columns.len()];
+        for y in inside(y, height, 2 * self.height) {
+            let places = self.places(y, columns.clone());
+            mix_rows(&mut self.pixels[places], &color, part);
+            self.wipe(y / 2, columns.clone());
         }
+    }
+
+    /// Gives the pixels of a rectangle other colours, which can depend on where they are and on what is
+    /// there already.
+    pub fn change(
+        &mut self,
+        (x, y): (i32, i32),
+        (width, height): (i32, i32),
+        color: impl Fn(i32, i32, Rgb) -> Rgb,
+    ) {
+        let columns = inside(x, width, self.width);
+        for y in inside(y, height, 2 * self.height) {
+            let places = self.places(y, columns.clone());
+            for (x, pixel) in columns.clone().zip(&mut self.pixels[places]) {
+                *pixel = color(x, y, Rgb(*pixel)).0;
+            }
+            self.wipe(y / 2, columns.clone());
+        }
+    }
+
+    /// Takes away what is written in some columns of a row of cells.
+    fn wipe(&mut self, row: i32, columns: Range<i32>) {
+        let marks = &mut self.marks[row as usize];
+        if let Some(marks) = marks.get_mut(columns.start as usize..columns.end as usize) {
+            marks.fill(None);
+        }
+    }
+
+    /// Replaces the colours in a row of pixels from one of them on.
+    pub fn put(&mut self, (x, y): (i32, i32), colors: &[[u8; 3]]) {
+        let columns = inside(x, colors.len() as i32, self.width);
+        if columns.is_empty() || !(0..2 * self.height).contains(&y) {
+            return;
+        }
+        let places = self.places(y, columns.clone());
+        let start = (columns.start - x) as usize;
+        self.pixels[places].copy_from_slice(&colors[start..start + columns.len()]);
+        self.wipe(y / 2, columns);
     }
 
     /// Puts tinted glass in front of a rectangle of pixels, through which nothing can be seen clearly.
@@ -120,21 +177,26 @@ impl Picture {
         let margin = 2 * BLUR as i32;
         let columns = (width + 2 * margin) as usize;
         let mut behind = Vec::with_capacity(columns * (height + 2 * margin) as usize);
+        let seen = inside(x - margin, columns as i32, self.width);
         for y in y - margin..y + height + margin {
-            for x in x - margin..x + width + margin {
-                let (x, y) = (x.clamp(0, self.width - 1), y.clamp(0, 2 * self.height - 1));
-                let Rgb(channels) = self.color_at(x, y).unwrap_or(tint);
-                behind.push(channels.map(|value| u32::from(value) << 8));
-            }
+            let (row, end) = (self.row(y), behind.len() + columns);
+            // The edges of the window go on beyond it.
+            behind.extend((x - margin..seen.start).map(|_| row[0]));
+            behind.extend_from_slice(&row[seen.start as usize..seen.end as usize]);
+            behind.resize(end, row[row.len() - 1]);
         }
-        let places = (0..height).flat_map(|down| (0..width).map(move |right| (right, down)));
         if (glass.tint, &glass.behind) != (tint, &behind) {
-            let rows = behind.len() / columns;
-            let once = blurred(&blurred(&behind, columns), rows);
+            // With some room for fractions.
+            let exact = |channels: &[u8; 3]| channels.map(|value| u32::from(value) << 8);
+            let pixels: Vec<[u32; 3]> = behind.iter().map(exact).collect();
+            let rows = pixels.len() / columns;
+            let once = blurred(&blurred(&pixels, columns), rows);
             let twice = blurred(&blurred(&once, columns), rows);
-            let pixels = places.clone().map(|(right, down)| {
+            let places = (0..height).flat_map(|down| (0..width).map(move |right| (right, down)));
+            let pixels = places.map(|(right, down)| {
                 let place = (down + margin) as usize * columns + (right + margin) as usize;
-                Rgb(twice[place].map(|value| (value >> 8) as u8)).mix(tint, part)
+                let color = Rgb(twice[place].map(|value| (value >> 8) as u8));
+                color.mix(tint, part).0
             });
             *glass = Glass {
                 pixels: pixels.collect(),
@@ -142,56 +204,51 @@ impl Picture {
                 tint,
             };
         }
-        for ((right, down), &color) in places.zip(&glass.pixels) {
-            self.dot(x + right, y + down, color);
+        for (y, row) in (y..).zip(glass.pixels.chunks(width.max(1) as usize)) {
+            self.put((x, y), row);
         }
+    }
+
+    /// What is written in a row of cells, with room for one more character.
+    fn marks_in(&mut self, row: i32) -> &mut [Option<Mark>] {
+        let marks = &mut self.marks[row as usize];
+        marks.resize(self.width as usize, None);
+        marks
     }
 
     /// Writes characters whose colour is mixed with what is behind them.
     pub fn write(&mut self, x: i32, row: i32, text: &str, color: Rgb, part: f32) {
         for (x, symbol) in (x..).zip(text.chars()) {
-            if let Some(cell) = self.cell(x, row).filter(|_| symbol != ' ') {
-                let color = self.behind(cell).mix(color, part);
-                self.marks[cell] = Some(Mark { symbol, color });
+            if let Some((halves, _)) = self.look_of(x, row).filter(|_| symbol != ' ') {
+                let color = darker(halves).mix(color, part);
+                self.marks_in(row)[x as usize] = Some(Mark { symbol, color });
             }
         }
     }
 
-    /// What is behind a character. A cell has a single background, and text can be read best in front
-    /// of the darker half.
-    fn behind(&self, cell: usize) -> Rgb {
-        let ([upper, lower], _) = self.look_of(cell);
-        if upper.light() < lower.light() {
-            upper
-        } else {
-            lower
-        }
-    }
-
-    /// Whether everything is still as it was in an older picture up to so many columns and rows of
-    /// pixels away from a place.
+    /// Whether everything is still as it was in an older picture without characters, up to so many
+    /// columns and rows of pixels away from a place.
     pub fn is_untouched(&self, old: &Self, (x, y): (i32, i32), (right, down): (i32, i32)) -> bool {
-        let mut rows = y - down..=y + down;
+        let columns = inside(x - right, 2 * right + 1, self.width);
+        let mut rows = inside(y - down, 2 * down + 1, 2 * self.height);
         rows.all(|y| {
-            let mut columns = x - right..=x + right;
-            columns.all(
-                |x| match (self.pixel(x, y), self.cell(x, y.div_euclid(2))) {
-                    (Some(pixel), Some(cell)) => {
-                        self.pixels[pixel] == old.pixels[pixel]
-                            && self.marks[cell] == old.marks[cell]
-                    }
-                    _ => true,
-                },
-            )
+            let pixels = self.places(y, columns.clone());
+            let cells = columns.start as usize..columns.end as usize;
+            let marks = self.marks[y as usize / 2].get(cells);
+            marks.is_none_or(|marks| marks.iter().all(Option::is_none))
+                && self.pixels[pixels.clone()] == old.pixels[pixels]
         })
     }
 
     /// Keeps the pixels of an older picture at some places.
     pub fn keep(&mut self, old: &Self, is_old: impl Fn(i32, i32) -> bool) {
-        for (i, pixel) in self.pixels.iter_mut().enumerate() {
-            let i = i as i32;
-            if is_old(i % self.width, i / self.width) {
-                *pixel = old.pixels[i as usize];
+        let width = self.width.max(1) as usize;
+        let rows = self.pixels.chunks_mut(width).zip(old.pixels.chunks(width));
+        for (y, (row, old)) in (0..).zip(rows) {
+            for (x, (pixel, old)) in (0..).zip(row.iter_mut().zip(old)) {
+                if is_old(x, y) {
+                    *pixel = *old;
+                }
             }
         }
     }
@@ -199,11 +256,16 @@ impl Picture {
     /// Lets things in some rows of pixels fade into what was there before them. `part` tells how much
     /// of them gets lost at a pixel.
     pub fn fade(&mut self, before: &Self, rows: Range<i32>, part: impl Fn(i32, i32) -> f32) {
-        let width = self.width;
-        for (x, y) in rows.flat_map(|y| (0..width).map(move |x| (x, y))) {
-            let part = part(x, y);
-            if let Some(color) = before.color_at(x, y).filter(|_| part > 0.0) {
-                self.blend(x, y, color, part);
+        for y in rows {
+            for (x, before) in (0..).zip(before.row(y)) {
+                // Most of it is as it was.
+                if self.color_at(x, y).is_none_or(|color| color.0 == *before) {
+                    continue;
+                }
+                let part = part(x, y);
+                if part > 0.0 {
+                    self.blend(x, y, Rgb(*before), part);
+                }
             }
         }
     }
@@ -212,46 +274,95 @@ impl Picture {
     /// up to this row.
     pub fn sink(&mut self, behind: &Self, depth: i32, surface: i32) {
         let whole = std::mem::replace(self, behind.clone());
-        for row in depth..surface {
+        for row in depth..surface.min(self.height) {
             for x in 0..self.width {
-                let (Some(from), Some(to)) = (whole.cell(x, row - depth), self.cell(x, row)) else {
+                let look = whole.look_of(x, row - depth);
+                let Some(([upper, lower], mark)) = look else {
                     continue;
                 };
-                if whole.look_of(from) != behind.look_of(from) {
-                    let ([upper, lower], mark) = whole.look_of(from);
+                if look != behind.look_of(x, row - depth) {
                     self.dot(x, 2 * row, upper);
                     self.dot(x, 2 * row + 1, lower);
-                    self.marks[to] = mark;
+                    if mark.is_some() {
+                        self.marks_in(row)[x as usize] = mark;
+                    }
                 }
             }
         }
     }
 
     /// Both pixels of a cell, and what is in front of them.
-    fn look_of(&self, cell: usize) -> ([Rgb; 2], Option<Mark>) {
-        let (row, x) = (cell as i32 / self.width, cell as i32 % self.width);
-        let pixels = [0, 1].map(|half| self.pixels[((2 * row + half) * self.width + x) as usize]);
-        (pixels, self.marks[cell])
+    fn look_of(&self, x: i32, row: i32) -> Option<([Rgb; 2], Option<Mark>)> {
+        let [upper, lower] = [2 * row, 2 * row + 1].map(|y| self.color_at(x, y));
+        let halves = [upper?, lower?];
+        let mark = self.marks[row as usize].get(x as usize);
+        Some((halves, mark.copied().flatten()))
     }
 
-    /// Puts it into a frame of the same size.
-    pub fn show(&self, frame: &mut Frame) {
-        for i in 0..self.marks.len() {
-            let ([upper, lower], mark) = self.look_of(i);
-            let (row, x) = (i / self.width as usize, i % self.width as usize);
-            let Some(cell) = frame.cell_mut(row, x) else {
-                continue;
-            };
-            if let Some(Mark { symbol, color }) = mark {
-                (cell.symbol, cell.color) = (symbol, color.into());
-                cell.background = self.behind(i).into();
-            } else {
-                cell.background = lower.into();
-                if upper != lower {
-                    (cell.symbol, cell.color) = ('▀', upper.into());
-                }
+    /// Puts it into a frame of the same size. Rows that have not changed since the `last` picture are
+    /// the same ones as then, so that the terminal does not have to look at them.
+    pub fn show(self, frame: &mut Frame, last: &mut Option<Shown>) {
+        let last_row = |row: i32| {
+            let Shown { picture, rows } = last.as_ref()?;
+            let is_same = self.is_row_of(picture, row);
+            is_same.then(|| Rc::clone(&rows[row as usize]))
+        };
+        let rows = (0..self.height).map(|row| last_row(row).unwrap_or_else(|| self.cells_of(row)));
+        let rows: Vec<Row> = rows.collect();
+        frame.set_rows(&rows);
+        *last = Some(Shown {
+            picture: self,
+            rows,
+        });
+    }
+
+    /// Whether a row of cells looks the same in another picture.
+    fn is_row_of(&self, other: &Self, row: i32) -> bool {
+        let is_as_large = (self.width, self.height) == (other.width, other.height);
+        let mut pixels = [2 * row, 2 * row + 1].into_iter();
+        is_as_large
+            && pixels.all(|y| self.row(y) == other.row(y))
+            && self.marks[row as usize] == other.marks[row as usize]
+    }
+
+    fn cells_of(&self, row: i32) -> Row {
+        let halves = self.row(2 * row).iter().zip(self.row(2 * row + 1));
+        let marks = &self.marks[row as usize];
+        let cells = halves.enumerate().map(|(x, (upper, lower))| {
+            let (upper, lower) = (Rgb(*upper), Rgb(*lower));
+            match marks.get(x).copied().flatten() {
+                Some(Mark { symbol, color }) => Cell {
+                    symbol,
+                    color: color.into(),
+                    background: darker([upper, lower]).into(),
+                },
+                None if upper == lower => Cell {
+                    background: lower.into(),
+                    ..Cell::BLANK
+                },
+                None => Cell {
+                    symbol: '▀',
+                    color: upper.into(),
+                    background: lower.into(),
+                },
             }
-        }
+        });
+        cells.collect()
+    }
+}
+
+/// Those of some columns or rows from `start` on that are in the window, which has `end` of them.
+fn inside(start: i32, length: i32, end: i32) -> Range<i32> {
+    let [start, end] = [start, start + length].map(|place| place.clamp(0, end));
+    start..end.max(start)
+}
+
+/// A cell has a single background, and text can be read best in front of the darker half.
+fn darker([upper, lower]: [Rgb; 2]) -> Rgb {
+    if upper.light() < lower.light() {
+        upper
+    } else {
+        lower
     }
 }
 
@@ -278,6 +389,8 @@ fn blurred(pixels: &[[u32; 3]], columns: usize) -> Vec<[u32; 3]> {
 
 #[cfg(test)]
 mod tests {
+    use std::ptr;
+
     use crossterm::style::Color;
 
     use super::*;
@@ -292,7 +405,7 @@ mod tests {
 
     fn shown(picture: &Picture) -> (String, Vec<[Color; 2]>) {
         let mut frame = Frame::new((4, 1));
-        picture.show(&mut frame);
+        picture.clone().show(&mut frame, &mut None);
         let cells = frame.rows().next().unwrap();
         let colors = cells.iter().map(|cell| [cell.color, cell.background]);
         (
@@ -330,6 +443,44 @@ mod tests {
     }
 
     #[test]
+    fn whole_rows_are_cut_off_as_well() {
+        let pixels = (0..8).map(|i| Rgb([i; 3])).collect();
+        let mut picture = Picture::new(4, pixels);
+        let row = |picture: &Picture, y: i32| picture.row(y).iter().map(|pixel| pixel[0]).collect();
+        let rows = |picture: &Picture| [0, 1].map(|y| -> Vec<u8> { row(picture, y) });
+        for (x, y) in [(-1, 0), (3, 1), (0, 2), (-2, 1), (4, 0)] {
+            picture.put((x, y), &[[9; 3]; 2]);
+        }
+        assert_eq!(rows(&picture), [[9, 1, 2, 3], [4, 5, 6, 9]]);
+    }
+
+    /// So the terminal sees at once that nothing has to be sent for them.
+    #[test]
+    fn rows_that_stay_the_same_are_not_made_again() {
+        let mut last = None;
+        let mut show = |picture: &Picture| {
+            let mut frame = Frame::new((4, 2));
+            picture.clone().show(&mut frame, &mut last);
+            frame
+        };
+        let mut picture = Picture::new(4, vec![RED; 16]);
+        let before = show(&picture);
+        picture.write(0, 1, "x", Rgb::WHITE, 1.0);
+        let after = show(&picture);
+        let same = before.rows().zip(after.rows()).map(|(a, b)| ptr::eq(a, b));
+        assert_eq!(same.collect::<Vec<_>>(), [true, false]);
+        // It looks as before when that has gone.
+        picture.dot(0, 2, RED);
+        assert!(show(&picture).rows().eq(before.rows()));
+        // Both halves of a cell count.
+        for y in [2, 3] {
+            let last = show(&picture);
+            picture.dot(0, y, Rgb::BLACK);
+            assert!(!show(&picture).rows().eq(last.rows()));
+        }
+    }
+
+    #[test]
     fn glass_blurs_what_is_behind_it() {
         // A bright and a dark half, with a single red pixel in it.
         let color = |x: i32| Rgb([if x < 20 { 200 } else { 40 }; 3]);
@@ -353,5 +504,29 @@ mod tests {
         // Nothing around it has changed.
         assert!(glass.is_untouched(&picture, (2, 20), (2, 9)));
         assert!(!glass.is_untouched(&picture, (2, 20), (3, 0)));
+    }
+
+    #[test]
+    fn behind_glass_the_edges_of_the_window_go_on() {
+        const SIZE: i32 = 12;
+        const BEYOND: i32 = 40;
+        // A window, and a larger one that goes on in this way.
+        let picture = |beyond: i32| {
+            let place = |i: i32| (i - beyond).clamp(0, SIZE - 1);
+            let size = SIZE + 2 * beyond;
+            let places = (0..size).flat_map(|y| (0..size).map(move |x| (place(x), place(y))));
+            let color = |(x, y)| Rgb([20 * x, 20 * y, 9 * (x * y % 25)].map(|value| value as u8));
+            Picture::new(size, places.map(color).collect())
+        };
+        for (x, y) in [(-5, -3), (8, 7), (2, 3), (-30, 0), (30, 0), (0, 30)] {
+            let colors = [0, BEYOND].map(|beyond| {
+                let mut picture = picture(beyond);
+                let corner = (x + beyond, y + beyond);
+                picture.frost(&mut Glass::default(), corner, (8, 6), RED, 0.3);
+                let window = ((beyond, beyond), (SIZE, SIZE));
+                picture.colors_in(window).collect::<Vec<_>>()
+            });
+            assert_eq!(colors[0], colors[1], "{x} {y}");
+        }
     }
 }

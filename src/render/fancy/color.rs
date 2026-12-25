@@ -15,14 +15,9 @@ impl Rgb {
 
     /// A colour on the way from this one (0) to another one (1).
     pub fn mix(self, other: Self, part: f32) -> Self {
-        let mut mixed = self.0;
-        for (from, to) in mixed.iter_mut().zip(other.0) {
-            let (start, end) = (f32::from(*from), f32::from(to));
-            // `round` would be a call of a function on most computers, for every channel of every
-            // pixel.
-            *from = (start + (end - start) * part.clamp(0.0, 1.0) + 0.5) as u8;
-        }
-        Self(mixed)
+        let mut mixed = [self.0];
+        mix_rows(&mut mixed, &[other.0], part);
+        Self(mixed[0])
     }
 
     /// With light of another colour on top of it.
@@ -57,6 +52,18 @@ impl Rgb {
         };
         let (a, b) = (luminance(self), luminance(other));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+}
+
+/// Mixes every colour of a row with the one at the same place in another row. For many pixels, this is
+/// a lot faster than one after the other.
+pub fn mix_rows(row: &mut [[u8; 3]], other: &[[u8; 3]], part: f32) {
+    let part = part.clamp(0.0, 1.0);
+    let channels = row.as_flattened_mut().iter_mut();
+    for (from, to) in channels.zip(other.as_flattened()) {
+        let (start, end) = (f32::from(*from), f32::from(*to));
+        // `round` would be a call of a function on most computers, for every channel of every pixel.
+        *from = (start + (end - start) * part + 0.5) as u8;
     }
 }
 

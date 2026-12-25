@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::time::Duration;
 
 use crossterm::style::Color;
@@ -28,11 +29,15 @@ impl Cell {
     }
 }
 
+/// Several frames can have the same one until somebody changes it. So it takes no time to find out that
+/// it still looks as it did.
+pub type Row = Rc<[Cell]>;
+
 /// The contents of the window. Rows and columns are counted from the upper left corner.
 #[derive(Default)]
 pub struct Frame {
-    width: usize,
-    cells: Vec<Cell>,
+    rows: Vec<Row>,
+    blank: Row,
     /// Columns and rows of the window without which the frame is of no use.
     pub min_size: (usize, usize),
     /// Set if the wheel of the mouse must not do anything. Otherwise terminals turn it into arrow
@@ -50,19 +55,21 @@ impl Frame {
     /// A blank frame for a window with this many columns and rows.
     #[cfg(test)]
     pub fn new(size: (usize, usize)) -> Self {
-        let mut frame = Self::default();
-        frame.clear(size);
-        frame
+        Self::default().next(size)
     }
 
-    pub fn clear(&mut self, (width, height): (usize, usize)) {
-        self.width = width;
-        self.cells.clear();
-        self.cells.resize(width * height, Cell::BLANK);
-        self.min_size = (0, 0);
-        self.captures_mouse = false;
-        self.needs_colors = false;
-        self.lasts = None;
+    /// A blank frame of this size to follow this one. If it is as wide, it has the same blank rows.
+    pub fn next(&self, (width, height): (usize, usize)) -> Self {
+        let blank = if self.blank.len() == width {
+            Rc::clone(&self.blank)
+        } else {
+            vec![Cell::BLANK; width].into()
+        };
+        Self {
+            rows: vec![Rc::clone(&blank); height],
+            blank,
+            ..Self::default()
+        }
     }
 
     /// Asks for the next frame after this time, or earlier if something else has.
@@ -72,8 +79,7 @@ impl Frame {
 
     /// Columns and rows of the window.
     pub fn size(&self) -> (usize, usize) {
-        let height = self.cells.len().checked_div(self.width);
-        (self.width, height.unwrap_or(0))
+        (self.blank.len(), self.rows.len())
     }
 
     /// The cell at this place, unless that is beyond the edges.
@@ -84,15 +90,12 @@ impl Frame {
 
     /// The same for places that cannot be further to the left or above.
     pub fn cell_mut(&mut self, row: usize, column: usize) -> Option<&mut Cell> {
-        if column >= self.width {
-            return None;
-        }
-        self.cells.get_mut(row * self.width + column)
+        Rc::make_mut(self.rows.get_mut(row)?).get_mut(column)
     }
 
     /// Replaces everything with some lines in the middle.
     pub fn show_only(&mut self, lines: &[impl AsRef<str>]) {
-        self.cells.fill(Cell::BLANK);
+        self.rows.fill(Rc::clone(&self.blank));
         let (width, height) = self.size();
         let top = height.saturating_sub(lines.len()) / 2;
         for (row, line) in (top..).zip(lines) {
@@ -107,7 +110,12 @@ impl Frame {
     }
 
     pub fn rows(&self) -> impl Iterator<Item = &[Cell]> {
-        self.cells.chunks(self.width.max(1))
+        self.rows.iter().map(|row| &**row)
+    }
+
+    /// Replaces everything with rows that another frame may have as well.
+    pub fn set_rows(&mut self, rows: &[Row]) {
+        self.rows.clone_from_slice(rows);
     }
 
     /// What can be read in each row.
@@ -122,6 +130,8 @@ impl Frame {
 
 #[cfg(test)]
 mod tests {
+    use std::ptr;
+
     use super::*;
 
     #[test]
@@ -135,6 +145,18 @@ mod tests {
         assert!(Frame::default().cell_mut(0, 0).is_none());
     }
 
+    /// Both have the same blank rows in the beginning.
+    #[test]
+    fn a_frame_leaves_the_one_before_it_alone() {
+        let first = Frame::new((3, 2));
+        let mut second = first.next((3, 2));
+        second.cell_mut(0, 1).unwrap().symbol = 'x';
+        assert_eq!(first.text(), ["", ""]);
+        assert_eq!(second.text(), [" x", ""]);
+        let same = first.rows().zip(second.rows()).map(|(a, b)| ptr::eq(a, b));
+        assert_eq!(same.collect::<Vec<_>>(), [false, true]);
+    }
+
     #[test]
     fn a_notice_replaces_everything() {
         let mut frame = Frame::new((8, 4));
@@ -142,7 +164,7 @@ mod tests {
         frame.show_only(&["too", "small"]);
         assert_eq!(frame.text(), ["", "   too", "  small", ""]);
         // Even if there is not enough room for it.
-        frame.clear((3, 1));
+        let mut frame = frame.next((3, 1));
         frame.show_only(&["small", "3x1"]);
         assert_eq!(frame.text(), ["sma"]);
     }
