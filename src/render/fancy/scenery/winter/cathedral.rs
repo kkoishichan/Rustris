@@ -236,7 +236,9 @@ impl View {
             let edges = [-half, -(half + 1) / 3, half / 3, half];
             for right in -half..=half {
                 let across = right as f32 / (half as f32 + 0.5);
-                let is_second = tower.skin.is_second(across.asin() / PI, up);
+                // With f32, the game would not start on older systems: see clippy.toml.
+                let angle = f64::from(across).asin() as f32 / PI;
+                let is_second = tower.skin.is_second(angle, up);
                 let is_second = is_second || is_tent && edges.contains(&right);
                 // The wind has blown snow against it from the left.
                 let is_covered =

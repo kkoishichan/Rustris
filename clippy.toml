@@ -1,0 +1,14 @@
+# Since glibc 2.43 and 2.44, the C library of Linux has new versions of these functions. A program that has been
+# built there and calls one of them does not start on an older system. With f64, all but the last two are as old
+# as ever.
+disallowed-methods = [
+    "f32::acos",
+    "f32::acosh",
+    "f32::asin",
+    "f32::atan2",
+    "f32::log10",
+    "f32::cosh",
+    "f32::sinh",
+    "f64::cosh",
+    "f64::sinh",
+]

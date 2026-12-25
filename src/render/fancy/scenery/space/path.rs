@@ -54,7 +54,9 @@ pub fn distance(from: Point, to: Point) -> f32 {
 /// The direction of a way, as an angle: 0 if it leads to the left, and a quarter of a circle if it
 /// leads up from there.
 pub fn steepness(from: Point, to: Point) -> f32 {
-    (from[1] - to[1]).atan2(from[0] - to[0])
+    // With f32, the game would not start on older systems: see clippy.toml.
+    let [left, up] = [0, 1].map(|axis| f64::from(from[axis] - to[axis]));
+    up.atan2(left) as f32
 }
 
 /// A curve from one place to another one, which begins and ends in these directions. It goes from 0 to
