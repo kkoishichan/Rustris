@@ -853,7 +853,7 @@ mod tests {
                         }
                         let notes = part.play(section, &notation::chords(section.chords));
                         let is_empty = |line| match line {
-                            Tune(_) => section.tune.starts_with("-:"),
+                            Tune(_) => notation::notes(section.tune).is_empty(),
                             Second(_) => section.second.is_empty(),
                             _ => false,
                         };

@@ -26,11 +26,10 @@ pub fn landscape(mode: GameMode, level: u32, size: (i32, i32)) -> Landscape {
         GameMode::Challenge => 0.6,
         GameMode::Zen | GameMode::Versus => 0.42,
     };
-    let (width, rows) = size;
     // The edge of a planet is lower on both sides.
     let lift = if mode == GameMode::Endless { 10 } else { 4 };
-    let room = Room::new((width, 2 * rows));
-    let horizon = horizon(2 * rows).min(room.about - lift);
+    let room = Room::new(size);
+    let horizon = horizon(size.1).min(room.about - lift);
     let Sun { x, radius, .. } = solo::sun(size, 0.0);
     let x = x.min(room.margin - glare(radius, horizon));
     let mut sun = Sun::new(x, horizon, radius, height);
@@ -47,15 +46,16 @@ pub fn landscape(mode: GameMode, level: u32, size: (i32, i32)) -> Landscape {
 
 /// It is between the title and the name of the mode if there is enough room, and else beside the name.
 /// Everybody should see the arch above it, even if the rest is behind the planet then.
-fn black_hole(level: u32, room: &Room, horizon: i32, (width, rows): (i32, i32)) -> Sun {
-    let mut hole = solo::black_hole(level, (width, rows), 0.0);
+fn black_hole(level: u32, room: &Room, horizon: i32, size: (i32, i32)) -> Sun {
+    let mut hole = solo::black_hole(level, size, 0.0);
     let reach = hole::reach(hole.radius);
     // The shadow of the title may fall on it.
-    let scale = scale_for((width, 2 * rows));
+    let scale = scale_for(size);
     let highest = room.title + title::height(scale) - scale + reach;
     let lowest = room.mode - reach;
     if highest > lowest {
-        hole.x = hole.x.min(room.margin_of(GameMode::Endless, width) - reach);
+        let margin = room.margin_of(GameMode::Endless, size.0);
+        hole.x = hole.x.min(margin - reach);
     }
     hole.y = lowest.max(highest).min(horizon);
     hole
@@ -63,11 +63,10 @@ fn black_hole(level: u32, room: &Room, horizon: i32, (width, rows): (i32, i32)) 
 
 /// There has to be room for the palace on both sides of its moon. The first letter of the title is just
 /// as red, so the moon goes down until it is not behind that.
-fn make_room_for_palace(moon: &mut Sun, horizon: i32, (width, rows): (i32, i32)) {
-    let size = (width, 2 * rows);
+fn make_room_for_palace(moon: &mut Sun, horizon: i32, size: (i32, i32)) {
     let scale = scale_for(size);
-    moon.x = moon.x.max(horizon.min(width) / 2);
-    if moon.x + moon.radius >= (width - title::width(scale)) / 2 {
+    moon.x = moon.x.max(horizon.min(size.0) / 2);
+    if moon.x + moon.radius >= (size.0 - title::width(scale)) / 2 {
         let below = Room::new(size).title + title::height(scale);
         moon.y = moon.y.max(below + moon.radius);
     }
@@ -98,17 +97,16 @@ mod tests {
     #[test]
     fn the_moon_is_never_behind_the_title() {
         for size in [
-            (80, 24),
-            (100, 34),
-            (125, 63),
-            (160, 50),
-            (200, 60),
-            (251, 63),
+            (80, 48),
+            (100, 68),
+            (125, 126),
+            (160, 100),
+            (200, 120),
+            (251, 126),
         ] {
             let landscape = landscape(GameMode::Challenge, 1, size);
             let picture = landscape.paint(size, 0, &[]).picture;
-            let whole = (size.0, 2 * size.1);
-            let (scale, top) = (scale_for(whole), Room::new(whole).title);
+            let (scale, top) = (scale_for(size), Room::new(size).title);
             let left = (size.0 - title::width(scale)) / 2;
             for y in top..top + title::height(scale) {
                 let mut colors = (left..size.0).map(|x| picture.color_at(x, y));

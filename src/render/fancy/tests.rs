@@ -7,7 +7,7 @@ use super::look::{GHOST_DENSITY, piece_color};
 use super::*;
 use crate::game::tests::after;
 use crate::game::{
-    Action, BOARD_WIDTH, BoardSnapshot, ClearAction, Game, KIND_COUNT, Settings, Spin,
+    Action, BOARD_WIDTH, BoardSnapshot, ClearAction, Game, KIND_COUNT, Piece, Settings, Spin,
     VISIBLE_HEIGHT,
 };
 use crate::render::board::{Cell, Field};
@@ -15,7 +15,7 @@ use crate::render::letters::{Font, quarters};
 use crate::render::pages::tests::{Area, Sketch, Thing};
 use crate::render::surface::Ink;
 use crate::render::tests::{IN_A_MATCH, duel, in_play, playing, quiet_game, resting, show_all};
-use crate::render::{MainMenu, Panel, Tone};
+use crate::render::{Ending, MainMenu, Panel, Tone};
 
 /// A window for every size of blocks and letters.
 const SIZES: [(usize, usize); 4] = [(80, 24), (120, 40), (160, 50), (200, 60)];
@@ -183,13 +183,34 @@ fn everything_can_be_read_near_a_black_hole() {
     assert!(flaws.is_empty(), "{}", flaws.join("\n"));
 }
 
+/// There, a record makes its gas white, but in a small window, the words are in front of it.
+#[test]
+fn a_record_can_be_read_near_a_black_hole() {
+    let menu = Panel::toned("NEW RECORD!", Tone::Highlight)
+        .muted("Was 1,312,480")
+        .blank()
+        .item(true, "Retry")
+        .item(false, "Menu")
+        .menu_keys("R Retry   Esc Menu");
+    for level in [10, 16, 20] {
+        let mut game = quiet_game(GameMode::Endless);
+        (game.level, game.lines) = (level, 10 * level - 5);
+        let (ending, menu) = (Ending::Record, menu.at(true));
+        let screen = Screen::Solo(&game, SoloState::Over { ending, menu });
+        for size in [(80, 32), (88, 39), (98, 34), (104, 40), (125, 31)] {
+            let flaws = lost_words(&screen, size);
+            assert!(flaws.is_empty(), "{}", flaws.join("\n"));
+        }
+    }
+}
+
 /// Neither the title nor a board may hide it, and not much of it is behind the planet.
 #[test]
 fn a_black_hole_can_be_seen_in_every_window() {
     for (width, height) in SIZES {
         for level in [1, 10, 20] {
             show_space(level, |screen| {
-                let landscape = landscape(screen, (width as i32, height as i32), None);
+                let landscape = landscape(screen, (width as i32, 2 * height as i32), None);
                 let mut frame = draw_at_rest(screen, (width, height));
                 let mut count = |color: Rgb| {
                     let color = color.mix(landscape.look.ink, landscape.dimmed);
@@ -246,7 +267,7 @@ fn matches_with_bots_can_be_read_at_every_level() {
         let opponent = game.snapshot();
         let duel = duel(&game, &opponent);
         for size in [SIZES[0], SIZES[2]] {
-            let (won, menu) = (false, verdict.at(0));
+            let (won, menu) = (Some(false), verdict.at(0));
             for state in [IN_A_MATCH, DuelState::Over { won, menu }] {
                 let flaws = lost_words(&Screen::Duel(&duel, state), size);
                 assert!(flaws.is_empty(), "level {level}: {}", flaws.join("\n"));
@@ -255,14 +276,24 @@ fn matches_with_bots_can_be_read_at_every_level() {
     }
 }
 
-/// Which pixels of the lights of the palace can be seen, and how many there are behind everything.
+/// Which pixels of stars and lights can be seen, and how many there are behind everything.
 fn lights(screen: &Screen, size: (usize, usize)) -> (Vec<(i32, i32)>, usize) {
-    let window = (size.0 as i32, size.1 as i32);
-    let dark = landscape(screen, window, None).paint(window, 0, &[]);
-    let mut lit = dark.picture.clone();
-    dark.light_stars(&mut lit, &[]);
-    let pixels = (0..2 * window.1).flat_map(|y| (0..window.0).map(move |x| (x, y)));
-    let is_light = |(x, y): &(i32, i32)| lit.color_at(*x, *y) != dark.picture.color_at(*x, *y);
+    let window = (size.0 as i32, 2 * size.1 as i32);
+    let lit = landscape(screen, window, None);
+    let dark = Landscape {
+        stars: 0,
+        windows: [0; 2],
+        lights: 0,
+        ..lit.clone()
+    };
+    let [lit, dark] = [lit, dark].map(|landscape| {
+        let painting = landscape.paint(window, 0, &[]);
+        let mut picture = painting.picture.clone();
+        painting.light_stars(&mut picture, &[], &[]);
+        picture
+    });
+    let pixels = (0..window.1).flat_map(|y| (0..window.0).map(move |x| (x, y)));
+    let is_light = |(x, y): &(i32, i32)| lit.color_at(*x, *y) != dark.color_at(*x, *y);
     let mut lights: Vec<_> = pixels.filter(is_light).collect();
     let count = lights.len();
     let mut frame = draw_at_rest(screen, size);
@@ -293,7 +324,21 @@ fn lights_of_the_palace_can_be_seen_during_a_match() {
 
 /// There, they would look like points.
 #[test]
-fn no_light_of_the_palace_is_close_to_a_word() {
+fn no_light_is_close_to_a_word() {
+    let check = |screen: &Screen| {
+        for size in [(100, 34), (125, 63), (160, 50), (251, 63)] {
+            let (lights, _) = lights(screen, size);
+            for (thing, Area { x, y }) in Sketch::of(screen, size).things {
+                let Thing::Text(text, ..) = thing else {
+                    continue;
+                };
+                // Not every letter reaches the edges of a text.
+                let (columns, rows) = (x.start / 2 - 6..x.end / 2 + 6, y.start - 2..y.end + 2);
+                let is_close = |(x, y): &(i32, i32)| columns.contains(x) && rows.contains(y);
+                assert!(!lights.iter().any(is_close), "{text} in {size:?}");
+            }
+        }
+    };
     let tetris = ClearAction {
         lines: 4,
         spin: Spin::None,
@@ -306,19 +351,90 @@ fn no_light_of_the_palace_is_close_to_a_word() {
         game.update(Duration::from_secs(1));
         let opponent = game.snapshot();
         let duel = duel(&game, &opponent);
-        let screen = Screen::Duel(&duel, IN_A_MATCH);
-        for size in [(100, 34), (160, 50), (251, 63)] {
-            let (lights, _) = lights(&screen, size);
-            for (thing, Area { x, y }) in Sketch::of(&screen, size).things {
-                let Thing::Text(text, ..) = thing else {
-                    continue;
-                };
-                // Not every letter reaches the edges of a text.
-                let (columns, rows) = (x.start / 2 - 6..x.end / 2 + 6, y.start - 2..y.end + 2);
-                let is_close = |(x, y): &(i32, i32)| columns.contains(x) && rows.contains(y);
-                assert!(!lights.iter().any(is_close), "{text} in {size:?}");
-            }
+        check(&Screen::Duel(&duel, IN_A_MATCH));
+    }
+    // The city can be seen in the water as well.
+    let menu = Panel::new("YOU LOSE").item(0, "Rematch").item(1, "Menu");
+    let about = MainMenu {
+        mode: resting(GameMode::Versus),
+        level: 1,
+        objective: "1 on 1 over LAN",
+        best: "",
+        alert: "",
+    };
+    check(&Screen::Main(about, menu.at(0)));
+    let game = quiet_game(GameMode::Versus);
+    let opponent = game.snapshot();
+    let (won, menu) = (Some(false), menu.at(0));
+    let duel = duel(&game, &opponent);
+    check(&Screen::Duel(&duel, DuelState::Over { won, menu }));
+}
+
+/// While somebody plays, nothing moves that does not matter. Lights would blink if they went out for
+/// some pieces and not for others.
+#[test]
+fn no_light_comes_and_goes_with_the_pieces() {
+    for (mode, size) in [
+        (GameMode::Endless, (125, 63)),
+        (GameMode::Endless, (160, 50)),
+        (GameMode::Versus, (160, 50)),
+        (GameMode::Versus, (251, 63)),
+    ] {
+        let mut game = Game::seeded(mode, &Settings::default(), 0);
+        game.lines = 150;
+        let mut seen = Vec::new();
+        for (kind, seconds) in (0..KIND_COUNT).zip(0..) {
+            // One on hold, those that come next, and one that falls from the upper edge of the board.
+            game.hold = Some(kind);
+            game.next_queue.iter_mut().for_each(|next| *next = kind);
+            game.update(Duration::from_secs(seconds));
+            let opponent = game.snapshot();
+            let duel = duel(&game, &opponent);
+            seen.push(lights(&in_play(&duel, false, ""), size).0);
         }
+        seen.dedup();
+        assert_eq!(seen.len(), 1, "{mode:?} in {size:?}: {seen:?}");
+    }
+}
+
+/// Not even the piece that is coming in above it.
+#[test]
+fn nothing_can_be_seen_of_a_board_before_it_rises() {
+    for size in SIZES {
+        let first_frame = |kind| {
+            let mut game = Game::seeded(GameMode::Sprint, &Settings::default(), 0);
+            game.current = Piece::new(kind);
+            let mut style = Fancy {
+                act: Some(Phase::new(Act::Main, Duration::ZERO)),
+                ..Fancy::default()
+            };
+            let mut frame = Frame::new(size);
+            style.draw(&mut frame, &playing(&game), REST);
+            frame.rows().flatten().copied().collect::<Vec<_>>()
+        };
+        let other = first_frame(0);
+        for kind in 1..KIND_COUNT {
+            assert!(first_frame(kind) == other, "{kind} in {size:?}");
+        }
+    }
+}
+
+/// There are words in front of it on the pages that can be opened then.
+#[test]
+fn the_sun_is_eclipsed_as_long_as_a_game_is_paused() {
+    let game = quiet_game(GameMode::Marathon);
+    let menu = Panel::new("").item((), "Resume");
+    let mut style = Fancy::default();
+    for (screen, is_eclipsed) in [
+        (playing(&game), false),
+        (Screen::Solo(&game, SoloState::Paused(menu.at(()))), true),
+        (Screen::Settings(game.mode, game.level, menu.at(())), true),
+        (Screen::Controls(menu.at(()), ""), true),
+        (playing(&game), false),
+    ] {
+        style.draw(&mut Frame::new((100, 34)), &screen, REST);
+        let backdrop = style.backdrop.as_ref().unwrap();
+        assert_eq!(backdrop.landscape.current.is_eclipsed, is_eclipsed);
     }
 }
 
@@ -508,15 +624,13 @@ fn edges(style: &mut Fancy, mode: GameMode, now: Duration) -> [Vec<Color>; 2] {
 #[test]
 fn a_match_against_a_bot_pauses_where_it_takes_place() {
     let game = quiet_game(GameMode::Challenge);
-    let duel = Duel {
-        game: &game,
-        opponent: None,
-        wins: None,
-    };
+    let mut opponent = game.snapshot();
+    opponent.lines = 7;
+    let duel = duel(&game, &opponent);
     let menu = Panel::new("PAUSED").item((), "Resume");
     let pause = Screen::Solo(&game, SoloState::Paused(menu.at(())));
     for (width, height) in SIZES {
-        let place = |screen| landscape(screen, (width as i32, height as i32), None);
+        let place = |screen| landscape(screen, (width as i32, 2 * height as i32), None);
         assert!(place(&pause) == place(&in_play(&duel, false, "")));
     }
 }
@@ -554,4 +668,35 @@ fn nothing_flickers_while_a_key_is_being_held() {
         (1..=6).contains(&changes[0]) && changes[1] <= 12,
         "{changes:?}"
     );
+}
+
+/// Not in the one that a key has brought just before, even if the wave of that is still on its way.
+#[test]
+fn a_game_starts_in_its_own_place() {
+    let mut style = Fancy::default();
+    let start = Duration::from_secs(5);
+    let turns = [GameMode::Marathon, GameMode::Sprint, GameMode::Ultra];
+    for (i, mode) in (0..).zip(turns) {
+        edges(&mut style, mode, start + i * Duration::from_millis(120));
+    }
+    let game = quiet_game(GameMode::Ultra);
+    let now = start + Duration::from_millis(360);
+    style.draw(&mut Frame::new((100, 34)), &playing(&game), now);
+    let backdrop = style.backdrop.unwrap();
+    assert_eq!(backdrop.landscape.current.place, GameMode::Ultra);
+}
+
+/// They rest while the player is in another window, and then they go on from there.
+#[test]
+fn clouds_and_waves_do_not_jump() {
+    let mut style = Fancy::default();
+    let mut sky = |is_alone, now| {
+        style.is_alone = is_alone;
+        edges(&mut style, GameMode::Marathon, Duration::from_secs(now))
+    };
+    sky(false, 0);
+    let before = sky(false, 60);
+    sky(true, 60);
+    assert!(sky(false, 90) == before);
+    assert!(sky(false, 150) != before);
 }

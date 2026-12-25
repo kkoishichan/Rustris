@@ -32,7 +32,7 @@ const TONES: f32 = 5.0;
 /// A star right behind the hole would look like a ring around it that is so many times as large.
 const LENS: f32 = 2.0;
 /// How large the hole is when it is far away and when it is near, as a part of the height of a window.
-const SIZES: [f32; 2] = [0.2, 0.39];
+const SIZES: [f32; 2] = [0.1, 0.195];
 /// How hot its gas is then. If it were any hotter, nothing that is called out could be read in front of
 /// it.
 const HEAT: [f32; 2] = [0.5, 0.71];
@@ -53,9 +53,9 @@ pub fn heat(level: u32) -> f32 {
     at_level(level, HEAT)
 }
 
-/// In a window with these columns and rows. There has to be room for it beside a board.
-pub fn radius(level: u32, (width, rows): (i32, i32)) -> i32 {
-    let room = (rows as f32).min(0.31 * width as f32);
+/// In a window of this size. There has to be room for it beside a board.
+pub fn radius(level: u32, (width, height): (i32, i32)) -> i32 {
+    let room = (height as f32).min(0.62 * width as f32);
     (at_level(level, SIZES) * room).round() as i32
 }
 

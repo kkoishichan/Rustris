@@ -9,7 +9,7 @@ use super::color::Rgb;
 use super::look::{ACCENT, ALERT, EMBERS, Look, PAPER, STONE, piece_color};
 use super::motion::Clock;
 use super::picture::{Glass, Picture};
-use super::scenery::{Sun, horizon};
+use super::scenery::{Place, Sun, horizon};
 use crate::render::board::blocks_of;
 use crate::render::letters::{Font, quarters};
 use crate::render::surface::{Board, Ink, Surface};
@@ -36,8 +36,12 @@ pub struct Brush<'a> {
     pub depth: i32,
     /// Whether there is water in front of them.
     pub has_water: bool,
+    /// Whether there is something to read about the keys below them.
+    pub has_keys: bool,
     /// The columns and rows of all letters.
     pub words: Vec<(i32, i32)>,
+    /// Where pieces come and go.
+    pub places: Vec<Place>,
 }
 
 impl Brush<'_> {
@@ -95,6 +99,12 @@ impl Surface for Brush<'_> {
         self.picture.shade(corner, size, color, part);
     }
 
+    /// Pixels are half as high as a row, so it does not have to touch the lines above and below it.
+    fn mark(&mut self, (x, y): (i32, i32), (width, pitch): (i32, i32), font: Font, ink: Ink) {
+        let margin = ((pitch - font.height()) / 2).min(font.margin());
+        self.pane((x, y - margin), (width, font.height() + 2 * margin), ink);
+    }
+
     fn meter(&mut self, (x, y): (i32, i32), width: i32, part: f32, font: Font) {
         let done = (part * width as f32).round() as i32;
         if font == Font::Plain {
@@ -129,6 +139,10 @@ impl Surface for Brush<'_> {
                 self.picture.paint(corner, (block, 1), light);
             }
         }
+    }
+
+    fn reserve(&mut self, corner: (i32, i32), size: (i32, i32)) {
+        self.places.push((corner, size));
     }
 
     /// The sun counts down.

@@ -5,7 +5,7 @@ use crossterm::event::KeyCode;
 
 use super::console::Console;
 use super::opponent::Opponent;
-use super::session::{Session, is_menu_key, key_hints};
+use super::session::{Session, is_menu_key, key_hints, show_match};
 use super::{help, settings};
 use crate::audio::Sfx;
 use crate::game::{BoardSnapshot, Game, GameMode, LAST_SECONDS, Phase};
@@ -36,8 +36,8 @@ pub fn run(console: &mut Console, mode: GameMode, records: &mut Records) -> io::
         let end = play(console, &mut session, opponent.as_mut());
         console.audio.stop_bgm();
         let game = &session.game;
-        // That is also what quitting the program amounts to.
         let is_finished = matches!(end, Ok(End::Finished)) || game.cleared();
+        // Whoever quits the program has had enough as well.
         let counts = is_finished || can_end_any_time(mode);
         let placement = if counts { records.submit(game) } else { None };
         let again = match end? {
@@ -105,7 +105,18 @@ fn play(
             opponent.as_ref().and_then(|other| other.idle_time(session)),
         ];
         let timeout = others.into_iter().flatten().fold(idle, Duration::min);
-        last_view = show(console, session, opponent.as_deref(), &keys, last_view)?;
+        let (game, is_waiting) = (&session.game, session.is_waiting());
+        if let Some(opponent) = &opponent {
+            let board = opponent.board();
+            let duel = duel(game, &board);
+            show_match(console, &duel, is_waiting, &keys, &mut last_view)?;
+        } else {
+            let state = SoloState::Playing {
+                is_waiting,
+                keys: &keys,
+            };
+            console.show(&Screen::Solo(game, state))?;
+        }
         let key = console.terminal.poll_key(timeout)?;
         let wants_menu = key.is_some_and(|key| is_menu_key(key.code) && !key.repeated);
         // Nobody can steer a piece from another window or without seeing it. Once the goal has been
@@ -132,34 +143,6 @@ fn play(
             }
         }
     }
-}
-
-/// Everything that can change in a match from one moment to the next: whether it waits for the player,
-/// and both boards.
-type View = (bool, [BoardSnapshot; 2]);
-
-/// Shows a game that is being played. Somebody has to look after a bot so often that it does not get
-/// painted again if there is nothing new since the last time. Returns what is new for the next time.
-fn show(
-    console: &mut Console,
-    session: &Session,
-    opponent: Option<&Opponent>,
-    keys: &str,
-    last: Option<View>,
-) -> io::Result<Option<View>> {
-    let (game, is_waiting) = (&session.game, session.is_waiting());
-    let view = opponent.map(|opponent| (is_waiting, [game.snapshot(), opponent.board()]));
-    let duel = view.as_ref().map(|(_, [_, board])| duel(game, board));
-    let screen = match &duel {
-        Some(duel) => Screen::Duel(duel, DuelState::Playing { is_waiting, keys }),
-        None => Screen::Solo(game, SoloState::Playing { is_waiting, keys }),
-    };
-    if view.is_some() && view == last {
-        console.refresh(&screen)?;
-    } else {
-        console.show(&screen)?;
-    }
-    Ok(view)
 }
 
 /// Both sides of a match against a bot. There is only this one, so its points count.
@@ -348,9 +331,10 @@ fn show_result(console: &mut Console, outcome: &Outcome) -> io::Result<bool> {
     console.settle();
     loop {
         let ending = outcome.ending();
+        // There is always a bot that is left in the end, but it has not always won.
+        let won = (ending == Ending::Lost).then_some(false);
         let screen = |menu| match &duel {
-            // There is always a bot that is left in the end.
-            Some(duel) => Screen::Duel(duel, DuelState::Over { won: false, menu }),
+            Some(duel) => Screen::Duel(duel, DuelState::Over { won, menu }),
             None => Screen::Solo(outcome.game, SoloState::Over { ending, menu }),
         };
         let again = match console.ask_on(screen, &page, &mut cursor)? {

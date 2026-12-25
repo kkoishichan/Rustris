@@ -12,7 +12,6 @@ pub struct BoardSnapshot {
     /// Cells of the falling piece as (row, column) in the visible field.
     pub current_cells: Vec<(i32, i32)>,
     pub current_kind: usize,
-    pub score: u32,
     pub lines: u32,
     pub pending_garbage: u32,
     pub queue: Queue,
@@ -65,7 +64,6 @@ impl Game {
             board: self.board.visible_rows().concat(),
             current_cells,
             current_kind: self.current.kind,
-            score: self.score,
             lines: self.lines,
             pending_garbage: self.pending_garbage(),
             queue: self.queue(),

@@ -1339,6 +1339,12 @@ fn a_victory_takes_all_garbage_away() {
         .map(|col| run.game.board[FLOOR][col])
         .collect();
     assert_eq!(stack, [0, 0, 0, 0, 2, 2, 0, 0, 0, 0]);
+    // What the next one sends stays.
+    run.game.receive_attack(attack(2));
+    run.drop();
+    run.wait(2 * 40 + ENTRY_MS);
+    assert_eq!(run.game.phase, Phase::Falling);
+    assert_eq!(run.garbage_rows(), 2);
 }
 
 /// Neither the piece in play nor full rows that are about to go may end up somewhere else.

@@ -74,7 +74,6 @@ fn a_match_looks_like_this() {
         board: [vec![0; 190], vec![8, 8, 0, 8, 1, 2, 3, 4, 5, 6]].concat(),
         current_cells: vec![(0, 0), (-1, 0), (1, 9)],
         current_kind: 0,
-        score: 99_999,
         lines: 17,
         pending_garbage: 1,
         queue: Queue {
@@ -139,12 +138,12 @@ fn modes_slide_against_the_key() {
     };
     let soon = Some(Duration::from_millis(30));
     for (is_next, age, row) in [
-        (true, 0, "          hon                     "),
-        (true, 30, "                  Sprin           "),
-        (true, 60, "               Sprint             "),
+        (true, 0, "           ◄ hon    S ►           "),
+        (true, 30, "           ◄    Sprin ►           "),
+        (true, 60, "           ◄   Sprint ►           "),
         // The one that was here before comes from the other side.
-        (false, 0, "          t           U           "),
-        (false, 30, "          Sprint                  "),
+        (false, 0, "           ◄ nt   Ult ►           "),
+        (false, 30, "           ◄ print    ►           "),
     ] {
         let frame = draw(Some((is_next, Duration::from_millis(age))));
         assert_eq!(frame, (row.into(), soon), "{is_next} {age}");

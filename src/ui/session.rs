@@ -1,10 +1,12 @@
+use std::io;
 use std::time::{Duration, Instant};
 
 use crossterm::event::KeyCode;
 
 use super::console::Console;
 use crate::audio::Sfx;
-use crate::game::{Action, Event, Game, Lock, Settings, Spin};
+use crate::game::{Action, BoardSnapshot, Event, Game, Lock, Settings, Spin};
+use crate::render::{Duel, DuelState, Screen};
 use crate::terminal::{Key, MAX_REPEAT_INTERVAL, MAX_REPEAT_INTERVAL_WITH_RELEASES};
 
 /// How long the game waits for the player before it starts, and after a pause, during which the board
@@ -21,6 +23,28 @@ pub fn key_hints(settings: &Settings, esc: &str) -> String {
         ""
     };
     format!("← → ↓ Move  ↑ Turn  Space Drop  {hold}Esc {esc}")
+}
+
+/// Everything that can change in a match from one moment to the next: whether it waits for the player,
+/// and both boards.
+type View = (bool, BoardSnapshot, Option<BoardSnapshot>);
+
+/// Shows a match that is being played. Somebody has to look after it so often that it does not get
+/// painted again if there is nothing new since the last time, which `last` remembers.
+pub fn show_match(
+    console: &mut Console,
+    duel: &Duel,
+    is_waiting: bool,
+    keys: &str,
+    last: &mut Option<View>,
+) -> io::Result<()> {
+    let view = Some((is_waiting, duel.game.snapshot(), duel.opponent.cloned()));
+    let screen = Screen::Duel(duel, DuelState::Playing { is_waiting, keys });
+    if *last == view {
+        return console.refresh(&screen);
+    }
+    *last = view;
+    console.show(&screen)
 }
 
 /// Opens and closes the menu during a game.

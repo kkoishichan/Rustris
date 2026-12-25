@@ -32,6 +32,11 @@ impl GameMode {
         matches!(self, Self::Sprint | Self::Ultra)
     }
 
+    /// Whether it gets faster with the lines that the player clears.
+    pub fn gets_faster(self) -> bool {
+        matches!(self, Self::Marathon | Self::Endless)
+    }
+
     /// Whether there is an opponent, who sends garbage and receives it.
     pub fn is_match(self) -> bool {
         matches!(self, Self::Challenge | Self::Versus)

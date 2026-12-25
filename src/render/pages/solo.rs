@@ -77,11 +77,11 @@ impl Room {
         let large = (Font::Large, top.max(Font::Large.height()));
         let tops = [large, (font, top)];
         let tops = &tops[usize::from(block < 4)..];
-        let (number, y) = place_above(size.1, block, tops, font, 4)?;
+        let (number, y) = place_above(size.1, block, tops, font)?;
         let room = Self::around(size, block, (number, y), others, font);
         let least = match others {
             Others::Stacked => font.width("312480"),
-            _ => font.width("Lines 149/150"),
+            _ => font.width("Lines") + space(font) + font.width("149/150"),
         };
         // With some air at the edge of the window.
         (room.sides[0] > least).then_some(room)
@@ -91,7 +91,7 @@ impl Room {
     fn plain(size: (i32, i32)) -> Self {
         let (block, font) = (2, Font::Plain);
         let fonts = [(Font::Small, Font::Small.height()), (font, font.height())];
-        let place = |tops| place_above(size.1, block, tops, font, 4);
+        let place = |tops| place_above(size.1, block, tops, font);
         let place = |tops| place(tops).unwrap_or(((0, font), 2));
         let room = Self::around(size, block, place(&fonts), Others::Low, font);
         if room.sides[0] < 16 {
@@ -227,13 +227,12 @@ pub fn piece_block(block: i32) -> i32 {
 /// Finds the place for a board in a window of this height, and the one for a number above it. What that
 /// can be written in comes with how high everything is that is above the board, the best one first. If
 /// possible, there is a free row of blocks below it, where pieces come in, and the keys below the board
-/// can be written in the font `keys`. A certain part of what is free is above all that.
+/// can be written in the font `keys`. A quarter of what is free is above all that.
 pub fn place_above(
     height: i32,
     block: i32,
     tops: &[(Font, i32)],
     keys: Font,
-    part: i32,
 ) -> Option<((i32, Font), i32)> {
     // Below the board are its floor and the keys.
     let board = block * VISIBLE_HEIGHT as i32;
@@ -249,11 +248,14 @@ pub fn place_above(
         let needed = top + gap;
         // Letters of our own do not touch the edge of the window.
         let least = i32::from(font != Font::Plain);
-        let above = ((free - needed) / part).max(least);
+        let above = ((free - needed) / 4).max(least);
         // Boards begin with a whole row.
         let above = above + (above + needed) % 2;
+        let y = above + needed;
+        // The number should not touch the pieces that come in.
+        let above = above - i32::from(gap == block && above > least);
         let number = (above + top - font.height(), font);
-        (above + needed <= free).then_some((number, above + needed))
+        (y <= free).then_some((number, y))
     };
     // A smaller number is better than smaller keys.
     let has_keys = |&(_, y): &(_, i32)| y + board + 3 <= last_line(keys, height);
@@ -289,6 +291,11 @@ pub fn draw(u: &mut dyn Surface, game: &Game, state: &SoloState, keys: &str) {
             None => menu::draw(u, *menu, [Some(summary(game)), None]),
         },
     }
+}
+
+/// Whether a menu about the end of a game stands beside the board. Otherwise, it has a page for itself.
+pub fn is_beside_board(size: (i32, i32), menu: Menu) -> bool {
+    Verdict::new(&Room::new(size), menu).is_some()
 }
 
 /// New points are counted one by one, unless the clock stands still. Then that would never end.
@@ -406,7 +413,9 @@ impl Shelf {
         u.write_beside((2 * x, y), self.align, name, self.font, Ink::Muted);
         y += self.head();
         let block = piece_block(self.block);
+        let size = (4 * block, 2 * block);
         for &kind in kinds {
+            u.reserve((self.align.start(x, size.0), y), size);
             let width = block * blocks_of(kind).map_or(0, |blocks| columns_of(&blocks)) as i32;
             // All gaps should look alike, so what has only one row is between the two rows of the
             // others.
@@ -475,6 +484,11 @@ fn draw_queues(u: &mut dyn Surface, room: &Room, game: &Game) {
         };
         hold.draw_hold(u, &queue);
     }
+}
+
+/// From a name to the value behind it.
+fn space(font: Font) -> i32 {
+    if font == Font::Plain { 1 } else { 3 }
 }
 
 /// How well it goes.
@@ -593,7 +607,7 @@ fn draw_numbers(u: &mut dyn Surface, room: &Room, numbers: &Numbers) {
             continue;
         }
         // The name is directly before the value.
-        let named = font.width(name) + if font == Font::Plain { 1 } else { 3 };
+        let named = font.width(name) + space(font);
         let free = match align {
             Align::Right => x,
             _ => room.size.0 - x,
@@ -758,8 +772,19 @@ struct Verdict<'a> {
 impl<'a> Verdict<'a> {
     /// Returns `None` if there is not enough room.
     fn new(room: &Room, menu: Menu<'a>) -> Option<Self> {
-        // With some air at the edge of the window.
-        let free = room.size.0 - room.sides[1] - 1;
+        // Some air is left at the edge of the window, and better a bit more of it, even if the title
+        // needs two lines for that.
+        let air: &[i32] = match room.font {
+            Font::Plain => &[1],
+            _ => &[3, 1],
+        };
+        let mut ways = air.iter();
+        ways.find_map(|air| Self::before(room.size.0 - air, room, menu))
+    }
+
+    /// The same, but nothing gets as far as this column.
+    fn before(end: i32, room: &Room, menu: Menu<'a>) -> Option<Self> {
+        let free = end - room.sides[1];
         let is_large = room.block > 3 && free - 6 >= Font::Large.width("RECORD!");
         // It is a bit further away from the board than anything else, if there is enough room for that.
         let (fonts, distance) = match room.font {
@@ -767,7 +792,6 @@ impl<'a> Verdict<'a> {
             _ if is_large => (&Font::ALL[..2], (free - 50).clamp(2, 9)),
             _ => (&Font::ALL[1..2], (free - 50).clamp(2, 9)),
         };
-        let place = (room.sides[1] + distance, room.y);
         let below: &[i32] = match room.font {
             Font::Plain => &[0],
             _ => &[6, 2, 0],
@@ -782,12 +806,12 @@ impl<'a> Verdict<'a> {
         });
         let ways = ways.map(|((title_font, title), below, grid)| {
             let width = title.iter().map(|line| title_font.width(line)).max();
-            let width = width
-                .unwrap_or(0)
-                .max(40)
-                .min(free - distance - grid.padding);
+            let width = width.unwrap_or(0);
+            // A wide title comes closer to the board.
+            let distance = (free - width).clamp(2, distance);
+            let width = width.max(40).min(free - distance - grid.padding);
             Self {
-                place,
+                place: (room.sides[1] + distance, room.y),
                 title,
                 title_font,
                 below,
@@ -795,16 +819,17 @@ impl<'a> Verdict<'a> {
                 lines: Column::beside(menu, grid, width),
             }
         });
-        let mut ways = ways.filter(|way| way.fits(free - distance, room.floor()));
+        let mut ways = ways.filter(|way| way.fits((end, room.floor())));
         ways.next()
     }
 
-    /// Whether so many columns are enough, and the rows of pixels above this one.
-    fn fits(&self, width: i32, end: i32) -> bool {
+    /// Whether everything is on the left of this column, and above this row of pixels.
+    fn fits(&self, (right, below): (i32, i32)) -> bool {
+        let (x, y) = self.place;
         let mut titles = self.title.iter();
-        titles.all(|line| self.title_font.width(line) <= width)
+        titles.all(|line| x + self.title_font.width(line) <= right)
             && self.lines.widths()[0] <= self.lines.width
-            && self.place.1 + self.title_height() + self.lines.height() <= end
+            && y + self.title_height() + self.lines.height() <= below
     }
 
     /// With what is free below it.

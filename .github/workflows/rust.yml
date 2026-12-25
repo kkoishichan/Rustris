@@ -16,6 +16,8 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    # Without this, a test that never ends would keep the machine busy for six hours.
+    timeout-minutes: 20
     strategy:
       # A failure on one system says nothing about the others.
       fail-fast: false

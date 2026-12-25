@@ -176,7 +176,7 @@ impl<T: Copy + PartialEq> Panel<T> {
 
     /// The usual explanation for a menu, followed by what is special about it. This comes last.
     pub fn menu_keys(self, keys: &str) -> Self {
-        self.keys(&format!("↑ ↓ Select   Enter Confirm   {keys}"))
+        self.keys(&format!("↑ ↓ Select   Enter OK   {keys}"))
     }
 
     fn line(mut self, line: Line) -> Self {

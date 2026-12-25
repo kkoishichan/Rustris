@@ -1,8 +1,10 @@
 use super::field::Field;
 use super::garbage::{GarbageAttack, GarbageQueue, calculate_attack};
 use super::movement::LastMove;
-use super::{Event, Game, GameMode, Lock, Phase};
+use super::{Event, Game, Lock, Phase};
 
+/// How many lines it takes to reach the next level.
+pub(super) const LINES_PER_LEVEL: u32 = 10;
 /// What it is worth to beat an opponent, for every level that the opponent had.
 const VICTORY_POINTS: u32 = 10_000;
 
@@ -186,11 +188,11 @@ impl Game {
 
     /// Returns whether the level went up.
     fn update_level(&mut self) -> bool {
-        if !matches!(self.mode, GameMode::Marathon | GameMode::Endless) {
+        if !self.mode.gets_faster() {
             return false;
         }
         let start = self.settings.level;
-        let mut level = start + self.lines / 10;
+        let mut level = start + self.lines / LINES_PER_LEVEL;
         if let Some(cap) = self.settings.level_cap {
             level = level.min(cap.max(start));
         }

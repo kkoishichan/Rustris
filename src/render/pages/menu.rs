@@ -294,6 +294,8 @@ pub struct Column<'a> {
     axis: [i32; 2],
     /// Where the lines begin that show amounts, and how long they are, if there is room for them.
     meter: Option<[i32; 2]>,
+    /// All of its texts if they are next to each other.
+    row: Option<Row>,
 }
 
 /// How many columns the widest text of some lines needs.
@@ -344,7 +346,21 @@ impl<'a> Column<'a> {
             is_form: all.iter().any(Line::is_choice),
             axis: [left + names, left + names + grid.space()],
             meter: None,
+            row: None,
         }
+    }
+
+    /// Puts all lines next to each other if they are texts and if there is enough room for that.
+    fn in_a_row(mut self) -> Self {
+        let lines = &self.menu.content.lines[self.lines.clone()];
+        let texts = lines.iter().map(|line| match line {
+            Line::Text(text, tone) => Some((text.clone(), Ink::from(*tone))),
+            _ => None,
+        });
+        let row: Option<Row> = texts.collect();
+        let font = self.grid.font;
+        self.row = row.filter(|row| width_of(row, font, gap(font)) <= self.text_width());
+        self
     }
 
     /// All lines of a menu, which begin at the left edge.
@@ -449,11 +465,21 @@ impl<'a> Column<'a> {
 
     pub fn height(&self) -> i32 {
         let whole: i32 = self.lines.clone().map(|line| self.height_of(line)).sum();
+        let texts = self
+            .row
+            .iter()
+            .flatten()
+            .filter(|(text, _)| !text.is_empty());
+        let whole = whole - self.grid.pitch * (texts.count() as i32 - 1).max(0);
         (whole - self.grid.pitch + self.grid.font.height()).max(0)
     }
 
     pub fn draw(&self, u: &mut dyn Surface, (x, y): (i32, i32)) {
         let lines = &self.menu.content.lines;
+        if let Some(row) = &self.row {
+            write_row(u, y, row, self.grid.font, [gap(self.grid.font), i32::MIN]);
+            return;
+        }
         let mut end = y;
         let places = self.lines.clone().map(|i| {
             let y = end;
@@ -468,12 +494,8 @@ impl<'a> Column<'a> {
                 _ => Ink::Accent,
             };
             let padding = self.grid.padding;
-            u.mark(
-                (x - padding, y),
-                self.width + 2 * padding,
-                self.grid.font,
-                ink,
-            );
+            let size = (self.width + 2 * padding, self.grid.pitch);
+            u.mark((x - padding, y), size, self.grid.font, ink);
         }
         let mut label = "";
         for (i, y) in places {
@@ -616,20 +638,20 @@ pub struct Plan<'a> {
     /// From one column to the next.
     gap: i32,
     /// Whether the place has enough columns for all of that.
-    is_narrow: bool,
+    fits_across: bool,
 }
 
 impl<'a> Plan<'a> {
-    /// The best way to put some lines of a menu into one of several places, each of which is for a
-    /// certain font. All places for the same font are equally wide. Also returns which one it is. In
-    /// low places, two columns are better than one.
+    /// The best way to put the lines of a menu before `end` into one of several places, each of which
+    /// is for a certain font. All places for the same font are equally wide. Also returns which one it
+    /// is. In low places, two columns are better than one.
     pub fn find(
         menu: Menu<'a>,
-        body: &Range<usize>,
+        end: usize,
         places: &[(Font, Place)],
         is_low: bool,
     ) -> Option<(usize, Self)> {
-        let lines = menu.content.lines[body.clone()].iter();
+        let lines = menu.content.lines[..end].iter();
         let is_long = lines.filter(|line| !line.is_blank()).count() >= LONG;
         let ways = [Font::Small, Font::Plain].into_iter().flat_map(|font| {
             let places = (0..).zip(places);
@@ -638,14 +660,14 @@ impl<'a> Plan<'a> {
             splits.flat_map(move |split| {
                 let first = places.clone().take(1);
                 let plans = first.flat_map(move |(_, (_, place))| {
-                    Grid::all(font).map(move |grid| Self::new(menu, body, place, grid, *split))
+                    Grid::all(font).map(move |grid| Self::new(menu, end, place, grid, *split))
                 });
                 let plans: Vec<Self> = plans.collect();
                 // Whatever is too wide for one place is too wide for all of them, but there has to be a
                 // last resort.
                 let last = plans.len().saturating_sub(1);
                 let plans = (0..).zip(plans);
-                let plans = plans.filter(|(i, plan)| plan.is_narrow || *i == last);
+                let plans = plans.filter(|(i, plan)| plan.fits_across || *i == last);
                 let plans: Vec<Self> = plans.map(|(_, plan)| plan).collect();
                 places.clone().flat_map(move |(i, (_, place))| {
                     let ways = plans.clone().into_iter();
@@ -654,7 +676,7 @@ impl<'a> Plan<'a> {
                 })
             })
         });
-        first_or_last(ways, |(_, plan)| plan.is_narrow && plan.is_low())
+        first_or_last(ways, |(_, plan)| plan.fits_across && plan.fits_down())
     }
 
     /// The same in another place that is as wide, with all distances that there can be between its
@@ -676,19 +698,21 @@ impl<'a> Plan<'a> {
         })
     }
 
-    fn new(menu: Menu<'a>, body: &Range<usize>, place: &Place, grid: Grid, split: Split) -> Self {
+    fn new(menu: Menu<'a>, end: usize, place: &Place, grid: Grid, split: Split) -> Self {
         let lines = &menu.content.lines;
         let width = place.x.end - place.x.start;
         let gap = grid.distance(width);
         // What comes before the first thing to select is about all columns.
-        let is_text = |i: &usize| lines[*i].is_text();
-        let start = body.start + body.clone().take_while(is_text).count();
-        let ranges = split.columns(lines, start..body.end);
+        let start = lines[..end]
+            .iter()
+            .take_while(|line| line.is_text())
+            .count();
+        let ranges = split.columns(lines, start..end);
         let count = ranges.len() as i32;
         let room = width - 2 * grid.margin(menu) - (count - 1) * gap;
 
         // If there is room for lines that show amounts, all columns are equally wide.
-        let [names, values] = choices_of(&lines[body.clone()], grid);
+        let [names, values] = choices_of(&lines[..end], grid);
         let least = if grid.font == Font::Plain { 5 } else { 12 };
         let fixed = names + values + 2 * grid.space();
         let is_form = lines.iter().any(Line::is_choice);
@@ -718,18 +742,29 @@ impl<'a> Plan<'a> {
             column(range, width)
         });
         let columns: Vec<Column> = columns.collect();
+        // A value should be closer to its own name than to the one beside it.
+        let is_tight = is_form && meter.is_none() && grid.font != Font::Plain;
+        let gap = if is_tight {
+            gap + (spare / count).clamp(0, 7)
+        } else {
+            gap
+        };
         let steps = columns.iter().map(|column| column.width + gap);
         let whole = steps.sum::<i32>() - gap;
-        let mut head = Column::new(menu, body.start..start, grid, whole);
+        let mut head = Column::new(menu, 0..start, grid, whole);
         head.is_form = false;
+        // Where there are several columns, texts are next to each other as well.
+        if count > 1 {
+            head = head.in_a_row();
+        }
         let mut least = columns.iter().zip(widths);
-        let is_narrow = least.all(|(column, [least, _])| column.width >= least);
+        let is_whole = least.all(|(column, [least, _])| column.width >= least);
         Self {
             place: place.clone(),
             head,
             columns,
             gap,
-            is_narrow: is_narrow && whole + 2 * grid.margin(menu) <= width,
+            fits_across: is_whole && whole + 2 * grid.margin(menu) <= width,
         }
     }
 
@@ -746,7 +781,7 @@ impl<'a> Plan<'a> {
     }
 
     /// Whether the place has enough rows for it.
-    fn is_low(&self) -> bool {
+    fn fits_down(&self) -> bool {
         self.place.has_room_for(self.heights().iter().sum())
     }
 
@@ -759,12 +794,14 @@ impl<'a> Plan<'a> {
 
     pub fn draw(&self, u: &mut dyn Surface) {
         let ([head, _], y) = (self.heights(), self.rows().start);
-        let mut x = (self.place.x.start + self.place.x.end - self.head.width) / 2;
-        self.head.draw(u, (x, y));
+        let left = (self.place.x.start + self.place.x.end - self.head.width) / 2;
+        let mut x = left;
         for column in &self.columns {
             column.draw(u, (x, y + head));
             x += column.width + self.gap;
         }
+        // The pane of the first line would cover the ends of its commas.
+        self.head.draw(u, (left, y));
     }
 }
 
@@ -779,7 +816,7 @@ pub fn draw(u: &mut dyn Surface, menu: Menu, [about, note]: [Option<Note>; 2]) {
     let sheets = Sheet::all(u.size(), [&about, &note]);
     let places = sheets.iter().map(|sheet| (sheet.font, sheet.place.clone()));
     let places: Vec<_> = places.collect();
-    if let Some((i, plan)) = Plan::find(menu, &(0..end), &places, false) {
+    if let Some((i, plan)) = Plan::find(menu, end, &places, false) {
         sheets[i].draw(u, menu);
         plan.draw(u);
     }

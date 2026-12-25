@@ -388,11 +388,15 @@ fn it_gets_by_with_little_to_see() {
 fn wins(skills: [Skill; 2], seed: u64) -> bool {
     let mut rng = StdRng::seed_from_u64(seed);
     let mut bots = skills.map(|skill| Bot::with_skill(skill, &Settings::default(), rng.r#gen()));
-    for frame in 1.. {
+    for frame in 1..100_000 {
         for side in 0..2 {
             let events = bots[side].advance(ms(16 * frame));
-            if lock_among(&events).is_some_and(|lock| lock.attack.is_some()) {
-                bots[1 - side].receive_attack(random_attack(&mut rng));
+            if let Some(attack) = lock_among(&events).and_then(|lock| lock.attack.as_ref()) {
+                bots[1 - side].receive_attack(GarbageAttack {
+                    // Games take it from an rng that has no seed.
+                    hole_column: rng.gen_range(0..BOARD_WIDTH),
+                    ..*attack
+                });
             }
             if bots[side].game.phase == Phase::Over {
                 return side == 1;
@@ -408,6 +412,22 @@ fn a_strong_bot_beats_a_weak_one() {
         assert!(wins([hasty(7), hasty(2)], seed));
         assert!(!wins([hasty(1), hasty(5)], seed));
     }
+}
+
+/// Fast fingers are not everything. Both bots play each match from either side, so if they were equally
+/// good, each of them would win half of them.
+#[test]
+fn it_is_worth_it_to_think_ahead() {
+    let clever = Skill::of(12);
+    let dull = Skill {
+        width: 1.0,
+        depth: 1.0,
+        ..clever
+    };
+    let on_the_left = (0..4).filter(|&seed| wins([clever, dull], seed));
+    let on_the_right = (0..4).filter(|&seed| !wins([dull, clever], seed));
+    let victories = on_the_left.count() + on_the_right.count();
+    assert!(victories > 5, "{victories} of 8");
 }
 
 /// Gravity does not wait for anybody.

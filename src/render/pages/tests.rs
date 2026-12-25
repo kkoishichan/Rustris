@@ -485,7 +485,7 @@ fn titles_are_in_the_middle() {
 /// Those who do not know the game yet have to find out what to do.
 #[test]
 fn keys_stay_in_the_window() {
-    let keys = "↑ ↓ Select   Enter Confirm   R Retry   Esc Menu";
+    let keys = "↑ ↓ Select   Enter OK   R Retry   Esc Menu";
     for width in 34..=260 {
         for (floor, lines) in [(80, 2), (106, 1), (115, 1)] {
             let mut sketch = Sketch::new((width, 60));
@@ -698,6 +698,60 @@ fn a_pause_hides_all_pieces() {
     }
 }
 
+/// A tiny number behind a name in letters of our own would look like a mistake.
+#[test]
+fn names_and_values_are_written_alike() {
+    for (mode, name, values) in [
+        (GameMode::Marathon, "Lines", ["149/150", "149"]),
+        (GameMode::Ultra, "Score", ["112,360", "112360"]),
+    ] {
+        let mut game = quiet_game(mode);
+        (game.lines, game.score) = (149, 112_360);
+        for width in 80..=260 {
+            for height in [24, 34, 40, 47, 51, 63] {
+                let sketch = Sketch::of(&playing(&game), (width, height));
+                let font_of = |wanted: &str| {
+                    let mut things = sketch.things.iter().map(|(thing, _)| thing);
+                    things.find_map(|thing| match thing {
+                        Thing::Text(text, font, _) if text == wanted => Some(*font),
+                        _ => None,
+                    })
+                };
+                let font = values.into_iter().find_map(font_of);
+                assert!(
+                    font.is_some() && font == font_of(name),
+                    "{name} in {width}x{height}"
+                );
+            }
+        }
+    }
+}
+
+/// The ends of commas are below their line, where the pane of the next one can begin.
+#[test]
+fn no_pane_is_in_front_of_a_comma() {
+    let menu = Panel::toned("GAME OVER", Tone::Alert)
+        .text("10th place")
+        .muted("Best 1,312,480")
+        .blank()
+        .item(true, "Retry")
+        .item(false, "Menu")
+        .menu_keys("R Retry   Esc Menu");
+    for mode in [GameMode::Marathon, GameMode::Challenge] {
+        let game = quiet_game(mode);
+        let opponent = game.snapshot();
+        let duel = duel(&game, &opponent);
+        let screen = after_play(&duel, Ending::Lost, menu.at(true));
+        for size in [(125, 31), (125, 63), (251, 63)] {
+            let sketch = Sketch::of(&screen, size);
+            let mut things = sketch.things.iter().map(|(thing, _)| thing);
+            things.find(|thing| **thing == Thing::Pane).unwrap();
+            let is_best = |thing: &Thing| matches!(thing, Thing::Text(text, ..) if text.ends_with("1,312,480"));
+            assert!(things.any(is_best), "{mode:?} in {size:?}");
+        }
+    }
+}
+
 #[test]
 fn boards_stay_where_they_are() {
     let result = Panel::toned("YOU LOSE", Tone::Alert)
@@ -720,7 +774,7 @@ fn boards_stay_where_they_are() {
     };
     for size in [(80, 24), (100, 34), (160, 50), (251, 63)] {
         let expected = boards(&Screen::Duel(&duel, IN_A_MATCH), size);
-        for state in [DuelState::Menu(menu), DuelState::Over { won: false, menu }] {
+        for state in [DuelState::Menu(menu), DuelState::Over { won: None, menu }] {
             let screen = Screen::Duel(&duel, state);
             assert_eq!(boards(&screen, size), expected, "{size:?}");
             assert_eq!(Sketch::of(&screen, size).selected(), ["Menu"]);
@@ -735,7 +789,7 @@ fn boards_stay_where_they_are() {
         assert_eq!(Sketch::of(&screen, size).selected(), ["Menu"]);
     }
     // In a narrow window, a page takes the place of the board.
-    for state in [DuelState::Menu(menu), DuelState::Over { won: false, menu }] {
+    for state in [DuelState::Menu(menu), DuelState::Over { won: None, menu }] {
         let sketch = Sketch::of(&Screen::Duel(&duel, state), (40, 24));
         assert!(sketch.figures().is_empty());
         for text in ["YOU LOSE", "Again", "Menu", "0 : 0"] {
@@ -891,7 +945,7 @@ fn the_main_menu_leaves_nothing_out() {
             if cursor == 0 {
                 let marked = sketch.highlighted();
                 assert!(
-                    marked.len() == 3 && marked[0] == "Ultra",
+                    marked.len() == 3 && marked[2] == "Ultra",
                     "{marked:?} in {size:?}"
                 );
             } else {
@@ -921,7 +975,7 @@ fn everybody_can_see_who_has_won() {
     let game = quiet_game(GameMode::Versus);
     let opponent = game.snapshot();
     let duel = duel(&game, &opponent);
-    for won in [false, true] {
+    for won in [Some(false), Some(true), None] {
         let menu = Panel::new("END").item((), "Menu");
         let screen = Screen::Duel(
             &duel,
@@ -936,7 +990,8 @@ fn everybody_can_see_who_has_won() {
             Thing::Board { is_lost, .. } => Some(*is_lost),
             _ => None,
         });
-        assert_eq!(lost.collect::<Vec<_>>(), [!won, won]);
+        let expected = [won == Some(false), won == Some(true)];
+        assert_eq!(lost.collect::<Vec<_>>(), expected);
         let ink_of = |name: &str| {
             things().find_map(|thing| match thing {
                 Thing::Text(text, _, ink) if text == name => Some(*ink),
@@ -944,12 +999,35 @@ fn everybody_can_see_who_has_won() {
             })
         };
         let inks = ["You", "Opponent"].map(ink_of);
-        let expected = if won {
-            [Ink::Accent, Ink::Muted]
-        } else {
-            [Ink::Muted, Ink::Accent]
-        };
-        assert_eq!(inks, expected.map(Some));
+        let expected = [Some(true), Some(false)].map(|winner| {
+            let ink = if won == winner {
+                Ink::Accent
+            } else {
+                Ink::Muted
+            };
+            Some(ink)
+        });
+        assert_eq!(inks, expected);
+    }
+}
+
+/// Nor does the pane of the line that the cursor is on.
+#[test]
+fn no_title_touches_the_edge_of_the_window() {
+    let game = quiet_game(GameMode::Marathon);
+    let page = Panel::new("NEW RECORD!").item(0, "Retry").item(1, "Menu");
+    for width in 125..=260 {
+        for height in [31, 40, 47, 63] {
+            let (ending, menu) = (Ending::Record, page.at(0));
+            let screen = Screen::Solo(&game, SoloState::Over { ending, menu });
+            let sketch = Sketch::of(&screen, (width, height));
+            for (thing, area) in &sketch.things {
+                if matches!(thing, Thing::Pane | Thing::Text(_, Font::Large, _)) {
+                    let margin = 2 * width as i32 - area.x.end;
+                    assert!(margin >= 6, "{thing:?} in {width}x{height}: {margin}");
+                }
+            }
+        }
     }
 }
 

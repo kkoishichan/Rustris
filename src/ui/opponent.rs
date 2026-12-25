@@ -98,7 +98,9 @@ mod tests {
             attack: GarbageAttack::new(40),
         })]);
         let mut sounds = Vec::new();
+        let since = game.elapsed();
         while game.level == level {
+            assert!(game.elapsed() - since < Duration::from_secs(30));
             sounds.extend(step(game, opponent));
         }
         sounds
@@ -110,14 +112,12 @@ mod tests {
         let (mut game, mut opponent) = start();
         let mut score = 0;
         for level in 1..=3 {
-            let since = game.elapsed();
             let sounds = beat(&mut game, &mut opponent);
             assert_eq!(sounds, [Sfx::LevelUp]);
             assert_eq!(game.level, level + 1);
             score += 10_000 * level;
             assert_eq!(game.score, score);
             assert!(game.phase == Phase::Falling);
-            assert!(game.elapsed() - since < Duration::from_secs(30));
             assert_eq!(opponent.seen, game.elapsed());
             let new = opponent.board();
             assert!(new.board.iter().all(|cell| *cell == 0));
@@ -129,13 +129,9 @@ mod tests {
     fn what_a_bot_clears_reaches_the_player() {
         let (mut game, mut opponent) = start();
         opponent.bot = Bot::new(5, &game.settings, 1);
-        let sounds = loop {
-            let sounds = step(&mut game, &mut opponent);
-            if !sounds.is_empty() {
-                break sounds;
-            }
-        };
-        assert_eq!(sounds, [Sfx::GarbageReceived]);
+        let mut steps = (0..2000).map(|_| step(&mut game, &mut opponent));
+        let sounds = steps.find(|sounds| !sounds.is_empty());
+        assert_eq!(sounds, Some(vec![Sfx::GarbageReceived]));
         assert!(game.pending_garbage() > 0 && opponent.board().lines > 1);
     }
 

@@ -103,6 +103,9 @@ pub trait Surface {
     /// if it cannot be used at the moment.
     fn piece(&mut self, place: (i32, i32), block: i32, kind: usize, is_usable: bool);
 
+    /// Tells where pieces come and go, whatever they look like.
+    fn reserve(&mut self, _corner: (i32, i32), _size: (i32, i32)) {}
+
     /// Shows how many seconds are left. Around this place there is nothing else.
     fn countdown(&mut self, place: (i32, i32), count: &str) {
         self.write_count(place, count);
@@ -191,10 +194,11 @@ pub trait Surface {
         self.write_at((left, y), text, font, ink);
     }
 
-    /// Marks a line of text that begins there as the one that the cursor is on.
-    fn mark(&mut self, (x, y): (i32, i32), width: i32, font: Font, ink: Ink) {
-        let height = font.pitch() + font.margin();
-        self.pane((x, y - font.margin()), (width, height), ink);
+    /// Marks a line of text that begins there as the one that the cursor is on. It is so wide, and so
+    /// many rows of pixels above the next line.
+    fn mark(&mut self, (x, y): (i32, i32), (width, _pitch): (i32, i32), font: Font, ink: Ink) {
+        let margin = font.margin();
+        self.pane((x, y - margin), (width, font.height() + 2 * margin), ink);
     }
 
     /// Writes the word that is to be read on a board.

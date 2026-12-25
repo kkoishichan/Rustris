@@ -21,3 +21,7 @@ dirs = "6"
 
 [profile.release]
 strip = true
+
+# Tests draw thousands of pages. Without this, they take seven times as long.
+[profile.dev]
+opt-level = 1

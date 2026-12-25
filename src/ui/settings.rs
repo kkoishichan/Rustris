@@ -281,7 +281,7 @@ fn explain(page: Panel<Item>, item: Item, facts: &Facts) -> Panel<Item> {
     };
     let key = match item {
         Item::Setting(_) | Item::Style | Item::Sound(_) => "← → Change",
-        Item::Advanced | Item::Restore(_) | Item::Undo | Item::Back => "Enter Confirm",
+        Item::Advanced | Item::Restore(_) | Item::Undo | Item::Back => "Enter OK",
     };
     page.keys(&format!("↑ ↓ Select   {key}   Esc Back"))
 }
@@ -344,7 +344,7 @@ fn about(item: Item, facts: &Facts) -> [&'static str; 2] {
         Item::Sound(_) if !facts.has_device => ["No sound device", ""],
         Item::Sound(Channel::Bgm) => ["Every mode has", "its own tune"],
         Item::Sound(Channel::Sfx) => ["What pieces and", "menus sound like"],
-        Item::Advanced => ["Lock delay, turns,", "DAS, ARR and more"],
+        Item::Advanced => ["Delays, turns,", "DAS, ARR and more"],
         Item::Restore(Scope::Everything) => ["All modes, but not", "style and sound"],
         Item::Restore(Scope::Details) => ["Everything on", "this page"],
         Item::Restore(Scope::Handling) if !facts.follows_keys => ["Soft drop", ""],
@@ -402,7 +402,13 @@ mod tests {
                     let mut cursor = Item::Back;
                     loop {
                         let menu = explain(page.items(facts, restore), cursor, facts);
-                        assert_tidy(&Screen::Settings(GameMode::Marathon, 1, menu.at(cursor)));
+                        let screen = Screen::Settings(GameMode::Marathon, 1, menu.at(cursor));
+                        assert_tidy(&screen);
+                        // The narrowest window that has a line of our letters for every explanation.
+                        for (text, area) in Sketch::of(&screen, (112, 60)).texts() {
+                            let is_near_edge = area.x.start < 4 || area.x.end > 2 * 112 - 4;
+                            assert!(!is_near_edge, "{text} is too long");
+                        }
                         cursor = menu.below(cursor);
                         if cursor == Item::Back {
                             break;

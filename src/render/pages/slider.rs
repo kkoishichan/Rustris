@@ -34,7 +34,8 @@ pub fn margin(width: i32, modes: &[GameMode], font: Font) -> i32 {
     width / 2 - (widest(modes, font) / 2 + gap + small.half_columns(left)) / 2
 }
 
-/// Writes the name of the current one of several modes into the middle of the window.
+/// Writes the name of the current one of several modes into the middle of the window. The triangles are
+/// where they belong beside it, even if it is still on its way.
 pub fn draw(
     u: &mut dyn Surface,
     y: i32,
@@ -46,6 +47,11 @@ pub fn draw(
     let (middle, _) = u.size();
     let name = text::mode(slide.mode);
     let width = font.half_columns(name);
+    let start = middle - width / 2;
+    let ([left, right], small, below, gap) = triangles(font);
+    let below = y + below;
+    u.write_beside((start - gap, below), Align::Right, left, small, ink);
+    u.write_beside((start + width + gap, below), Align::Left, right, small, ink);
     let moving = slide.arrival.and_then(|(is_next, age)| {
         let step = (age.as_millis() / STEP.as_millis()) as usize;
         let part = WAY.get(step)?;
@@ -53,11 +59,7 @@ pub fn draw(
         Some((is_next, *part))
     });
     let Some((is_next, part)) = moving else {
-        u.write_at((middle - width / 2, y), name, font, ink);
-        let ([left, right], small, below, gap) = triangles(font);
-        let (y, start) = (y + below, middle - width / 2);
-        u.write_beside((start - gap, y), Align::Right, left, small, ink);
-        u.write_beside((start + width + gap, y), Align::Left, right, small, ink);
+        u.write_at((start, y), name, font, ink);
         return;
     };
     // The one that was here before leaves on the other side.
@@ -69,10 +71,10 @@ pub fn draw(
         (-1.0, current + 1)
     };
     let before = text::mode(modes[before % modes.len()]);
-    // Nothing can be seen outside of this window.
-    let widest = widest(modes, font);
-    let way = widest as f32 + 16.0;
-    let shown = (middle - widest / 2) / 2 - 2..(middle + widest / 2) / 2 + 2;
+    // There is as much between both names as between a name and both triangles.
+    let way = (width + font.half_columns(before)) as f32 / 2.0 + 2.0 * gap as f32;
+    // Nothing can be seen outside of the triangles or close to them.
+    let shown = (start - gap / 2).div_euclid(2)..(start + width + gap / 2).div_euclid(2);
     for (name, part) in [(name, side * part), (before, side * (part - 1.0))] {
         let left = middle - font.half_columns(name) / 2 + (part * way) as i32;
         if font == Font::Plain {

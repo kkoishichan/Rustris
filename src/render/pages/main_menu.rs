@@ -185,6 +185,6 @@ pub fn draw(u: &mut dyn Surface, about: &MainMenu, menu: Menu) {
     }
 
     if room.has_keys() {
-        write_keys(u, last, &menu.content.keys, 1, font, Ink::Quiet);
+        write_keys(u, &menu.content.keys, 1, font, Ink::Quiet);
     }
 }

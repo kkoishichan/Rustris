@@ -78,21 +78,13 @@ pub enum Ending {
 pub enum DuelState<'a> {
     /// How many seconds are left, once the host has told. The player may have been asked whether to
     /// leave already.
-    Countdown {
-        count: Option<u8>,
-        is_leaving: bool,
-    },
+    Countdown { count: Option<u8>, is_leaving: bool },
     /// These are the keys to press. A match against a bot may wait until the player is ready.
-    Playing {
-        is_waiting: bool,
-        keys: &'a str,
-    },
+    Playing { is_waiting: bool, keys: &'a str },
     /// The match goes on while the player looks at a menu.
     Menu(Menu<'a>),
-    Over {
-        won: bool,
-        menu: Menu<'a>,
-    },
+    /// `won` is `None` if nobody has lost, or if a new record matters more.
+    Over { won: Option<bool>, menu: Menu<'a> },
 }
 
 impl Screen<'_> {

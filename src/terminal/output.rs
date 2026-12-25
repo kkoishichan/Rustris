@@ -181,6 +181,8 @@ mod tests {
     }
 
     fn sent_with(palette: Option<&mut Palette>, old: &[&str], new: &[&str]) -> String {
+        // Like in the game, whatever the environment of the tests says about colours.
+        crossterm::style::force_color_output(true);
         let mut output = String::new();
         update(&frame(old), &frame(new), palette, &mut output);
         output

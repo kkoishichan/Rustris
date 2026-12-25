@@ -22,8 +22,10 @@ const EDGE: f32 = 0.4;
 pub const FLASH_STEPS: f32 = 7.0;
 /// How often an old stack looks different while it fades.
 pub const FADE_STEPS: f32 = 15.0;
-/// Lines of a board that can be seen in the water below it.
-const MIRRORED: i32 = 12;
+/// Lines of a board that can be seen in the water below it. The word on a board is above them.
+const MIRRORED: i32 = 8;
+/// The rows of pixels at the bottom of the window that belong to the keys.
+const KEYS: i32 = 9;
 
 impl Brush<'_> {
     pub fn draw_board(&mut self, place: (i32, i32), board: &Board) {
@@ -46,6 +48,8 @@ impl Brush<'_> {
         let block = board.block;
         let (width, height) = (block * COLUMNS, block * ROWS);
         let ink = self.look.ink;
+        // Pieces come in above it.
+        self.reserve((x, y - block), (width, block));
         // In a match, there is another board on the right.
         let glass = &mut self.glass[usize::from(2 * x > self.picture.width)];
         self.picture
@@ -211,15 +215,21 @@ impl Brush<'_> {
         let wave = wave(self.clock.drift());
         let floor = y + block * ROWS;
         let top = floor + 1;
-        let bottom = (2 * self.picture.height).min(top + MIRRORED * block);
-        for y in top..bottom {
+        let (height, mut end) = (2 * self.picture.height, top + MIRRORED * block);
+        if self.has_keys {
+            end = end.min(height - KEYS);
+        }
+        for y in top..end.min(height) {
             let depth = (y - top) as f32;
             let shift = (0.8 * (1.9 * (depth / 2.0).floor() + wave).sin()).round() as i32;
-            let darkness = 0.7 + 0.25 * depth / (bottom - top) as f32;
+            let way = depth / (end - top) as f32;
+            let darkness = 0.7 + 0.25 * way;
+            // At its lower end, there is nothing but water.
+            let part = (2.0 - 2.0 * way).min(1.0);
             for x in x - 1..=x + block * COLUMNS {
                 if let Some(color) = self.picture.color_at(x, floor - 1 - (y - top)) {
                     let color = color.mix(self.look.ink, darkness);
-                    self.picture.dot(x + shift, y, color);
+                    self.picture.blend(x + shift, y, color, part);
                 }
             }
         }
@@ -252,7 +262,9 @@ mod tests {
             age: Duration::ZERO,
             depth,
             has_water: false,
+            has_keys: false,
             words: Vec::new(),
+            places: Vec::new(),
         });
         picture
     }

@@ -9,7 +9,7 @@ use crate::game::{BoardSnapshot, Event, Game, GameMode, Settings};
 use crate::net::{Connection, MatchOutcome, NetError, NetMessage};
 use crate::render::{Duel, DuelState, Panel, Screen, Tone, text};
 use crate::ui::console::{Console, add_sound_switches};
-use crate::ui::session::{Session, is_menu_key, key_hints};
+use crate::ui::session::{Session, is_menu_key, key_hints, show_match};
 
 const COUNTDOWN_START: u8 = 3;
 const COUNTDOWN_STEP: Duration = Duration::from_secs(1);
@@ -157,15 +157,13 @@ fn play(
     let mut options: Option<Options> = None;
     let mut last_heard = Instant::now();
     let keys = key_hints(settings, "Options");
-    // Whether there is anything that the player has not seen yet.
-    let mut has_news = true;
+    let mut last_view = None;
     console.audio.start_bgm(&session.game);
     console.audio.play(Sfx::Go);
 
     let won = 'playing: loop {
         for message in conn.incoming() {
             last_heard = Instant::now();
-            has_news = true;
             match message? {
                 NetMessage::GarbageAttack(attack) => {
                     session.game.receive_attack(attack);
@@ -181,10 +179,7 @@ fn play(
             return Err(NetError::Unresponsive.into());
         }
 
-        let due = session.game.next_deadline();
-        let events = session.advance(console);
-        has_news |= session.game.next_deadline() != due;
-        send_attacks(events, conn);
+        send_attacks(session.advance(console), conn);
         board_sync.update(conn, &session.game);
         console.audio.follow(&session.game);
 
@@ -209,22 +204,11 @@ fn play(
                 Some(false) => options = None,
                 None => {}
             }
-            has_news = true;
+            last_view = None;
             continue;
         }
-        let state = DuelState::Playing {
-            is_waiting: false,
-            keys: &keys,
-        };
-        let screen = Screen::Duel(&duel, state);
-        if has_news {
-            console.show(&screen)?;
-        } else {
-            console.refresh(&screen)?;
-        }
-        let key = console.terminal.poll_key(timeout)?;
-        has_news = key.is_some();
-        match key {
+        show_match(console, &duel, false, &keys, &mut last_view)?;
+        match console.terminal.poll_key(timeout)? {
             Some(key) if is_menu_key(key.code) && !key.repeated => {
                 console.audio.play(Sfx::Pause);
                 options = Some(Options::default());
@@ -455,7 +439,10 @@ fn show_result(
             opponent: opponent.as_ref(),
             wins: Some(wins_after(won)),
         };
-        let screen = |menu| Screen::Duel(&duel, DuelState::Over { won, menu });
+        let screen = |menu| {
+            let won = Some(won);
+            Screen::Duel(&duel, DuelState::Over { won, menu })
+        };
         match console.poll(screen, &page, &mut cursor, CALM_POLL_INTERVAL)? {
             Some((KeyCode::Enter, true)) if rematch.we_asked => {}
             Some((KeyCode::Enter, true)) => {
@@ -560,6 +547,7 @@ mod tests {
                 let page = rematch.page(won);
                 let menu = page.at(true);
                 let texts = [&verdict, expected].concat();
+                let won = Some(won);
                 assert_shows(DuelState::Over { won, menu }, &texts);
             }
         }
@@ -584,9 +572,15 @@ mod tests {
                 let page = rematch.page(false);
                 let menu = page.at(rematch.lost_peer.is_none());
                 let mut place = 0;
-                with_page(DuelState::Over { won: false, menu }, |screen| {
-                    place = Sketch::of(screen, size).place_of("Menu").y.start;
-                });
+                with_page(
+                    DuelState::Over {
+                        won: Some(false),
+                        menu,
+                    },
+                    |screen| {
+                        place = Sketch::of(screen, size).place_of("Menu").y.start;
+                    },
+                );
                 place
             });
             assert_eq!(places, [places[0]; 3], "in {size:?}");

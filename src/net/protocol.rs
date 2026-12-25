@@ -64,7 +64,6 @@ mod tests {
             board: vec![0, 1, 8],
             current_cells: vec![(-1, 4), (0, 5)],
             current_kind: 2,
-            score: 1200,
             lines: 7,
             pending_garbage: 3,
             queue: Queue {
@@ -96,7 +95,7 @@ mod tests {
             ),
             (
                 NetMessage::BoardState(snapshot),
-                r#"{"BoardState":{"board":[0,1,8],"current_cells":[[-1,4],[0,5]],"current_kind":2,"score":1200,"lines":7,"pending_garbage":3,"queue":{"next":[6,0],"hold":1,"hold_used":true}}}"#,
+                r#"{"BoardState":{"board":[0,1,8],"current_cells":[[-1,4],[0,5]],"current_kind":2,"lines":7,"pending_garbage":3,"queue":{"next":[6,0],"hold":1,"hold_used":true}}}"#,
             ),
             (NetMessage::PlayerDead, r#""PlayerDead""#),
             (

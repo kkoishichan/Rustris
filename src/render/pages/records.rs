@@ -153,11 +153,15 @@ impl Honours {
     fn draw_list(&self, u: &mut dyn Surface, y: i32) {
         let ([.., pitch], font) = (self.distances, self.font);
         let listed = &self.results[self.above()..];
-        let columns = listed.len().div_ceil(self.lines()) as i32;
-        let whole = columns * (self.width + self.gap) - self.gap;
+        let columns = listed.len().div_ceil(self.lines());
+        let whole = columns as i32 * (self.width + self.gap) - self.gap;
         let mut x = (u.size().0 - whole) / 2;
         let mut place = self.above();
-        for results in listed.chunks(self.lines()) {
+        let mut rest = listed;
+        for columns in (1..=columns).rev() {
+            // None of them is more than one line longer than another.
+            let (results, others) = rest.split_at(rest.len().div_ceil(columns));
+            rest = others;
             for (y, result) in (y..).step_by(pitch as usize).zip(results) {
                 place += 1;
                 let ink = if place == 1 { Ink::Accent } else { Ink::Normal };

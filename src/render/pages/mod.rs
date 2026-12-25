@@ -23,8 +23,7 @@ use menu::{Note, Row, write_row};
 
 /// Draws everything but what is behind a page.
 pub fn draw(u: &mut dyn Surface, screen: &Screen) {
-    // They would only distract those who know them.
-    let keys = if is_known(screen) { "" } else { screen.keys() };
+    let keys = keys_of(screen);
     match screen {
         Screen::Main(about, menu) => main_menu::draw(u, about, *menu),
         Screen::Panel(menu) | Screen::Settings(_, _, menu) => menu::draw(u, *menu, [None, None]),
@@ -41,6 +40,11 @@ pub fn draw(u: &mut dyn Surface, screen: &Screen) {
 /// How much larger the title is in large windows, and whatever else is not on a board.
 pub fn scale_for((width, height): (i32, i32)) -> i32 {
     if width >= 160 && height >= 96 { 2 } else { 1 }
+}
+
+/// What there is to read about the keys. They would only distract those who know them.
+pub fn keys_of<'a>(screen: &'a Screen) -> &'a str {
+    if is_known(screen) { "" } else { screen.keys() }
 }
 
 /// Whether the player is in the middle of a game and has found the most important key already.
@@ -73,14 +77,16 @@ fn last_line(font: Font, height: i32) -> i32 {
     height - font.pitch()
 }
 
-/// Writes which keys there are into one line at this row of pixels, or into two that end there if there
-/// may be so many `lines`. Where there is not enough room for all of them, only the last ones are left.
-/// The first ones are what everybody tries anyway.
-fn write_keys(u: &mut dyn Surface, y: i32, keys: &str, lines: usize, font: Font, ink: Ink) {
-    let (width, _) = u.size();
+/// Writes which keys there are into the last line of the window, or into two if there may be so many
+/// `lines`. Where there is not enough room for all of them, only the last ones are left. The first ones
+/// are what everybody tries anyway.
+fn write_keys(u: &mut dyn Surface, keys: &str, lines: usize, font: Font, ink: Ink) {
+    // Letters made of pixels do not touch the edges of the window.
+    let (gap, air) = if font == Font::Plain { (3, 0) } else { (7, 4) };
+    let (width, height) = u.size();
+    let (width, last) = (width - air, last_line(font, height));
     let mut keys: Vec<&str> = keys.split("  ").map(str::trim).collect();
     keys.retain(|key| !key.is_empty());
-    let gap = if font == Font::Plain { 3 } else { 7 };
     let row = |keys: &[&str]| {
         keys.iter()
             .map(|key| (key.to_string(), ink))
@@ -96,7 +102,7 @@ fn write_keys(u: &mut dyn Surface, y: i32, keys: &str, lines: usize, font: Font,
             _ => cuts.min_by_key(longest).filter(|cut| longest(cut) <= width),
         };
         if let Some(cut) = cut {
-            let y = if cut > 0 { y - font.pitch() } else { y };
+            let y = if cut > 0 { last - font.pitch() } else { last };
             let rows = [&keys[..cut], &keys[cut..]].into_iter();
             let rows = rows.filter(|row| !row.is_empty());
             for (y, keys) in (y..).step_by(font.pitch() as usize).zip(rows) {
@@ -120,7 +126,7 @@ fn write_keys_below(u: &mut dyn Surface, floor: i32, keys: &str, font: Font, ink
     } else {
         1
     };
-    write_keys(u, last_line(font, height), keys, lines, font, ink);
+    write_keys(u, keys, lines, font, ink);
 }
 
 /// The same for a menu beside a board. Everything important is one of its items as well, so letters
@@ -249,7 +255,7 @@ impl Sheet {
     fn draw(&self, u: &mut dyn Surface, menu: Menu) {
         let (title, ink) = (&menu.content.title, Ink::from(menu.content.tone));
         let (y, font) = self.title;
-        let (width, height) = u.size();
+        let (width, _) = u.size();
         let fonts = Font::ALL
             .into_iter()
             .filter(|other| other.height() <= font.height());
@@ -259,8 +265,7 @@ impl Sheet {
             menu::write_rows(u, *y, rows, self.font);
         }
         if self.has_keys {
-            let y = last_line(self.font, height);
-            write_keys(u, y, &menu.content.keys, 1, self.font, Ink::Quiet);
+            write_keys(u, &menu.content.keys, 1, self.font, Ink::Quiet);
         }
     }
 }

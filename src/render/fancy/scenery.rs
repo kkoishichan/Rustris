@@ -175,8 +175,8 @@ pub struct Landscape {
 }
 
 impl Landscape {
-    /// For a window with these columns and rows.
-    pub fn new(place: GameMode, level: u32, sun: Sun, (width, rows): (i32, i32)) -> Self {
+    /// For a window of this size.
+    pub fn new(place: GameMode, level: u32, sun: Sun, (width, height): (i32, i32)) -> Self {
         let stars = match place {
             GameMode::Marathon => width / 3,
             GameMode::Endless => 2 * width / 3,
@@ -191,7 +191,7 @@ impl Landscape {
             dimmed: 0.0,
             haze: 0.0,
             sun,
-            horizon: horizon(2 * rows),
+            horizon: horizon(height),
             is_eclipsed: false,
             stars: stars as usize,
             bloom: 1.0,
@@ -217,18 +217,17 @@ impl Landscape {
         self.place != GameMode::Sprint
     }
 
-    /// Paints it into a window with these columns and rows. `tick` counts the steps of what goes on all
-    /// the time.
-    pub fn paint(&self, (width, rows): (i32, i32), tick: i32, rings: &[Ring]) -> Painting {
+    /// Paints it into a window of this size. `tick` counts the steps of what goes on all the time.
+    pub fn paint(&self, (width, height): (i32, i32), tick: i32, rings: &[Ring]) -> Painting {
         let look = self.look;
         let mut view = View {
-            picture: Picture::new(width, sky(self, (width, 2 * rows), rings)),
+            picture: Picture::new(width, sky(self, (width, height), rings)),
             look,
             haze: self.haze,
             sun: self.sun,
             unit: self.horizon as f32 / (HORIZON * HEIGHT),
             width,
-            height: 2 * rows,
+            height,
             horizon: self.horizon,
             wave: wave(tick),
         };
@@ -248,7 +247,7 @@ impl Landscape {
         if matches!(self.place, GameMode::Marathon | GameMode::Ultra) && !self.is_eclipsed {
             view.clouds(tick / 3);
         }
-        let (mut windows, mut lights) = (Vec::new(), Vec::new());
+        let mut lights = Vec::new();
         match self.place {
             GameMode::Marathon => view.mountains(),
             GameMode::Sprint => view.dunes(),
@@ -256,7 +255,7 @@ impl Landscape {
             GameMode::Endless => view.planet(self.heat),
             GameMode::Zen => view.garden(self.bloom, self.petals, tick),
             GameMode::Challenge => lights = view.palace(self.lights),
-            GameMode::Versus => windows = view.city(self.windows),
+            GameMode::Versus => lights = view.city(self.windows),
         }
         // Some of them are behind something else.
         let mut sky = sky.into_iter();
@@ -265,23 +264,22 @@ impl Landscape {
         for star in &mut stars {
             star.brightness *= 1.0 - self.dimmed;
         }
-        for window in &mut windows {
-            window.wall = window.wall.mix(look.ink, self.dimmed);
-        }
         let mut picture = view.picture;
         if self.dimmed > 0.0 {
-            picture.shade((0, 0), (width, 2 * rows), look.ink, self.dimmed);
+            picture.shade((0, 0), (width, height), look.ink, self.dimmed);
         }
         Painting {
             picture,
             sun: self.sun,
             stars,
-            windows,
         }
     }
 }
 
-/// A star, or a light of the palace.
+/// The upper left corner of a rectangle of pixels, and its size.
+pub type Place = ((i32, i32), (i32, i32));
+
+/// A star, or a light of the city or of the palace.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Star {
     x: i32,
@@ -301,15 +299,15 @@ impl Star {
         let mut words = words.iter();
         words.any(|(x, row)| (x - self.x).abs() <= right && rows.contains(&(2 * row)))
     }
-}
 
-/// A window of the city with a light in it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Window {
-    x: i32,
-    y: i32,
-    /// The colour of the house.
-    wall: Rgb,
+    /// Whether it would blink because of the pieces that come and go in a place.
+    fn blinks_beside(&self, &((x, y), (width, height)): &Place) -> bool {
+        let (right, down) = self.calm;
+        let columns = x - right..x + width + right;
+        let rows = y - down..y + height + down;
+        // Lights of the palace stay between the pieces, as each of them stands for a bot.
+        self.calm != PALACE_CALM && columns.contains(&self.x) && rows.contains(&self.y)
+    }
 }
 
 /// A landscape in which the stars are still missing.
@@ -318,7 +316,6 @@ pub struct Painting {
     pub picture: Picture,
     pub sun: Sun,
     stars: Vec<Star>,
-    windows: Vec<Window>,
 }
 
 impl Painting {
@@ -329,33 +326,22 @@ impl Painting {
         let stars = old.stars.into_iter();
         self.stars
             .extend(stars.filter(|star| is_old(star.x, star.y)));
-        self.windows.retain(|window| !is_old(window.x, window.y));
-        let windows = old.windows.into_iter();
-        self.windows
-            .extend(windows.filter(|window| is_old(window.x, window.y)));
     }
 
     /// Adds the stars to what the picture has become since then, but not close to anything that is in
-    /// front of it now. There, the lights of the city go out as well. `words` are the columns and rows
-    /// of letters.
-    pub fn light_stars(&self, picture: &mut Picture, words: &[(i32, i32)]) {
+    /// front of it now. `words` are the columns and rows of letters, and in `places`, pieces come and
+    /// go.
+    pub fn light_stars(&self, picture: &mut Picture, words: &[(i32, i32)], places: &[Place]) {
         let mut stars = self.stars.clone();
+        stars.retain(|star| !places.iter().any(|place| star.blinks_beside(place)));
         stars.retain(|star| {
             let mut pixels = star.y..star.y + star.height;
             let is_free = |y| picture.is_untouched(&self.picture, (star.x, y), star.calm);
             pixels.all(is_free) && !star.is_close_to(words)
         });
-        let mut windows = self.windows.clone();
-        windows.retain(|&Window { x, y, .. }| {
-            let is_visible = picture.is_untouched(&self.picture, (x, y), (0, 0));
-            is_visible && !picture.is_untouched(&self.picture, (x, y), CALM[1])
-        });
         for star in stars {
             let (place, size) = ((star.x, star.y), (1, star.height));
             picture.shade(place, size, star.color, star.brightness);
-        }
-        for Window { x, y, wall } in windows {
-            picture.dot(x, y, wall);
         }
     }
 }
@@ -455,15 +441,21 @@ impl View {
         const STEPS: [f32; 2] = [0.754_877_7, 0.569_840_3];
         let halo = self.sun.radius as f32 + RINGS[1] * self.horizon as f32 / HORIZON;
         let star = |i: usize| {
-            let [x, y] = STEPS.map(|step| (0.5 + step * i as f32).fract());
+            // Without a gap of chance, they would stand in rows. It is as large as the gaps between
+            // those that have been there before, so it does not depend on how many there will be.
+            let gap = 1.0 / ((i + 1) as f32).sqrt();
+            let [x, y] = [0, 1].map(|axis| {
+                let chance = noise(14 + axis as u32, i) - 0.5;
+                (0.5 + STEPS[axis] * i as f32 + gap * chance).fract()
+            });
             let twinkle = if (i + tick as usize) % 9 == 0 {
                 0.3
             } else {
                 0.0
             };
             Star {
-                x: (x * self.width as f32) as i32 + pick(11, i, 3) as i32,
-                y: (y.powf(1.3) * self.horizon as f32) as i32 + pick(12, i, 3) as i32,
+                x: (x * self.width as f32) as i32,
+                y: (y.powf(1.3) * self.horizon as f32) as i32,
                 height: 1,
                 color: PAPER,
                 brightness: [0.3, 0.5, 0.85][pick(13, i, 3)] + twinkle,
@@ -750,7 +742,9 @@ impl View {
         let trunk = (x as f32 - 0.8 * radius).max(CROWN[0] * height).round() as i32;
         self.tree(trunk, height, bloom, tick, petals);
         let size = self.unit.round().max(1.0) as i32;
-        let lantern = x + (1.6 * radius).round() as i32;
+        // It does not stand in the tree.
+        let crown = trunk + (CROWN[1] * height).round() as i32;
+        let lantern = (x + (1.6 * radius).round() as i32).max(crown + 4 * size);
         if lantern + 4 * size < room {
             self.lantern(lantern, size);
         }
@@ -929,8 +923,8 @@ impl View {
         }
     }
 
-    /// Returns where the lights are.
-    fn city(&mut self, lit: [usize; 2]) -> Vec<Window> {
+    /// Returns its lights, which can be seen in the water as well.
+    fn city(&mut self, lit: [usize; 2]) -> Vec<Star> {
         let Look {
             glow,
             night,
@@ -977,16 +971,29 @@ impl View {
             .retain(|&(x, y, tone)| tone != rows[0].0 && self.picture.color_at(x, y) == Some(tone));
         let mut order: Vec<usize> = (0..windows.len()).collect();
         order.sort_by(|&a, &b| noise(80, a).total_cmp(&noise(80, b)));
-        let mut lights = Vec::new();
+        self.lake(0.5);
+        let dark = self.picture.clone();
         for (count, is_left) in lit.into_iter().zip([true, false]) {
             let is_here = |&window: &usize| ((windows[window].0 as f32) < middle) == is_left;
             for &window in order.iter().filter(|window| is_here(window)).take(count) {
-                let (x, y, wall) = windows[window];
+                let (x, y, _) = windows[window];
                 self.picture.dot(x, y, WINDOW_LIGHTS[pick(81, window, 2)]);
-                lights.push(Window { x, y, wall });
             }
         }
         self.lake(0.5);
-        lights
+        let lit = std::mem::replace(&mut self.picture, dark);
+        let light = |(x, y)| {
+            let color = lit.color_at(x, y)?;
+            (self.picture.color_at(x, y) != Some(color)).then_some(Star {
+                x,
+                y,
+                height: 1,
+                color,
+                brightness: 1.0,
+                calm: CALM[1],
+            })
+        };
+        let pixels = (0..self.height).flat_map(|y| (0..self.width).map(move |x| (x, y)));
+        pixels.filter_map(light).collect()
     }
 }

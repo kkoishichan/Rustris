@@ -108,7 +108,7 @@ impl Shape {
             is_named: false,
             margin: 0,
             gap: if width < 82 { 0 } else { 1 },
-            bar: [0, 1, 0],
+            bar: [0, 1, if width < 86 { 0 } else { 1 }],
             below: 36,
             ..low
         };
@@ -259,7 +259,7 @@ impl Room {
             _ => *other == Font::Small || (*other == Font::Large && block > 3),
         });
         let tops: Vec<(Font, i32)> = fonts.map(|font| (font, font.height())).collect();
-        let (number, y) = place_above(height - shape.below, block, &tops, font, 4)?;
+        let (number, y) = place_above(height - shape.below, block, &tops, font)?;
         Some(Self {
             size,
             block,
@@ -466,7 +466,7 @@ fn draw_both(u: &mut dyn Surface, room: &Room, duel: &Duel, state: &DuelState) -
     let is_back = !duel.game.elapsed().is_zero();
     let ready = word.take_if(|word| is_back && word.lasts.is_none());
     for (i, side) in sides.iter().enumerate() {
-        let is_loser = matches!(state, DuelState::Over { won, .. } if *won == (i == 1));
+        let is_loser = matches!(state, DuelState::Over { won, .. } if *won == Some(i == 1));
         let board = Board {
             field: &below_number(side.field.clone(), room.y, room.block, room.number),
             block: room.block,
@@ -604,7 +604,7 @@ fn draw_names(u: &mut dyn Surface, room: &Room, duel: &Duel, state: &DuelState) 
     let y = room.above_boards(room.font);
     let distance = half + gap_beside(room.font);
     for (i, name) in ["You", &opponent].into_iter().enumerate() {
-        let has_won = matches!(state, DuelState::Over { won, .. } if *won == (i == 0));
+        let has_won = matches!(state, DuelState::Over { won, .. } if *won == Some(i == 0));
         let ink = if has_won { Ink::Accent } else { Ink::Muted };
         let width = room.font.width(name);
         let centered = 2 * room.boards[i] + room.board_width() - width;
@@ -657,7 +657,11 @@ fn draw_wins(u: &mut dyn Surface, room: &Room, wins: [u32; 2]) -> i32 {
 fn draw_points(u: &mut dyn Surface, room: &Room, points: u32) -> i32 {
     let texts = [text::grouped(points), points.to_string()];
     let texts = texts.each_ref().map(String::as_str);
-    let (width, (_, largest)) = (room.between_boards() - 2, room.number);
+    let width = room.between_boards() - 2;
+    // It is above the boards, so it can take some of their columns, up to the longest name.
+    let name = room.font.width("Level 20") + gap_beside(room.font);
+    let free = room.size.0 - room.axis() - name - width / 2 - 1;
+    let (width, (_, largest)) = (width + 2 * free.max(0), room.number);
     let (points, font) = within(width, &texts, largest);
     let place = (room.axis() - width / 2, room.above_boards(font));
     u.write_centered(place, width, points, font, Ink::Normal);
@@ -729,7 +733,7 @@ fn draw_menu(u: &mut dyn Surface, room: &Room, menu: Menu, has_title: bool) -> i
         }
     }
     let is_low = room.words == Words::BelowBoards;
-    let Some((way, plan)) = Plan::find(menu, &(0..content.lines.len()), &places, is_low) else {
+    let Some((way, plan)) = Plan::find(menu, content.lines.len(), &places, is_low) else {
         return room.floor();
     };
     let (font, lines, height) = &titles[way];

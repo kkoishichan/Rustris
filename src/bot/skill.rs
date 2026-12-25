@@ -101,9 +101,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_level_is_faster_than_the_one_before() {
+    fn every_level_is_better_than_the_one_before() {
         for level in 1..60 {
-            assert!(Skill::of(level + 1).key < Skill::of(level).key);
+            let [this, next] = [level, level + 1].map(Skill::of);
+            assert!(next.key < this.key);
+            assert!(next.slips < this.slips);
+            assert!(next.width > this.width || this.width == MOST_IDEAS);
+            assert!(next.depth > this.depth || this.depth == FARTHEST);
         }
         assert!(Skill::of(u32::MAX).key > Duration::ZERO);
     }

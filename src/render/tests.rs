@@ -65,10 +65,11 @@ pub fn in_play<'a>(duel: &'a Duel, is_waiting: bool, keys: &'a str) -> Screen<'a
     }
 }
 
-/// The same after that. In the end, there is always an opponent who is better.
+/// The same after that.
 pub fn after_play<'a>(duel: &'a Duel, ending: Ending, menu: Menu<'a>) -> Screen<'a> {
     if duel.game.mode.is_match() {
-        Screen::Duel(duel, DuelState::Over { won: false, menu })
+        let won = (ending == Ending::Lost).then_some(false);
+        Screen::Duel(duel, DuelState::Over { won, menu })
     } else {
         Screen::Solo(duel.game, SoloState::Over { ending, menu })
     }
@@ -125,7 +126,7 @@ fn settings_page(mode: GameMode, is_advanced: bool) -> Panel<usize> {
         .blank()
         .hint(["Hold ← → this long", "to slide a piece"])
         .muted("Default 1000ms")
-        .keys("↑ ↓ Select   Enter Confirm   Esc Back")
+        .keys("↑ ↓ Select   Enter OK   Esc Back")
 }
 
 /// Shows every kind of screen for all modes, with the longest texts that there are. Marathon looks
@@ -233,7 +234,7 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
                 let menu = options.at(cursor);
                 show(&Screen::Duel(&duel, DuelState::Menu(menu)));
             }
-            for (won, verdict) in [false, true].into_iter().zip(&verdicts) {
+            for (won, verdict) in [false, true].map(Some).into_iter().zip(&verdicts) {
                 for menu in [0, 1].map(|cursor| verdict.at(cursor)) {
                     show(&Screen::Duel(&duel, DuelState::Over { won, menu }));
                 }
@@ -439,7 +440,6 @@ fn a_strange_opponent_cannot_break_the_screen() {
         board: vec![255; 7],
         current_cells: vec![(i32::MIN, i32::MAX), (-1, 3), (25, 4), (3, 12)],
         current_kind: usize::MAX,
-        score: u32::MAX,
         lines: u32::MAX,
         pending_garbage: u32::MAX,
         queue,

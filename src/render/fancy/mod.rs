@@ -20,7 +20,7 @@ mod title;
 
 use std::time::Duration;
 
-use super::{Duel, DuelState, Screen, SoloState, pages};
+use super::{DuelState, Screen, SoloState, pages};
 use crate::game::GameMode;
 use crate::terminal::Frame;
 use brush::Brush;
@@ -79,22 +79,26 @@ pub struct Fancy {
     /// When the last frame was drawn, and how long clouds and waves have been moving until then.
     last: Duration,
     drift: Duration,
+    was_drifting: bool,
 }
 
 impl Fancy {
     pub fn draw(&mut self, frame: &mut Frame, screen: &Screen, now: Duration) {
-        let (width, rows) = frame.size();
-        let size = (width as i32, rows as i32);
+        let (columns, rows) = frame.size();
+        // Everything in here counts in pixels.
+        let size = (columns as i32, 2 * rows as i32);
         // While somebody plays, nothing moves that does not matter to the game.
         let is_drifting = !screen.is_playing() && !self.is_alone;
-        if is_drifting {
+        // While they rest, there may be no frame for a long time.
+        if is_drifting && self.was_drifting {
             self.drift += now.saturating_sub(self.last);
         }
-        self.last = now;
+        (self.last, self.was_drifting) = (now, is_drifting);
         let mut clock = Clock::new(now, self.drift, is_drifting);
         let current = Act::of(screen);
         let act = self.act.get_or_insert_with(|| Phase::new(current, now));
-        if act.current != current {
+        let is_new = act.current != current;
+        if is_new {
             act.change(current, now);
         }
         let landscape = landscape(screen, size, self.backdrop.as_ref());
@@ -105,7 +109,7 @@ impl Fancy {
         };
         let new = || Backdrop::new(landscape.clone(), size, now);
         let backdrop = self.backdrop.get_or_insert_with(new);
-        backdrop.change(landscape, size, &mut clock);
+        backdrop.change(landscape, size, is_new, &mut clock);
         let look = backdrop.landscape.current.look;
         let painting = backdrop.paint(rings, &mut clock);
 
@@ -119,7 +123,9 @@ impl Fancy {
             age: act.age(now),
             depth: 0,
             has_water: false,
+            has_keys: !pages::keys_of(screen).is_empty(),
             words: Vec::new(),
+            places: Vec::new(),
         };
         match screen {
             Screen::Main(..) => main_menu::draw_behind(&mut brush, act),
@@ -131,7 +137,7 @@ impl Fancy {
         if let Screen::Solo(game, state) = screen {
             solo::draw_in_front(&mut brush, game, state);
         }
-        painting.light_stars(brush.picture, &brush.words);
+        painting.light_stars(brush.picture, &brush.words, &brush.places);
         picture.show(frame);
         frame.needs_colors = true;
         if let Some(time) = clock.lasts() {
@@ -144,23 +150,16 @@ impl Fancy {
 fn landscape(screen: &Screen, size: (i32, i32), before: Option<&Backdrop>) -> Landscape {
     let (mode, level) = match screen {
         Screen::Main(about, _) => return main_menu::landscape(about.mode.mode, about.level, size),
-        Screen::Solo(game, _) if game.mode.is_match() => {
-            // During a pause, it stays where it is.
-            let duel = Duel {
-                game,
-                opponent: None,
-                wins: None,
-            };
-            let state = DuelState::Playing {
-                is_waiting: true,
-                keys: "",
-            };
-            return duel::landscape(&duel, &state, size);
-        }
+        // A match against a bot has a pause, and stays where it is.
+        Screen::Solo(game, _) if game.mode.is_match() => return duel::palace(game.level, size),
         Screen::Solo(game, state) => return solo::landscape(game, state, size),
         Screen::Duel(duel, state) => return duel::landscape(duel, state, size),
         Screen::Settings(mode, level, _) => (*mode, *level),
-        Screen::Records(slide, ..) => (slide.mode, 1),
+        // At the hour that the player comes from.
+        Screen::Records(slide, ..) => {
+            let level = before.map_or(1, |backdrop| backdrop.landscape.current.level);
+            (slide.mode, level)
+        }
         // Only the way to a match has such pages.
         Screen::Panel(_) | Screen::Lobby(..) => (GameMode::Versus, 1),
         // It goes with every place.
@@ -184,7 +183,6 @@ fn landscape(screen: &Screen, size: (i32, i32), before: Option<&Backdrop>) -> La
         .map_or(page, Landscape::clone);
     Landscape {
         dimmed: DIMMED[usize::from(mode == GameMode::Zen)],
-        is_eclipsed: false,
         ..page
     }
 }
@@ -198,6 +196,8 @@ struct Backdrop {
     /// The last picture and what it was made from. Copying it takes much less time than painting it
     /// again, and while somebody plays, it hardly ever changes.
     painted: Option<(View, Painting)>,
+    /// The same for the landscape before it, at a step of its clouds and waves.
+    old: Option<(i32, Painting)>,
 }
 
 /// Everything that a picture of a landscape depends on: the landscape, a step of the clouds and waves,
@@ -212,6 +212,7 @@ impl Backdrop {
             landscape: Phase::new(landscape, now),
             sun,
             painted: None,
+            old: None,
         }
     }
 
@@ -228,7 +229,7 @@ impl Backdrop {
         clock.step(self.landscape.age(clock.now), WAVE_STEPS)
     }
 
-    fn change(&mut self, next: Landscape, size: (i32, i32), clock: &mut Clock) {
+    fn change(&mut self, next: Landscape, size: (i32, i32), is_new_page: bool, clock: &mut Clock) {
         let current = &self.landscape.current;
         if size != self.size {
             *self = Self::new(next, size, clock.now);
@@ -236,12 +237,13 @@ impl Backdrop {
             // A key that is being held brings another place many times per second. The window would
             // flicker if one wave did not wait for the other.
             let can_wait = next.place != current.place || next.sun.x == current.sun.x;
-            if can_wait && self.wave_step(clock).is_some() {
+            if can_wait && !is_new_page && self.wave_step(clock).is_some() {
                 return;
             }
             self.landscape.current.sun.y = self.sun_at(clock);
             self.sun = Phase::new(next.sun.y, clock.now);
             self.landscape.change(next, clock.now);
+            self.old = None;
         } else {
             if next.sun.y != self.sun.current {
                 let from = self.sun_at(clock);
@@ -266,11 +268,18 @@ impl Backdrop {
         self.painted = Some((view, painting.clone()));
         let wave = self.landscape.before.as_ref().zip(self.wave_step(clock));
         if let Some((before, step)) = wave {
-            let (width, rows) = self.size;
-            let end = width as f32 / 1.2 + 2.0 * rows as f32;
+            let (width, height) = self.size;
+            let end = width as f32 / 1.2 + height as f32;
             let radius = end * step as f32 / WAVE_STEPS as f32;
             let is_old = |x, y| before.sun.distance(x, y) >= radius;
-            painting.keep(before.paint(self.size, tick, &[]), is_old);
+            let old = match self.old.take() {
+                Some((last, old)) if last == tick => old,
+                _ => before.paint(self.size, tick, &[]),
+            };
+            painting.keep(old.clone(), is_old);
+            self.old = Some((tick, old));
+        } else {
+            self.old = None;
         }
         painting
     }

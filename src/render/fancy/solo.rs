@@ -8,7 +8,7 @@ use super::motion::{Clock, Phase};
 use super::scenery::{Landscape, Ring, Sun, horizon};
 use crate::game::{BOARD_WIDTH, EMPTY, Game, GameMode, Progress, VISIBLE_HEIGHT};
 use crate::render::noise::noise;
-use crate::render::pages::solo::Room;
+use crate::render::pages::solo::{Room, is_beside_board};
 use crate::render::surface::Surface;
 use crate::render::{Ending, SoloState};
 
@@ -30,21 +30,20 @@ const SPLASH_STEPS: i32 = 7;
 /// How long the petals of an old stack are in the air.
 const FLIGHT_STEPS: i32 = 40;
 
-/// On the left of whatever is in the middle, in a window with these columns and rows.
-pub fn sun((width, rows): (i32, i32), height: f32) -> Sun {
-    let radius = (0.24 * rows as f32).round() as i32;
-    let block = Room::new((width, 2 * rows)).block;
-    let x = (width - 21 * block) / 4;
-    Sun::new(x, horizon(2 * rows), radius, height)
+/// On the left of whatever is in the middle of a window.
+pub fn sun(size: (i32, i32), height: f32) -> Sun {
+    let radius = (0.12 * size.1 as f32).round() as i32;
+    let x = (size.0 - 21 * Room::new(size).block) / 4;
+    Sun::new(x, horizon(size.1), radius, height)
 }
 
 /// A black hole is there as well. Its gas passes between the piece on hold and what is called out.
 pub fn black_hole(level: u32, size: (i32, i32), height: f32) -> Sun {
     let Sun { x, .. } = sun(size, height);
     let radius = hole::radius(level, size);
-    let room = Room::new((size.0, 2 * size.1));
+    let room = Room::new(size);
     let highest = room.y + 4 * room.block + 9 * radius / 10;
-    let way = (1.0 - height) * size.1 as f32 / 6.0;
+    let way = (1.0 - height) * size.1 as f32 / 12.0;
     Sun {
         x,
         y: highest + way.round() as i32,
@@ -59,7 +58,7 @@ pub fn sunset(mode: GameMode, level: u32, size: (i32, i32)) -> Sun {
     }
     let hole = black_hole(level, size, SUNSET);
     // Together with its gas, it is much larger.
-    let y = horizon(2 * size.1) + 2 * hole::reach(hole.radius);
+    let y = horizon(size.1) + 2 * hole::reach(hole.radius);
     Sun { y, ..hole }
 }
 
@@ -69,7 +68,7 @@ pub fn landscape(game: &Game, state: &SoloState, size: (i32, i32)) -> Landscape 
         GameMode::Endless => black_hole(game.level, size, height),
         _ => sun(size, height),
     };
-    let has_high_numbers = Room::new((size.0, 2 * size.1)).has_high_numbers();
+    let has_high_numbers = Room::new(size).has_high_numbers();
     let mut landscape = Landscape {
         dimmed: DIMMED[usize::from(has_high_numbers)],
         haze: HAZE,
@@ -78,17 +77,24 @@ pub fn landscape(game: &Game, state: &SoloState, size: (i32, i32)) -> Landscape 
         petals: 0,
         ..Landscape::new(game.mode, game.level, sun, size)
     };
-    // There are more of them with every line.
+    // There are more of them with every line, but they never fill the sky.
     match game.mode {
         GameMode::Endless => {
-            landscape.stars = 10 + game.lines as usize;
+            landscape.stars = (10 + game.lines as usize).min(2 * size.0 as usize);
             landscape.dimmed = DIMMED_SPACE;
-            match ending(state) {
-                Some(Ending::Lost) => {
+            match *state {
+                SoloState::Over {
+                    ending: Ending::Lost,
+                    ..
+                } => {
                     landscape.heat = hole::COLD;
                     landscape.look.glow = landscape.look.night;
                 }
-                Some(Ending::Record) => landscape.heat = hole::FLARING,
+                // It would be too bright for words in front of it.
+                SoloState::Over {
+                    ending: Ending::Record,
+                    menu,
+                } if is_beside_board(size, menu) => landscape.heat = hole::FLARING,
                 _ => {}
             }
         }
@@ -155,7 +161,9 @@ pub fn draw_behind(brush: &mut Brush, game: &Game, state: &SoloState, act: &Phas
     if act.before == Some(Act::Main) {
         let steps = RISE_START + RISE_STEPS;
         if let Some(step) = brush.clock.step(brush.age, steps) {
-            let whole = VISIBLE_HEIGHT as i32 * room.block / 2 + 1;
+            // Above it, there is a piece that is coming in.
+            let height = (VISIBLE_HEIGHT as i32 + 1) * room.block;
+            let whole = (height + 1) / 2 + 1;
             brush.depth = whole * (steps - step).min(RISE_STEPS) / RISE_STEPS;
         }
     }
@@ -222,7 +230,7 @@ mod tests {
     #[test]
     fn the_sun_shows_how_far_the_player_is() {
         // Rows are counted from the top.
-        let height = |game: &Game, state| -landscape(game, &state, (100, 34)).sun.y;
+        let height = |game: &Game, state| -landscape(game, &state, (100, 68)).sun.y;
         let menu = Panel::new("").item((), "Menu");
         for mode in [GameMode::Marathon, GameMode::Endless, GameMode::Sprint] {
             let mut game = Game::new(mode, &Settings::default());
@@ -271,7 +279,7 @@ mod tests {
 
     #[test]
     fn every_line_makes_the_tree_blossom() {
-        let size = (100, 34);
+        let size = (100, 68);
         let mut game = Game::new(GameMode::Zen, &Settings::default());
         let look = Look::of(GameMode::Zen, 1);
         let blossoms = [0, 30, 60, 100].map(|lines| {
@@ -279,7 +287,7 @@ mod tests {
             let landscape = landscape(&game, &PLAYING, size);
             let blossom = BLOSSOM.mix(look.ink, landscape.dimmed);
             let picture = landscape.paint(size, 0, &[]).picture;
-            let pixels = (0..2 * size.1).flat_map(|y| (0..size.0).map(move |x| (x, y)));
+            let pixels = (0..size.1).flat_map(|y| (0..size.0).map(move |x| (x, y)));
             let colors = pixels.filter_map(|(x, y)| picture.color_at(x, y));
             colors.filter(|color| *color == blossom).count()
         });
