@@ -702,11 +702,10 @@ fn draw_lines(u: &mut dyn Surface, room: &Room, sides: &[Side; 2]) {
     let y = room.floor() - pitch - font.height();
     for (i, side) in sides.iter().enumerate() {
         if !room.is_named {
+            // An opponent can claim anything, but there is only so much room.
+            let lines = side.lines.min(9_999).to_string();
             // The numbers are next to each other.
-            let mut texts = [
-                ("Lines", Ink::Muted),
-                (&side.lines.to_string(), Ink::Normal),
-            ];
+            let mut texts = [("Lines", Ink::Muted), (&lines, Ink::Normal)];
             if i == 1 {
                 texts.reverse();
             }

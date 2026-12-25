@@ -569,6 +569,7 @@ fn a_strange_opponent_cannot_break_the_screen() {
             wins: Some([u32::MAX, 0]),
             ..duel(&game, opponent)
         };
+        assert_tidy(&Screen::Duel(&duel, IN_A_MATCH));
         draw_all(&Screen::Duel(&duel, IN_A_MATCH));
         draw_all(&Screen::Duel(&duel, counting(Some(255))));
     };
