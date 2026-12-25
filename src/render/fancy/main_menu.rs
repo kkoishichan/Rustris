@@ -31,7 +31,8 @@ pub fn landscape(about: &MainMenu, size: (i32, i32)) -> Landscape {
     let room = Room::new(size);
     let horizon = horizon(size.1).min(room.about - 4);
     let Sun { x, radius, .. } = solo::sun(mode, size, 0.0);
-    let x = x.min(room.margin - glare(radius, horizon));
+    // The slopes that face it are bright as well.
+    let x = x.min(room.margin - 6 - glare(radius, horizon));
     let mut sun = Sun::new(x, horizon, radius, height);
     if mode == GameMode::Challenge {
         make_room_for_palace(&mut sun, horizon, size);

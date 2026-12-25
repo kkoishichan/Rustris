@@ -125,8 +125,9 @@ fn lost_words(screen: &Screen, size: (usize, usize)) -> Vec<String> {
         };
         let lowest = contrasts.iter().copied().fold(f32::MAX, f32::min);
         if mean <= least || lowest <= 2.2 {
+            let place = landscape(screen, (size.0 as i32, 2 * size.1 as i32), None).place;
             flaws.push(format!(
-                "{text}: {mean:.2}, at worst {lowest:.2} in {size:?}"
+                "{text}: {mean:.2}, at worst {lowest:.2} in {size:?}, {place:?}"
             ));
         }
     }

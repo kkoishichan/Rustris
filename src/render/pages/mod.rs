@@ -11,6 +11,7 @@ mod menu;
 mod records;
 mod slider;
 pub mod solo;
+mod statistics;
 #[cfg(test)]
 pub mod tests;
 
@@ -29,6 +30,7 @@ pub fn draw(u: &mut dyn Surface, screen: &Screen) {
         Screen::Main(about, menu) => main_menu::draw(u, about, *menu),
         Screen::Panel(menu) | Screen::Settings(_, _, menu) => menu::draw(u, *menu, [None, None]),
         Screen::Records(slide, records, menu) => records::draw(u, *slide, records, *menu),
+        Screen::Statistics(about, menu) => statistics::draw(u, about, *menu),
         Screen::Controls(menu, notes) => menu::draw(u, *menu, [None, Some(Note::of(notes))]),
         Screen::Lobby(lobby, menu) => lobby::draw(u, lobby, *menu),
         Screen::Solo(game, state) => solo::draw(u, game, state, keys),
@@ -173,7 +175,9 @@ struct Sheet {
     /// Where the notes begin, and what is in each of their lines: one below the title, and one above
     /// the keys.
     notes: [(i32, Vec<Row>); 2],
-    has_keys: bool,
+    /// How far the place is at least from what is below it. Without that, there is no line about the
+    /// keys.
+    margin: i32,
 }
 
 impl Sheet {
@@ -252,7 +256,7 @@ impl Sheet {
                 (title_end + distance, about),
                 (keys - heights[1] + lift, note),
             ],
-            has_keys,
+            margin,
         }
     }
 
@@ -268,7 +272,7 @@ impl Sheet {
         for (y, rows) in &self.notes {
             menu::write_rows(u, *y, rows, self.font);
         }
-        if self.has_keys {
+        if self.margin > 0 {
             write_keys(u, &menu.content.keys, 1, self.font, Ink::Quiet);
         }
     }

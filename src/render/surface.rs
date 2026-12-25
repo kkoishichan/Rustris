@@ -221,6 +221,12 @@ pub trait Surface {
         self.pane((x, y - margin), (width, font.height() + 2 * margin), ink);
     }
 
+    /// Shows how much there is of something as a pane behind its name and its number. The longer it is,
+    /// the more there is.
+    fn share(&mut self, place: (i32, i32), (width, pitch): (i32, i32), font: Font) {
+        self.mark(place, (width, pitch), font, Ink::Normal);
+    }
+
     /// Writes the word that is to be read on a board.
     fn write_word(&mut self, (x, y): (i32, i32), board: &Board) {
         let Some(word) = board.word else {

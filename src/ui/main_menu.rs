@@ -7,20 +7,20 @@ use super::console::Console;
 use super::{help, settings, solo, versus};
 use crate::audio::{Audio, Sfx};
 use crate::game::{GameMode, Settings};
-use crate::render::{MainMenu, ModeSlide, Panel, Screen, text};
-use crate::storage::{RANKED_MODES, Records, is_ranked};
+use crate::render::{MainMenu, Menu, Overview, Panel, Screen, Slide, text};
+use crate::storage::{History, RANKED_MODES, Records, SUMMARIES, Statistics, is_ranked};
 
-/// Lets the player turn to the previous or next of several modes.
-struct Modes {
-    all: &'static [GameMode],
+/// Lets the player turn to the previous or next of several modes, or of what else is among them.
+struct Modes<T: 'static> {
+    all: &'static [T],
     current: usize,
     /// Whether the last turn was to the next one, and when that was.
     turned: Option<(bool, Instant)>,
 }
 
-impl Modes {
+impl<T: Copy + PartialEq> Modes<T> {
     /// The first one takes the place of a mode that is not one of them.
-    fn new(all: &'static [GameMode], mode: GameMode) -> Self {
+    fn new(all: &'static [T], mode: T) -> Self {
         let current = all.iter().position(|other| *other == mode);
         Self {
             all,
@@ -29,12 +29,12 @@ impl Modes {
         }
     }
 
-    fn mode(&self) -> GameMode {
+    fn mode(&self) -> T {
         self.all[self.current]
     }
 
-    fn slide(&self) -> ModeSlide {
-        ModeSlide {
+    fn slide(&self) -> Slide<T> {
+        Slide {
             mode: self.mode(),
             arrival: self.turned.map(|(is_next, time)| (is_next, time.elapsed())),
         }
@@ -58,13 +58,14 @@ impl Modes {
 enum Item {
     Play,
     Records,
+    Statistics,
     Settings,
     Help,
     Quit,
 }
 
 pub fn run(console: &mut Console) -> io::Result<()> {
-    let mut records = Records::load();
+    let mut history = History::load();
     let mut modes = Modes::new(&GameMode::ALL, GameMode::Marathon);
     let mut cursor = Item::Play;
     let mut choices = None;
@@ -78,13 +79,14 @@ pub fn run(console: &mut Console) -> io::Result<()> {
         let menu = Panel::new("MAIN MENU")
             .item(Item::Play, text::mode(mode))
             .item(Item::Records, "Records")
+            .item(Item::Statistics, "Stats")
             .item(Item::Settings, "Settings")
             .item(Item::Help, "Help")
             .item(Item::Quit, "Quit")
             .keys(keys);
         let settings = console.settings;
         let objective = text::objective(mode, &settings);
-        let best = best_result(&records, mode, &settings);
+        let best = best_result(&history.records, mode, &settings);
         let alert = if console.can_save() {
             ""
         } else {
@@ -123,11 +125,12 @@ pub fn run(console: &mut Console) -> io::Result<()> {
         console.audio.play(Sfx::MenuSelect);
         match item {
             Item::Play if mode == GameMode::Versus => {
-                versus::run(console, choices.get_or_insert_default())?;
+                versus::run(console, choices.get_or_insert_default(), &mut history)?;
             }
-            Item::Play => solo::run(console, mode, &mut records)?,
+            Item::Play => solo::run(console, mode, &mut history)?,
             Item::Settings => settings::run(console, mode)?,
-            Item::Records => show_records(console, &records, mode)?,
+            Item::Records => show_records(console, &history.records, mode)?,
+            Item::Statistics => show_statistics(console, &history.statistics, mode)?,
             Item::Help => help::run(console)?,
             Item::Quit => {}
         }
@@ -143,16 +146,50 @@ fn best_result(records: &Records, mode: GameMode, settings: &Settings) -> String
     }
 }
 
+/// The keys of a page that has nothing to choose but the mode that it is about.
+const LEAF_KEYS: &str = "← → Mode   Esc Back";
+
 fn show_records(console: &mut Console, records: &Records, mode: GameMode) -> io::Result<()> {
-    let mut modes = Modes::new(&RANKED_MODES, mode);
-    let page = Panel::new("RECORDS").keys("← → Mode   Esc Back");
+    let modes = Modes::new(&RANKED_MODES, mode);
+    let page = Panel::new("RECORDS").keys(LEAF_KEYS);
+    leaf_through(console, modes, mode, &page, |slide, menu| {
+        Screen::Records(slide, records.list(slide.mode), menu)
+    })
+}
+
+fn show_statistics(
+    console: &mut Console,
+    statistics: &Statistics,
+    home: GameMode,
+) -> io::Result<()> {
+    let modes = Modes::new(&SUMMARIES, None);
+    let page = Panel::new("STATS").keys(LEAF_KEYS);
+    leaf_through(console, modes, home, &page, |slide, menu| {
+        let about = Overview {
+            slide,
+            home,
+            statistics,
+        };
+        Screen::Statistics(about, menu)
+    })
+}
+
+/// Shows a page about each of several modes until the player goes back to the main menu, where the mode
+/// `home` is selected.
+fn leaf_through<'m, T: Copy + PartialEq + Into<Option<GameMode>>>(
+    console: &mut Console,
+    mut modes: Modes<T>,
+    home: GameMode,
+    page: &'m Panel<()>,
+    screen: impl Fn(Slide<T>, Menu<'m>) -> Screen<'m>,
+) -> io::Result<()> {
     // The press that has opened the page does not close it.
     console.settle_key(KeyCode::Enter);
     loop {
-        let mode = modes.mode();
-        console.audio.play_from_afar(mode);
-        let screen = |menu| Screen::Records(modes.slide(), records.list(mode), menu);
-        match console.ask_on(screen, &page, &mut ())? {
+        let mode = modes.mode().into();
+        console.audio.play_from_afar(mode.unwrap_or(home));
+        let screen = |menu| screen(modes.slide(), menu);
+        match console.ask_on(screen, page, &mut ())? {
             (KeyCode::Esc | KeyCode::Enter, ()) => {
                 console.audio.play(Sfx::MenuBack);
                 return Ok(());

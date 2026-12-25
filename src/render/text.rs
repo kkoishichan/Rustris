@@ -40,8 +40,24 @@ pub fn grouped(number: u32) -> String {
 
 /// So many of something, like "1 line" and "1,234 lines".
 pub fn count(number: u32, noun: &str) -> String {
-    let ending = if number == 1 { "" } else { "s" };
+    let ending = match number {
+        1 => "",
+        _ if noun.ends_with("ch") => "es",
+        _ => "s",
+    };
     format!("{} {noun}{ending}", grouped(number))
+}
+
+/// A long time, as precisely as anybody wants to know.
+pub fn duration(time: Duration) -> String {
+    let secs = time.as_secs();
+    let (hours, minutes) = (secs / 3600, secs / 60 % 60);
+    match hours {
+        0 if minutes == 0 => format!("{secs}s"),
+        0 => format!("{minutes}m {}s", secs % 60),
+        1..100 => format!("{hours}h {minutes}m"),
+        _ => format!("{}h", grouped(hours.try_into().unwrap_or(u32::MAX))),
+    }
 }
 
 pub fn mode(mode: GameMode) -> &'static str {
@@ -59,10 +75,15 @@ pub fn mode(mode: GameMode) -> &'static str {
 
 /// What the leaderboard of a mode is ordered by.
 pub fn result(record: &ScoreRecord, mode: GameMode) -> String {
+    value(record.value(mode), mode)
+}
+
+/// The same if there is nothing left of a game but that.
+pub fn value(value: u32, mode: GameMode) -> String {
     if is_ranked_by_time(mode) {
-        time(Duration::from_millis(record.time.unwrap_or(0)))
+        time(Duration::from_millis(value.into()))
     } else {
-        grouped(record.score)
+        grouped(value)
     }
 }
 
@@ -226,6 +247,23 @@ mod tests {
         }
         for (number, expected) in [(0, "0 lines"), (1, "1 line"), (1024, "1,024 lines")] {
             assert_eq!(count(number, "line"), expected);
+        }
+        assert_eq!([1, 2].map(|n| count(n, "match")), ["1 match", "2 matches"]);
+    }
+
+    #[test]
+    fn long_times_are_easy_to_read() {
+        for (secs, expected) in [
+            (0, "0s"),
+            (59, "59s"),
+            (60, "1m 0s"),
+            (3599, "59m 59s"),
+            (3600, "1h 0m"),
+            (45_296, "12h 34m"),
+            (359_999, "99h 59m"),
+            (4_446_000, "1,235h"),
+        ] {
+            assert_eq!(duration(Duration::from_secs(secs)), expected);
         }
     }
 

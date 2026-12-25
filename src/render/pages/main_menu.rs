@@ -10,7 +10,9 @@ use crate::render::panel::Menu;
 use crate::render::surface::{Ink, Surface};
 
 /// How many items there are below the mode.
-const ITEMS: usize = 4;
+const ITEMS: usize = 5;
+/// The one that takes the most columns.
+const WIDEST: &str = "Settings";
 /// How high the title is if it is not enlarged.
 const TITLE: i32 = 14;
 /// In windows that are narrower than this, what there is to say about a mode takes two lines: in the
@@ -18,8 +20,6 @@ const TITLE: i32 = 14;
 const WIDE: [i32; 2] = [60, 116];
 /// The least that letters of our own need for that.
 const LEAST: i32 = 70;
-/// Between two columns of items.
-const GAP: i32 = 12;
 
 /// Where everything is in a window of a certain size, in rows of pixels.
 pub struct Room {
@@ -32,23 +32,26 @@ pub struct Room {
     pub mode: i32,
     pub about: i32,
     items: i32,
-    /// How many items are one below the other, and how far it is from one to the next.
-    rows: usize,
+    /// How many items there can be side by side, and how far it is from there to what is below them.
+    columns: usize,
     pitch: i32,
-    /// How wide the pane is that shows which of them is selected.
+    /// How wide each of them is, and how much wider the pane is on each side that shows which of them
+    /// is selected.
     width: i32,
+    padding: i32,
 }
 
 impl Room {
     /// For a window with these columns and rows of pixels.
     pub fn new(size: (i32, i32)) -> Self {
-        // How many items are one below the other, how far it is from one to the next, and from what
-        // there is to say about the mode to the mode and to the items.
-        const WAYS: [(usize, i32, [i32; 2]); 4] = [
-            (ITEMS, 10, [6, 8]),
-            (ITEMS, 8, [4, 6]),
-            (ITEMS, 8, [4, 4]),
-            (ITEMS / 2, 8, [4, 4]),
+        // How many items are side by side, how far it is from there to what is below them, and from
+        // what there is to say about the mode to the mode and to the items.
+        const WAYS: [(usize, i32, [i32; 2]); 5] = [
+            (1, 10, [6, 8]),
+            (1, 8, [4, 6]),
+            (1, 8, [4, 4]),
+            (3, 8, [4, 4]),
+            (2, 8, [4, 4]),
         ];
         let fonts = [Font::Large, Font::Small].into_iter();
         let mut fonts = fonts.flat_map(|font| WAYS.map(|way| (font, way)));
@@ -60,18 +63,26 @@ impl Room {
     fn with_letters(
         (width, height): (i32, i32),
         font: Font,
-        (rows, pitch, gaps): (usize, i32, [i32; 2]),
+        (columns, pitch, gaps): (usize, i32, [i32; 2]),
     ) -> Option<Self> {
         let small = Font::Small;
         let margin = slider::margin(width, &GameMode::ALL, font);
         let title = TITLE * scale_for((width, height));
         let lines = if width < WIDE[1] { 2 } else { 1 };
         let about = lines * small.pitch() - small.margin();
-        let items = (rows as i32 - 1) * pitch + small.height();
+        let items = (ITEMS.div_ceil(columns) as i32 - 1) * pitch + small.height();
         let needed = title + font.height() + gaps[0] + about + gaps[1] + items;
         // At least two pixels between all that and the edges of the window, and some more if possible.
         let spare = height - needed - 6;
         if spare < 0 || margin < 2 || width < LEAST {
+            return None;
+        }
+        // Three of them side by side are closer together where there is little room.
+        let padding = if columns > 2 && width < 120 { 2 } else { 4 };
+        let count = columns as i32;
+        let free = width - 4 - 2 * padding - (count - 1) * gap_between(padding);
+        let item = (free / count).min((width - 28) / 2).min(40);
+        if item + 2 * padding < small.width(WIDEST) + 2 {
             return None;
         }
         // Whole rows of cells are the only ones that can have a pane.
@@ -84,9 +95,10 @@ impl Room {
             mode: about - gaps[0] - font.height(),
             about,
             items,
-            rows,
+            columns,
             pitch,
-            width: 40.min((width - 28) / 2),
+            width: item,
+            padding,
         })
     }
 
@@ -124,14 +136,15 @@ impl Room {
         Some((width - texts) / 2)
     }
 
-    fn grid(&self) -> Grid {
-        Grid::new(self.fonts[1], self.pitch)
+    /// How many columns so many items take side by side.
+    fn width_of(&self, count: usize) -> i32 {
+        let gap = gap_between(self.padding);
+        count as i32 * (self.width + gap) - gap
     }
 
-    /// How many columns the items take, with the pane that can be around them.
+    /// The same for all items, with the pane that can be around them.
     pub fn width_of_items(&self) -> i32 {
-        let count = ITEMS.div_ceil(self.rows) as i32;
-        count * (self.width + GAP) - GAP + 2 * self.grid().padding
+        self.width_of(self.columns) + 2 * self.padding
     }
 
     /// In the font of the terminal.
@@ -152,11 +165,17 @@ impl Room {
             mode: about - 2 - font.height(),
             about,
             items,
-            rows: ITEMS,
+            columns: 1,
             pitch,
             width: 12,
+            padding: 1,
         }
     }
+}
+
+/// How far two items are from each other. There is some room between their panes.
+fn gap_between(padding: i32) -> i32 {
+    3 * padding
 }
 
 pub fn draw(u: &mut dyn Surface, about: &MainMenu, menu: Menu) {
@@ -174,7 +193,8 @@ pub fn draw(u: &mut dyn Surface, about: &MainMenu, menu: Menu) {
     // What has gone wrong is at the bottom, or else it takes the place of something else.
     let last = last_line(font, height);
     let alert_at = if font == Font::Plain { last - 4 } else { last };
-    let has_place = room.items + room.rows as i32 * room.pitch + 2 <= alert_at;
+    let rows = ITEMS.div_ceil(room.columns) as i32;
+    let has_place = room.items + rows * room.pitch + 2 <= alert_at;
     let best = if has_place || about.alert.is_empty() {
         (about.best, Ink::Muted)
     } else {
@@ -198,13 +218,17 @@ pub fn draw(u: &mut dyn Surface, about: &MainMenu, menu: Menu) {
         }
     }
 
-    let grid = room.grid();
-    let mut x = (width - room.width_of_items()) / 2 + grid.padding;
+    let mut grid = Grid::new(font, room.pitch);
+    grid.padding = room.padding;
     let end = menu.content.lines.len();
-    for start in (1..end).step_by(room.rows) {
-        let lines = start..(start + room.rows).min(end);
-        Column::new(menu, lines, grid, room.width).draw(u, (x, room.items));
-        x += room.width + GAP;
+    let rows = (room.items..).step_by(room.pitch as usize);
+    for (y, start) in rows.zip((1..end).step_by(room.columns)) {
+        let items = start..(start + room.columns).min(end);
+        let mut x = (width - room.width_of(items.len())) / 2;
+        for item in items {
+            Column::new(menu, item..item + 1, grid, room.width).draw(u, (x, y));
+            x += room.width_of(2) - room.width;
+        }
     }
 
     if room.has_keys() {

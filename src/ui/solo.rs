@@ -10,7 +10,7 @@ use super::{help, settings};
 use crate::audio::Sfx;
 use crate::game::{BoardSnapshot, Game, GameMode, LAST_SECONDS, Phase};
 use crate::render::{Duel, DuelState, Ending, Panel, Screen, SoloState, Tone, text};
-use crate::storage::{Placement, Records, ScoreRecord, is_ranked};
+use crate::storage::{History, Placement, ScoreRecord, is_ranked};
 
 /// Starts over, from the pause menu or after a game.
 const RETRY_KEY: KeyCode = KeyCode::Char('r');
@@ -28,7 +28,7 @@ enum End {
 }
 
 /// Plays single-player games until the player goes back to the main menu.
-pub fn run(console: &mut Console, mode: GameMode, records: &mut Records) -> io::Result<()> {
+pub fn run(console: &mut Console, mode: GameMode, history: &mut History) -> io::Result<()> {
     loop {
         console.audio.stop_bgm();
         let mut session = Session::prepare(Game::new(mode, &console.settings));
@@ -39,7 +39,7 @@ pub fn run(console: &mut Console, mode: GameMode, records: &mut Records) -> io::
         let is_finished = matches!(end, Ok(End::Finished)) || game.cleared();
         // Whoever quits the program has had enough as well.
         let counts = is_finished || can_end_any_time(mode);
-        let placement = if counts { records.submit(game) } else { None };
+        let placement = history.keep(game, counts);
         let again = match end? {
             End::Finished => {
                 let is_first = placement.as_ref().is_some_and(|new| new.rank == 0);
@@ -47,7 +47,7 @@ pub fn run(console: &mut Console, mode: GameMode, records: &mut Records) -> io::
                     game,
                     opponent: opponent.map(|opponent| opponent.board()),
                     placement,
-                    best_other: records.list(mode).get(usize::from(is_first)),
+                    best_other: history.records.list(mode).get(usize::from(is_first)),
                 };
                 show_result(console, &outcome)?
             }

@@ -1,7 +1,11 @@
 //! What is kept between two runs of the game. Each kind has a JSON file of its own.
 
+mod date;
+mod history;
+mod per_mode;
 mod preferences;
 mod records;
+mod statistics;
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -11,10 +15,12 @@ use std::process;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+pub use history::History;
 pub use preferences::{Preferences, PreferencesFile, Style};
 pub use records::{
     MAX_RECORDS, Placement, RANKED_MODES, Records, ScoreRecord, is_ranked, is_ranked_by_time,
 };
+pub use statistics::{SUMMARIES, Statistics, Summary};
 
 /// Where a file of the game belongs, given the directory that the system has for its kind.
 fn path_in(dir: Option<PathBuf>, name: &str) -> PathBuf {
@@ -78,6 +84,8 @@ fn set_aside(path: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::*;
 
     /// A directory of its own for each test, removed afterwards.
@@ -85,7 +93,11 @@ mod tests {
 
     impl TempDir {
         pub fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("rustris-{}-{name}", process::id()));
+            // Tests run at the same time, and nobody notices if two of them choose the same name.
+            static COUNT: AtomicU32 = AtomicU32::new(0);
+            let number = COUNT.fetch_add(1, Ordering::Relaxed);
+            let name = format!("rustris-{}-{number}-{name}", process::id());
+            let dir = std::env::temp_dir().join(name);
             fs::create_dir_all(&dir).unwrap();
             Self(dir)
         }

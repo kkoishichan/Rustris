@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::game::GameMode;
 use crate::render::letters::Font;
 use crate::render::surface::{Align, Ink, Surface};
-use crate::render::{ModeSlide, text};
+use crate::render::{Slide, text};
 
 /// How much of the way a name still has in front of it in every step until it is at its place.
 const WAY: [f32; 4] = [0.55, 0.26, 0.1, 0.03];
@@ -23,29 +23,31 @@ fn triangles(font: Font) -> ([&'static str; 2], Font, i32, i32) {
     }
 }
 
-fn widest(modes: &[GameMode], font: Font) -> i32 {
-    let names = modes.iter().map(|mode| text::mode(*mode));
-    names.map(|name| font.half_columns(name)).max().unwrap_or(0)
+/// What is among the modes without being one stands for all of them.
+fn name_of(mode: impl Into<Option<GameMode>>) -> &'static str {
+    mode.into().map_or("All modes", text::mode)
 }
 
 /// How many columns are free on each side, whatever the current mode is.
 pub fn margin(width: i32, modes: &[GameMode], font: Font) -> i32 {
     let ([left, _], small, _, gap) = triangles(font);
-    width / 2 - (widest(modes, font) / 2 + gap + small.half_columns(left)) / 2
+    let widths = modes.iter().map(|mode| font.half_columns(name_of(*mode)));
+    let widest = widths.max().unwrap_or(0);
+    width / 2 - (widest / 2 + gap + small.half_columns(left)) / 2
 }
 
 /// Writes the name of the current one of several modes into the middle of the window. The triangles are
 /// where they belong beside it, even if it is still on its way.
-pub fn draw(
+pub fn draw<T: Copy + PartialEq + Into<Option<GameMode>>>(
     u: &mut dyn Surface,
     y: i32,
-    modes: &[GameMode],
-    slide: ModeSlide,
+    modes: &[T],
+    slide: Slide<T>,
     font: Font,
     ink: Ink,
 ) {
     let (middle, _) = u.size();
-    let name = text::mode(slide.mode);
+    let name = name_of(slide.mode);
     let width = font.half_columns(name);
     let start = middle - width / 2;
     let ([left, right], small, below, gap) = triangles(font);
@@ -70,7 +72,7 @@ pub fn draw(
     } else {
         (-1.0, current + 1)
     };
-    let before = text::mode(modes[before % modes.len()]);
+    let before = name_of(modes[before % modes.len()]);
     // There is as much between both names as between a name and both triangles.
     let way = (width + font.half_columns(before)) as f32 / 2.0 + 2.0 * gap as f32;
     // Nothing can be seen outside of the triangles or close to them.

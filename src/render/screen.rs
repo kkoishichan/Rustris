@@ -3,7 +3,7 @@ use std::time::Duration;
 use super::duel::Duel;
 use super::panel::Menu;
 use crate::game::{Game, GameMode};
-use crate::storage::ScoreRecord;
+use crate::storage::{ScoreRecord, Statistics};
 
 /// What there is to see, whatever it looks like.
 pub enum Screen<'a> {
@@ -15,6 +15,8 @@ pub enum Screen<'a> {
     Settings(GameMode, u32, Menu<'a>),
     /// The leaderboard of a mode, best result first. The menu has a title, but nothing to choose.
     Records(ModeSlide, &'a [ScoreRecord], Menu<'a>),
+    /// What the player has done so far. The same goes for the menu.
+    Statistics(Overview<'a>, Menu<'a>),
     /// What the keys do, and what else is good to know. Those texts come in parts, which are below each
     /// other in a narrow window.
     Controls(Menu<'a>, &'a [&'a [&'a str]]),
@@ -26,13 +28,23 @@ pub enum Screen<'a> {
     Duel(&'a Duel<'a>, DuelState<'a>),
 }
 
-/// The one of several modes that can be seen.
+/// The one of several modes that can be seen, or something else that is among them.
 #[derive(Clone, Copy)]
-pub struct ModeSlide {
-    pub mode: GameMode,
+pub struct Slide<T> {
+    pub mode: T,
     /// How long ago the player has turned to it, and whether it is the one after the last one that
     /// could be seen, not the one before it.
     pub arrival: Option<(bool, Duration)>,
+}
+
+pub type ModeSlide = Slide<GameMode>;
+
+/// What the player has done so far, in one mode or in all of them.
+pub struct Overview<'a> {
+    pub slide: Slide<Option<GameMode>>,
+    /// The mode that the player comes from. All of them together have no place of their own.
+    pub home: GameMode,
+    pub statistics: &'a Statistics,
 }
 
 /// What the main menu says about the mode that is selected.
@@ -104,6 +116,7 @@ impl Screen<'_> {
             | Self::Panel(menu)
             | Self::Settings(_, _, menu)
             | Self::Records(_, _, menu)
+            | Self::Statistics(_, menu)
             | Self::Controls(menu, _)
             | Self::Lobby(_, menu)
             | Self::Solo(_, SoloState::Paused(menu) | SoloState::Over { menu, .. })

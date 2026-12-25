@@ -25,6 +25,7 @@ pub enum Thing {
     Pane,
     Meter(f32),
     Bar(Ink),
+    Share,
     Board {
         word: Option<String>,
         progress: Option<f32>,
@@ -225,6 +226,11 @@ impl Surface for Sketch {
         self.things.push((Thing::Bar(ink), Area::new(corner, size)));
     }
 
+    fn share(&mut self, corner: (i32, i32), (width, _): (i32, i32), font: Font) {
+        let area = Area::new(corner, (width, font.height()));
+        self.things.push((Thing::Share, area));
+    }
+
     fn board(&mut self, (x, y): (i32, i32), board: &Board) {
         let (width, height) = (10 * board.block, 20 * board.block);
         let thing = Thing::Board {
@@ -279,7 +285,9 @@ fn flaws(screen: &Screen, size: (usize, usize)) -> Vec<String> {
         }
         for (other, place) in &things[..i] {
             let is_on_a_pane = *other == Thing::Pane && place.contains(area);
-            if area.overlaps(place) && !is_on_a_pane {
+            // They end wherever they have to.
+            let is_on_a_share = *other == Thing::Share;
+            if area.overlaps(place) && !is_on_a_pane && !is_on_a_share {
                 flaws.push(format!(
                     "{thing:?} and {other:?} meet at {area:?} and {place:?}"
                 ));
@@ -960,9 +968,10 @@ fn the_main_menu_leaves_nothing_out() {
     let menu = Panel::new("")
         .item(0, "Ultra")
         .item(1, "Records")
-        .item(2, "Settings")
-        .item(3, "Help")
-        .item(4, "Quit")
+        .item(2, "Stats")
+        .item(3, "Settings")
+        .item(4, "Help")
+        .item(5, "Quit")
         .keys("Enter Play");
     let about = |alert| MainMenu {
         mode: resting(GameMode::Ultra),
@@ -983,10 +992,10 @@ fn the_main_menu_leaves_nothing_out() {
         // What has gone wrong matters more than everything else that there is to say.
         let alert = "Settings not saved";
         let sketch = Sketch::of(&Screen::Main(about(alert), menu.at(0)), size);
-        for text in [alert, "Records", "Settings", "Help", "Quit"] {
+        for text in [alert, "Records", "Stats", "Settings", "Help", "Quit"] {
             assert!(sketch.shows(text), "{text} in {size:?}");
         }
-        for (cursor, item) in ["Ultra", "Records", "Settings", "Help", "Quit"]
+        for (cursor, item) in ["Ultra", "Records", "Stats", "Settings", "Help", "Quit"]
             .into_iter()
             .enumerate()
         {
@@ -1005,6 +1014,7 @@ fn the_main_menu_leaves_nothing_out() {
                 "Most points in 2:00",
                 "Unranked settings",
                 "Records",
+                "Stats",
                 "Settings",
                 "Help",
                 "Quit",

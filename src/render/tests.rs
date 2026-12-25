@@ -8,7 +8,7 @@ use crate::game::tests::clear_first_line;
 use crate::game::{
     Action, BoardSnapshot, Game, GameMode, GarbageAttack, Phase, Queue, Setting, Settings,
 };
-use crate::storage::{RANKED_MODES, ScoreRecord};
+use crate::storage::{RANKED_MODES, SUMMARIES, ScoreRecord, Statistics};
 
 /// Columns and rows of windows that make a difference to one of the styles, or that are just strange.
 const SIZES: [(usize, usize); 9] = [
@@ -85,6 +85,23 @@ pub fn quiet_game(mode: GameMode) -> Game {
         game.update(now);
     }
     game
+}
+
+/// Somebody who has played a lot in every mode.
+pub fn statistics() -> Statistics {
+    let results = [120_480, 98_200, 251_060].repeat(10);
+    let summary = format!(
+        r#"{{"games": 1234, "wins": 567, "time": 356400000, "lines": 123456, "results": {results:?},
+        "tally": {{"pieces": [45678,45678,45678,45678,45678,45678,45678], "clears": [34567,12345,2345,12345],
+        "t_spins": [0,1234,0,0], "all_clears": 123, "longest_combo": 18, "sent": 123456}}}}"#
+    );
+    let modes =
+        GameMode::ALL.map(|mode| format!(r#""{}": {summary}"#, text::mode(mode).to_lowercase()));
+    let all = format!(
+        r#"{{"since": "2026-12-24T12:00:00Z", "modes": {{{}}}}}"#,
+        modes.join(",")
+    );
+    serde_json::from_str(&all).unwrap()
 }
 
 /// Like the settings of a mode or the finer points of the rules, with everything that there can be to
@@ -188,13 +205,14 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
         let start = Panel::new("MAIN MENU")
             .item(0, text::mode(mode))
             .item(1, "Records")
-            .item(2, "Settings")
-            .item(3, "Help")
-            .item(4, "Quit")
+            .item(2, "Stats")
+            .item(3, "Settings")
+            .item(4, "Help")
+            .item(5, "Quit")
             .keys("← → Mode   ↑ ↓ Select   Enter OK");
         let page = settings_page(mode, false);
         for &level in levels {
-            for cursor in 0..=4 {
+            for cursor in 0..=5 {
                 let about = MainMenu {
                     mode: resting(mode),
                     level,
@@ -271,6 +289,20 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
                 &records[..count],
                 page.at(()),
             ));
+        }
+    }
+    let page = Panel::new("STATS").keys("← → Mode   Esc Back");
+    for statistics in [Statistics::default(), statistics()] {
+        for mode in SUMMARIES {
+            let about = Overview {
+                slide: Slide {
+                    mode,
+                    arrival: None,
+                },
+                home: GameMode::Marathon,
+                statistics: &statistics,
+            };
+            show(&Screen::Statistics(about, page.at(())));
         }
     }
     let versus = Panel::new("VERSUS")

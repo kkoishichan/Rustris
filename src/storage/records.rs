@@ -1,10 +1,12 @@
 //! The leaderboards.
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use super::date::timestamp;
+use super::per_mode::PerMode;
 use crate::game::{Game, GameMode, Setting, Settings};
 
 pub const MAX_RECORDS: usize = 10;
@@ -28,19 +30,46 @@ pub struct ScoreRecord {
     pub date: String,
 }
 
+impl ScoreRecord {
+    /// The result of a game that is over, if it can be compared to others.
+    pub fn of(game: &Game) -> Option<Self> {
+        let counts = match game.mode {
+            GameMode::Sprint => game.cleared(),
+            _ => game.score > 0,
+        };
+        let is_ranked = counts && is_ranked(game.mode, &game.settings);
+        is_ranked.then(|| Self {
+            score: game.score,
+            lines: game.lines,
+            level: game.level,
+            time: Some(game.elapsed().as_millis() as u64),
+            date: timestamp(SystemTime::now()),
+        })
+    }
+
+    /// What it is ranked by: points, or the time in milliseconds.
+    pub fn value(&self, mode: GameMode) -> u32 {
+        if is_ranked_by_time(mode) {
+            let time = self.time.map(|millis| u32::try_from(millis).ok());
+            time.flatten().unwrap_or(u32::MAX)
+        } else {
+            self.score
+        }
+    }
+}
+
+/// Whether the first of two results is better in this mode.
+fn is_better(mode: GameMode, value: u32, other: u32) -> bool {
+    if is_ranked_by_time(mode) {
+        value < other
+    } else {
+        value > other
+    }
+}
+
 /// The leaderboards, best result first.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Records {
-    marathon: Vec<ScoreRecord>,
-    sprint: Vec<ScoreRecord>,
-    ultra: Vec<ScoreRecord>,
-    #[serde(default)]
-    endless: Vec<ScoreRecord>,
-    #[serde(default)]
-    classic: Vec<ScoreRecord>,
-    #[serde(default)]
-    challenge: Vec<ScoreRecord>,
-}
+pub struct Records(PerMode<Vec<ScoreRecord>>);
 
 /// How a game that made it into the leaderboard did.
 #[derive(Debug, PartialEq, Eq)]
@@ -90,41 +119,15 @@ impl Records {
 
     /// The results for `mode`, if they are recorded.
     pub fn list(&self, mode: GameMode) -> &[ScoreRecord] {
-        match mode {
-            GameMode::Marathon => &self.marathon,
-            GameMode::Sprint => &self.sprint,
-            GameMode::Ultra => &self.ultra,
-            GameMode::Endless => &self.endless,
-            GameMode::Classic => &self.classic,
-            GameMode::Challenge => &self.challenge,
-            GameMode::Zen | GameMode::Versus => &[],
-        }
+        &self.0[mode]
     }
 
-    /// Enters a finished game into the leaderboard, if it is good enough.
-    pub fn submit(&mut self, game: &Game) -> Option<Placement> {
-        self.submit_to(&records_path(), game)
+    /// Enters a result into the leaderboard, if it is good enough.
+    pub fn submit(&mut self, mode: GameMode, record: ScoreRecord) -> Option<Placement> {
+        self.submit_to(&records_path(), mode, record)
     }
 
-    fn submit_to(&mut self, path: &Path, game: &Game) -> Option<Placement> {
-        let counts = match game.mode {
-            GameMode::Sprint => game.cleared(),
-            _ => game.score > 0,
-        };
-        if !counts || !is_ranked(game.mode, &game.settings) {
-            return None;
-        }
-        let record = ScoreRecord {
-            score: game.score,
-            lines: game.lines,
-            level: game.level,
-            time: Some(game.elapsed().as_millis() as u64),
-            date: timestamp(SystemTime::now()),
-        };
-        self.enter(game.mode, record, path)
-    }
-
-    fn enter(&mut self, mode: GameMode, record: ScoreRecord, path: &Path) -> Option<Placement> {
+    fn submit_to(&mut self, path: &Path, mode: GameMode, record: ScoreRecord) -> Option<Placement> {
         // Another running game may have saved results in the meantime.
         self.merge(super::load(path));
         let rank = self.insert(mode, record)?;
@@ -133,22 +136,9 @@ impl Records {
     }
 
     fn insert(&mut self, mode: GameMode, record: ScoreRecord) -> Option<usize> {
-        let list = match mode {
-            GameMode::Marathon => &mut self.marathon,
-            GameMode::Sprint => &mut self.sprint,
-            GameMode::Ultra => &mut self.ultra,
-            GameMode::Endless => &mut self.endless,
-            GameMode::Classic => &mut self.classic,
-            GameMode::Challenge => &mut self.challenge,
-            GameMode::Zen | GameMode::Versus => return None,
-        };
-        let beats = |other: &ScoreRecord| {
-            if is_ranked_by_time(mode) {
-                record.time.unwrap_or(u64::MAX) < other.time.unwrap_or(u64::MAX)
-            } else {
-                record.score > other.score
-            }
-        };
+        let list = &mut self.0[mode];
+        let value = record.value(mode);
+        let beats = |other: &ScoreRecord| is_better(mode, value, other.value(mode));
         let rank = list.iter().position(beats).unwrap_or(list.len());
         if rank >= MAX_RECORDS {
             return None;
@@ -159,37 +149,9 @@ impl Records {
     }
 }
 
-/// ISO 8601 in UTC.
-fn timestamp(at: SystemTime) -> String {
-    let secs = at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    let (year, month, day) = civil_from_days(secs / 86_400);
-    let (hour, minute, second) = (secs / 3600 % 24, secs / 60 % 60, secs % 60);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
-}
-
-/// Gregorian date of a number of days since 1970-01-01 (Howard Hinnant's `civil_from_days`).
-fn civil_from_days(days: u64) -> (u64, u64, u64) {
-    let days = days + 719_468;
-    let era = days / 146_097;
-    let day_of_era = days % 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    };
-    let year = year_of_era + era * 400 + u64::from(month <= 2);
-    (year, month, day)
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::time::Duration;
 
     use super::super::load;
     use super::super::tests::TempDir;
@@ -272,23 +234,20 @@ mod tests {
 
     #[test]
     fn every_score_counts_except_that_of_a_sprint_that_ended_early() {
-        let dir = TempDir::new("submit");
         for mode in RANKED_MODES {
             for score in [0, 1] {
                 let mut game = Game::new(mode, &Settings::default());
                 game.score = score;
-                let placement = Records::default().submit_to(&dir.file(), &game);
                 let expected = mode != GameMode::Sprint && score > 0;
-                assert_eq!(placement.is_some(), expected, "{mode:?}, score {score}");
+                let is_there = ScoreRecord::of(&game).is_some();
+                assert_eq!(is_there, expected, "{mode:?}, score {score}");
             }
         }
     }
 
     #[test]
     fn a_completed_sprint_counts_if_it_has_the_standard_length() {
-        let dir = TempDir::new("sprint");
-        let mut records = Records::default();
-        let mut sprint = |sprint_goal| {
+        let sprint = |sprint_goal| {
             let settings = Settings {
                 sprint_goal,
                 ..Settings::default()
@@ -296,17 +255,17 @@ mod tests {
             let mut game = Game::new(GameMode::Sprint, &settings);
             game.lines = 39;
             let time = clear_first_line(&mut game);
-            let placement = records.submit_to(&dir.file(), &game);
-            (placement.is_some(), game.score, time.as_millis() as u64)
+            (ScoreRecord::of(&game), game.score, time.as_millis() as u32)
         };
-        assert!(!sprint(10).0);
-        let (counts, score, time) = sprint(40);
-        assert!(counts);
-        let [entry] = records.list(GameMode::Sprint) else {
-            panic!("one result was submitted: {records:?}")
+        assert_eq!(sprint(10).0, None);
+        let (Some(result), score, time) = sprint(40) else {
+            panic!("it counts")
         };
-        assert_eq!((entry.lines, entry.level), (40, 1));
-        assert_eq!((entry.score, entry.time), (score, Some(time)));
+        assert_eq!((result.lines, result.level), (40, 1));
+        assert_eq!(
+            (result.score, result.value(GameMode::Sprint)),
+            (score, time)
+        );
     }
 
     #[test]
@@ -314,7 +273,7 @@ mod tests {
         let dir = TempDir::new("restart");
         let path = dir.file();
         let mut records = Records::default();
-        let placement = records.enter(GameMode::Endless, record(100, 0), &path);
+        let placement = records.submit_to(&path, GameMode::Endless, record(100, 0));
         assert_eq!(
             placement,
             Some(Placement {
@@ -346,9 +305,9 @@ mod tests {
         let dir = TempDir::new("two");
         let path = dir.file();
         let [mut first, mut second] = [Records::default(), Records::default()];
-        first.enter(GameMode::Ultra, record(1, 0), &path);
-        second.enter(GameMode::Ultra, record(2, 0), &path);
-        first.enter(GameMode::Ultra, record(3, 0), &path);
+        first.submit_to(&path, GameMode::Ultra, record(1, 0));
+        second.submit_to(&path, GameMode::Ultra, record(2, 0));
+        first.submit_to(&path, GameMode::Ultra, record(3, 0));
         for records in [first, load(&path)] {
             assert_eq!(scores(&records, GameMode::Ultra), [3, 2, 1]);
         }
@@ -360,7 +319,8 @@ mod tests {
         let blocker = dir.0.join("blocker");
         fs::write(&blocker, "a file, not a directory").unwrap();
         let mut records = Records::default();
-        let placement = records.enter(GameMode::Ultra, record(1, 0), &blocker.join("r.json"));
+        let path = blocker.join("r.json");
+        let placement = records.submit_to(&path, GameMode::Ultra, record(1, 0));
         assert_eq!(
             placement,
             Some(Placement {
@@ -368,21 +328,8 @@ mod tests {
                 saved: false
             })
         );
-        records.enter(GameMode::Ultra, record(2, 0), &dir.file());
+        records.submit_to(&dir.file(), GameMode::Ultra, record(2, 0));
         let saved = load(&dir.file());
         assert_eq!(scores(&saved, GameMode::Ultra), [2, 1]);
-    }
-
-    #[test]
-    fn dates_are_right() {
-        for (secs, expected) in [
-            (0, "1970-01-01T00:00:00Z"),
-            (951_782_399, "2000-02-28T23:59:59Z"),
-            (951_782_400, "2000-02-29T00:00:00Z"),
-            (1_709_251_199, "2024-02-29T23:59:59Z"),
-            (4_107_542_400, "2100-03-01T00:00:00Z"),
-        ] {
-            assert_eq!(timestamp(UNIX_EPOCH + Duration::from_secs(secs)), expected);
-        }
     }
 }

@@ -16,6 +16,7 @@ use crate::audio::Sfx;
 use crate::game::GameMode;
 use crate::net::NetError;
 use crate::render::{Panel, Screen, text};
+use crate::storage::History;
 
 /// How long to wait for a key before looking at the network again.
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
@@ -59,7 +60,7 @@ fn menu(cursor: Item) -> Panel<Item> {
         .menu_keys("Esc Back")
 }
 
-pub fn run(console: &mut Console, choices: &mut Choices) -> io::Result<()> {
+pub fn run(console: &mut Console, choices: &mut Choices, history: &mut History) -> io::Result<()> {
     let mut cursor = choices.item;
     loop {
         console.audio.play_from_afar(GameMode::Versus);
@@ -78,8 +79,8 @@ pub fn run(console: &mut Console, choices: &mut Choices) -> io::Result<()> {
         choices.item = item;
         let address = &mut choices.address;
         let exit = match item {
-            Item::Host => lobby::host(console, address)?,
-            _ => lobby::join(console, address)?,
+            Item::Host => lobby::host(console, address, history)?,
+            _ => lobby::join(console, address, history)?,
         };
         if exit == Exit::MainMenu {
             return Ok(());

@@ -1,0 +1,37 @@
+//! Everything that is kept about the games of the player.
+
+use super::{Placement, Records, ScoreRecord, Statistics};
+use crate::game::{Game, GameMode};
+
+pub struct History {
+    pub records: Records,
+    pub statistics: Statistics,
+}
+
+impl History {
+    pub fn load() -> Self {
+        Self {
+            records: Records::load(),
+            statistics: Statistics::load(),
+        }
+    }
+
+    /// Keeps a game that is over. Unless it `counts`, it has led to no result. Returns where that is
+    /// among the best ones, if it is one of them.
+    pub fn keep(&mut self, game: &Game, counts: bool) -> Option<Placement> {
+        let mode = game.mode;
+        let record = ScoreRecord::of(game).filter(|_| counts);
+        let result = match mode {
+            // Nobody competes there, but it is good to know how long one has been away.
+            GameMode::Zen => Some(game.lines),
+            _ => record.as_ref().map(|record| record.value(mode)),
+        };
+        self.statistics.count(game, result);
+        self.records.submit(mode, record?)
+    }
+
+    /// Keeps a match that is over.
+    pub fn keep_match(&mut self, game: &Game, won: bool) {
+        self.statistics.count(game, Some(u32::from(won)));
+    }
+}

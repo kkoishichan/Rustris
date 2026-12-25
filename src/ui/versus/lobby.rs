@@ -11,6 +11,7 @@ use crate::audio::Sfx;
 use crate::game::Settings;
 use crate::net::{self, Connecting, Connection, Handshake, Listener, NetError};
 use crate::render::{Lobby, Panel, Screen, text};
+use crate::storage::History;
 use crate::ui::console::Console;
 
 const HOST_TITLE: &str = "HOST GAME";
@@ -20,7 +21,11 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How many may do so at the same time. Beyond that, the one who has taken longest has to go.
 const MAX_GUESTS: usize = 16;
 
-pub fn host(console: &mut Console, address: &mut Address) -> io::Result<Exit> {
+pub fn host(
+    console: &mut Console,
+    address: &mut Address,
+    history: &mut History,
+) -> io::Result<Exit> {
     // Versus is always played by the default rules.
     let rules = Settings::default();
     loop {
@@ -39,7 +44,7 @@ pub fn host(console: &mut Console, address: &mut Address) -> io::Result<Exit> {
             drop(listener);
             // The host may be telling somebody the address right now.
             console.terminal.ring()?;
-            return duel::run(console, conn, true, rules);
+            return duel::run(console, conn, true, rules, history);
         }
     }
 }
@@ -97,14 +102,18 @@ fn wait_for_client(
     }
 }
 
-pub fn join(console: &mut Console, address: &mut Address) -> io::Result<Exit> {
+pub fn join(
+    console: &mut Console,
+    address: &mut Address,
+    history: &mut History,
+) -> io::Result<Exit> {
     loop {
         let Some(addr) = prompt::socket(console, JOIN_TITLE, address)? else {
             return Ok(Exit::VersusMenu);
         };
         // Otherwise the address may need a correction.
         if let Some((conn, rules)) = find_host(console, addr)? {
-            return duel::run(console, conn, false, rules);
+            return duel::run(console, conn, false, rules, history);
         }
     }
 }

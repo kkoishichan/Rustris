@@ -132,7 +132,7 @@ fn modes_slide_against_the_key() {
             alert: "",
         };
         let frame = drawn(&Screen::Main(about, menu.at(())), (34, 23));
-        let row = frame.rows().nth(10).unwrap();
+        let row = frame.rows().nth(9).unwrap();
         let row: String = row.iter().map(|cell| cell.symbol).collect();
         (row, frame.lasts)
     };

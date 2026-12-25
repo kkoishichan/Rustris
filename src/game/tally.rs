@@ -44,9 +44,30 @@ impl Tally {
         self.sent += action.sent;
     }
 
+    /// Takes the games of another tally in as well.
+    pub fn add(&mut self, other: &Self) {
+        let add = |own: &mut [u32], other: &[u32]| {
+            for (own, other) in own.iter_mut().zip(other) {
+                *own = own.saturating_add(*other);
+            }
+        };
+        add(&mut self.pieces, &other.pieces);
+        add(&mut self.clears, &other.clears);
+        add(&mut self.mini_t_spins, &other.mini_t_spins);
+        add(&mut self.t_spins, &other.t_spins);
+        self.all_clears = self.all_clears.saturating_add(other.all_clears);
+        self.longest_combo = self.longest_combo.max(other.longest_combo);
+        self.sent = self.sent.saturating_add(other.sent);
+    }
+
     /// How many pieces have locked.
     pub fn total_pieces(&self) -> u32 {
         total(&self.pieces)
+    }
+
+    /// How many T-spins have cleared something, small ones included.
+    pub fn t_spin_clears(&self) -> u32 {
+        total(&self.mini_t_spins[1..]).saturating_add(total(&self.t_spins[1..]))
     }
 }
 

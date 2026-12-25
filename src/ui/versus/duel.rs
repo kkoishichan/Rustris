@@ -8,6 +8,7 @@ use crate::audio::{Audio, Channel, Sfx};
 use crate::game::{BoardSnapshot, Event, Game, GameMode, Settings};
 use crate::net::{Connection, MatchOutcome, NetError, NetMessage};
 use crate::render::{Duel, DuelState, Panel, Screen, Tone, text};
+use crate::storage::History;
 use crate::ui::console::{Console, add_sound_switches};
 use crate::ui::session::{Session, is_menu_key, key_hints, show_match};
 
@@ -32,12 +33,13 @@ pub fn run(
     mut conn: Connection,
     is_host: bool,
     rules: Settings,
+    history: &mut History,
 ) -> io::Result<Exit> {
     let settings = Settings {
         handling: console.settings.handling,
         ..rules
     };
-    let result = play_matches(console, &mut conn, is_host, &settings);
+    let result = play_matches(console, &mut conn, is_host, &settings, history);
     console.audio.stop_bgm();
     // An opponent who is still there must not play on until this player has read the message below.
     conn.send(&NetMessage::Disconnect);
@@ -63,6 +65,7 @@ fn play_matches(
     conn: &mut Connection,
     is_host: bool,
     settings: &Settings,
+    history: &mut History,
 ) -> Result<(), Failure> {
     let mut wins = [0, 0];
     loop {
@@ -70,10 +73,14 @@ fn play_matches(
         console.audio.stop_bgm();
         // The sound switches are among the options. A match cannot wait for a slow disk.
         console.save_settings();
-        match show_result(console, conn, is_host, end?, wins)? {
-            Some(after) => wins = after,
-            None => return Ok(()),
+        let mut end = end?;
+        let again = show_result(console, conn, is_host, &mut end, wins);
+        // Only now it is certain who has won.
+        history.keep_match(&end.game, end.won);
+        if !again? {
+            return Ok(());
         }
+        wins = end.wins_after(wins);
     }
 }
 
@@ -139,6 +146,12 @@ struct End {
     /// The final boards.
     game: Game,
     opponent: Option<BoardSnapshot>,
+}
+
+impl End {
+    fn wins_after(&self, [own, opponent]: Wins) -> Wins {
+        [own + u32::from(self.won), opponent + u32::from(!self.won)]
+    }
 }
 
 fn play(
@@ -376,25 +389,19 @@ impl Rematch {
     }
 }
 
-/// Shows who won and offers a rematch. If both players want one, returns the wins so far.
+/// Shows who won and offers a rematch. Returns whether both players want one.
 fn show_result(
     console: &mut Console,
     conn: &mut Connection,
     is_host: bool,
-    end: End,
+    end: &mut End,
     wins: Wins,
-) -> io::Result<Option<Wins>> {
-    let End {
-        mut won,
-        game,
-        mut opponent,
-    } = end;
+) -> io::Result<bool> {
     let verdict_sound = |won| if won { Sfx::VersusWin } else { Sfx::VersusLose };
-    let wins_after = |won: bool| [wins[0] + u32::from(won), wins[1] + u32::from(!won)];
     if is_host {
-        conn.send(&NetMessage::MatchResult(MatchOutcome::from_win(won)));
+        conn.send(&NetMessage::MatchResult(MatchOutcome::from_win(end.won)));
     }
-    console.audio.play(verdict_sound(won));
+    console.audio.play(verdict_sound(end.won));
 
     let mut rematch = Rematch::default();
     let mut cursor = true;
@@ -404,22 +411,20 @@ fn show_result(
             for message in conn.incoming() {
                 match message {
                     // What comes next belongs to the next match.
-                    Ok(NetMessage::Rematch) if rematch.we_asked => {
-                        return Ok(Some(wins_after(won)));
-                    }
+                    Ok(NetMessage::Rematch) if rematch.we_asked => return Ok(true),
                     Ok(NetMessage::Rematch) => {
                         if !rematch.they_asked {
                             console.terminal.ring()?;
                         }
                         rematch.they_asked = true;
                     }
-                    Ok(NetMessage::BoardState(board)) => opponent = Some(board),
+                    Ok(NetMessage::BoardState(board)) => end.opponent = Some(board),
                     // If both players top out at the same moment, each believes to have lost. The
                     // word of the host decides, but it cannot take back a victory.
-                    Ok(NetMessage::MatchResult(MatchOutcome::Lose)) if !is_host && !won => {
-                        won = true;
+                    Ok(NetMessage::MatchResult(MatchOutcome::Lose)) if !is_host && !end.won => {
+                        end.won = true;
                         console.audio.hush();
-                        console.audio.play(verdict_sound(won));
+                        console.audio.play(verdict_sound(end.won));
                     }
                     Ok(_) => {}
                     Err(e) => {
@@ -433,14 +438,14 @@ fn show_result(
             }
         }
 
-        let page = rematch.page(won);
+        let page = rematch.page(end.won);
         let duel = Duel {
-            game: &game,
-            opponent: opponent.as_ref(),
-            wins: Some(wins_after(won)),
+            game: &end.game,
+            opponent: end.opponent.as_ref(),
+            wins: Some(end.wins_after(wins)),
         };
         let screen = |menu| {
-            let won = Some(won);
+            let won = Some(end.won);
             Screen::Duel(&duel, DuelState::Over { won, menu })
         };
         match console.poll(screen, &page, &mut cursor, CALM_POLL_INTERVAL)? {
@@ -451,14 +456,14 @@ fn show_result(
                 console.audio.play(Sfx::MenuSelect);
                 conn.send(&NetMessage::Rematch);
                 if rematch.they_asked {
-                    return Ok(Some(wins_after(won)));
+                    return Ok(true);
                 }
                 rematch.we_asked = true;
             }
             Some((KeyCode::Enter | KeyCode::Esc, _)) => {
                 console.audio.hush();
                 console.audio.play(Sfx::MenuBack);
-                return Ok(None);
+                return Ok(false);
             }
             _ => {}
         }

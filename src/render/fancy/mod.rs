@@ -59,6 +59,7 @@ impl Act {
             Screen::Panel(_)
             | Screen::Settings(..)
             | Screen::Records(..)
+            | Screen::Statistics(..)
             | Screen::Controls(..)
             | Screen::Lobby(..) => Self::Page,
             Screen::Solo(_, SoloState::Over { .. }) => Self::SoloOver,
@@ -152,6 +153,11 @@ impl Fancy {
     }
 }
 
+/// The hour that the player comes from.
+fn level_before(before: Option<&Backdrop>) -> u32 {
+    before.map_or(1, |backdrop| backdrop.landscape.current.level)
+}
+
 /// What is behind a screen, and what has been there before.
 fn landscape(screen: &Screen, size: (i32, i32), before: Option<&Backdrop>) -> Landscape {
     let (mode, level) = match screen {
@@ -161,10 +167,10 @@ fn landscape(screen: &Screen, size: (i32, i32), before: Option<&Backdrop>) -> La
         Screen::Solo(game, state) => return solo::landscape(game, state, size),
         Screen::Duel(duel, state) => return duel::landscape(duel, state, size),
         Screen::Settings(mode, level, _) => (*mode, *level),
-        // At the hour that the player comes from.
-        Screen::Records(slide, ..) => {
-            let level = before.map_or(1, |backdrop| backdrop.landscape.current.level);
-            (slide.mode, level)
+        Screen::Records(slide, ..) => (slide.mode, level_before(before)),
+        Screen::Statistics(about, _) => {
+            let mode = about.slide.mode.unwrap_or(about.home);
+            (mode, level_before(before))
         }
         // Only the way to a match has such pages.
         Screen::Panel(_) | Screen::Lobby(..) => (GameMode::Versus, 1),
