@@ -844,6 +844,7 @@ fn a_match_against_a_bot_pauses_where_it_takes_place() {
     for (width, height) in SIZES {
         let place = |screen| Landscape {
             words: Vec::new(),
+            numbers: Vec::new(),
             ..landscape(screen, (width as i32, 2 * height as i32), None, None)
         };
         assert!(place(&pause) == place(&in_play(&duel, false)));

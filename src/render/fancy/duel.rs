@@ -107,6 +107,10 @@ pub fn landscape(duel: &Duel, state: &DuelState, size: (i32, i32)) -> Landscape 
         DuelState::Playing { .. } | DuelState::Menu(_) => DIMMED[1],
         DuelState::Over { .. } => DIMMED[2],
     };
+    // Before and after a match, there are none.
+    if matches!(state, DuelState::Playing { .. } | DuelState::Menu(_)) {
+        landscape.numbers = landscape.front[0].clone();
+    }
     landscape
 }
 
@@ -297,6 +301,21 @@ mod tests {
             let tower = height_of_palace(&landscape, &painted(&landscape, size), 0.0);
             let Sun { y, radius, .. } = landscape.sun;
             assert!(y + radius <= landscape.horizon - tower, "{size:?}");
+        }
+    }
+
+    /// It would be a bright spot there while it is low.
+    #[test]
+    fn the_moon_is_not_behind_the_numbers_of_a_narrow_window() {
+        for size in [(80, 90), (84, 126), (103, 144)] {
+            for level in 1..=MOON_STEPS {
+                let landscape = palace(level, size);
+                let picture = painted(&landscape, size);
+                let [numbers, _] = &landscape.front;
+                let mut colors = numbers.iter().flat_map(|place| picture.colors_in(*place));
+                let is_bright = colors.any(|color| color == landscape.look.sun);
+                assert!(!is_bright, "level {level} in {size:?}");
+            }
         }
     }
 

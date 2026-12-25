@@ -8,10 +8,11 @@ mod masonry;
 mod moonlight;
 
 use super::clouds::Cloud;
+use super::layer::Layer;
 use super::light::WARM;
 use super::stars::PALACE_CALM;
 use super::water::Water;
-use super::{Landscape, Motion, Star, Sun, View, WINDOW_LIGHTS};
+use super::{Landscape, Motion, Place, Star, Sun, View, WINDOW_LIGHTS};
 use causeway::EMBER;
 
 /// Its windows in the order in which they are lit: how far each one is away from the middle and from
@@ -68,6 +69,7 @@ impl View {
         if !landscape.is_eclipsed {
             self.seas();
         }
+        self.dim_moon(&landscape.numbers);
         self.clouds(&self.torn_clouds(), drift);
         self.high_crags();
         self.mist(63, 5.0, 0.55);
@@ -91,6 +93,14 @@ impl View {
             let panes = windows.iter().flat_map(panes);
             torches.iter().copied().chain(panes).collect()
         })
+    }
+
+    /// It would be a bright spot behind numbers.
+    fn dim_moon(&mut self, numbers: &[Place]) {
+        let near = Layer::around(numbers, (self.width, self.height));
+        for (x, y) in self.sun.disc() {
+            self.picture.blend(x, y, self.look.glow, near.at(x, y));
+        }
     }
 
     /// Then, the palace is in the middle between the boards. As every light stands for a bot that has

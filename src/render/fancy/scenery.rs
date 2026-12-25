@@ -84,6 +84,8 @@ pub struct Landscape {
     /// What is there all the time during a match: words, and boards with their pieces. Behind them,
     /// nobody can see a light.
     pub front: [Vec<Place>; 2],
+    /// Numbers that the moon of the palace can be behind. Its light gets lost in the mist there.
+    pub numbers: Vec<Place>,
 }
 
 impl Landscape {
@@ -115,6 +117,7 @@ impl Landscape {
             title: None,
             words: Vec::new(),
             front: Default::default(),
+            numbers: Vec::new(),
         }
     }
 
