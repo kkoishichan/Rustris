@@ -32,6 +32,9 @@ fn path_in(dir: Option<PathBuf>, name: &str) -> PathBuf {
 
 /// Reads a file. Without one, or if it is damaged, everything has its default value.
 fn load<T: Default + DeserializeOwned>(path: &Path) -> T {
+    if is_foreign(path) {
+        return T::default();
+    }
     match fs::read(path).and_then(|data| Ok(serde_json::from_slice(&data)?)) {
         Ok(content) => content,
         Err(e) => {
@@ -46,6 +49,9 @@ fn load<T: Default + DeserializeOwned>(path: &Path) -> T {
 
 /// Replaces a file in one step, so that a crash cannot leave half of it behind.
 fn save(path: &Path, content: &impl Serialize) -> io::Result<()> {
+    if is_foreign(path) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -61,6 +67,12 @@ fn save(path: &Path, content: &impl Serialize) -> io::Result<()> {
         let _ = fs::remove_file(&temporary);
     }
     result
+}
+
+/// Whether a directory, a pipe or a device is in the place of a file, perhaps at the end of a link. The
+/// game must not replace that, and to read it could take for ever.
+fn is_foreign(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|it| !it.is_file())
 }
 
 /// Lets no other running game change a file until the result is dropped. Several of them can end at the
@@ -122,6 +134,7 @@ fn set_aside(path: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
@@ -193,12 +206,29 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_cannot_be_replaced_leaves_nothing_behind() {
+    fn a_file_that_cannot_be_written_leaves_nothing_behind() {
         let dir = TempDir::new("blocked");
-        // Nothing can be renamed to that.
-        fs::create_dir_all(dir.file().join("directory")).unwrap();
-        assert!(save(&dir.file(), &[1]).is_err());
-        assert_eq!(dir.names(), ["file.json"]);
+        // JSON cannot have such a name.
+        let content = BTreeMap::from([([1], 1)]);
+        assert!(save(&dir.file(), &content).is_err());
+        assert!(dir.names().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn whatever_is_not_a_file_stays_as_it_is() {
+        use std::os::unix::{fs::symlink, net::UnixListener};
+
+        let dir = TempDir::new("foreign");
+        fs::create_dir(dir.0.join("directory")).unwrap();
+        UnixListener::bind(dir.0.join("socket")).unwrap();
+        for target in ["directory", "socket"] {
+            symlink(target, dir.file()).unwrap();
+            assert!(numbers(&dir.file()).is_empty());
+            assert!(save(&dir.file(), &[1]).is_err());
+            fs::remove_file(dir.file()).unwrap();
+        }
+        assert_eq!(dir.names(), ["directory", "socket"]);
     }
 
     /// What another game has just saved would get lost otherwise.
