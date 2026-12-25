@@ -91,9 +91,9 @@ impl Game {
 
     /// Games with the same seed deal the same pieces.
     pub fn seeded(mode: GameMode, settings: &Settings, seed: u64) -> Self {
-        // Sprint and Ultra always run at level 1.
+        // Some modes stay at level 1 all the time.
         let level = match mode {
-            GameMode::Sprint | GameMode::Ultra => 1,
+            GameMode::Sprint | GameMode::Ultra | GameMode::Zen => 1,
             GameMode::Marathon | GameMode::Endless | GameMode::Versus => settings.level,
         };
         let mut bag = Bag::new(settings.bag_randomizer, seed);
@@ -239,7 +239,7 @@ impl Game {
     /// Whether the stack is so high that the game may be over soon.
     pub fn is_in_danger(&self) -> bool {
         let rows = &self.board.visible_rows()[..DANGER_ROWS];
-        rows.iter().flatten().any(|&cell| cell != EMPTY)
+        self.mode.can_be_lost() && rows.iter().flatten().any(|&cell| cell != EMPTY)
     }
 
     /// Whether the line goal of Marathon or Sprint was reached.
@@ -252,7 +252,7 @@ impl Game {
         match self.mode {
             GameMode::Marathon => Some(self.settings.marathon_goal),
             GameMode::Sprint => Some(self.settings.sprint_goal),
-            GameMode::Ultra | GameMode::Endless | GameMode::Versus => None,
+            GameMode::Ultra | GameMode::Endless | GameMode::Zen | GameMode::Versus => None,
         }
     }
 

@@ -7,8 +7,9 @@ use crate::game::{Queue, Settings};
 use crate::render::board::{Cell, Field, blocks_of, columns_of};
 
 const BLOCK: &str = "██";
-/// How often a full line changes its look before it goes.
+/// How often a full line changes its look before it goes, and an old stack while it fades.
 pub const FLASH_STEPS: f32 = 3.0;
+pub const FADE_STEPS: f32 = 3.0;
 
 /// The two characters of a cell and their colour. There is nothing to draw for an empty one.
 fn look(cell: Cell) -> Option<(&'static str, Color)> {
@@ -22,6 +23,11 @@ fn look(cell: Cell) -> Option<(&'static str, Color)> {
             0 => Some((BLOCK, TEXT)),
             1 => Some(("▓▓", MUTED)),
             _ => None,
+        },
+        Cell::Fading(_, progress) => match (progress * FADE_STEPS) as u32 {
+            0 => Some(("▓▓", MUTED)),
+            1 => Some(("▒▒", MUTED)),
+            _ => Some(("░░", MUTED)),
         },
     }
 }

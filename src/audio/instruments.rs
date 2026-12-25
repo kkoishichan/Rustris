@@ -149,7 +149,6 @@ pub static CELESTA: Instrument = Instrument {
     wave: Wave::Bell(4.0, 0.16),
     decay: 1.4,
     sustain: 0.0,
-    release: 0.6,
     level: 0.044,
     room: 0.6,
     ..PLAIN

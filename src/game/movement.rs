@@ -1,7 +1,8 @@
 use std::time::Duration;
 
+use super::board::Board;
 use super::piece::{BOARD_HEIGHT, KICK_I, KICK_JLTSZ, KIND_I, KIND_O, Piece, kick_index};
-use super::{Game, Phase, ms};
+use super::{Event, Game, Phase, ms};
 
 /// Gravity acts at most 60 times a second; faster levels fall several rows at a time.
 const MIN_FALL_STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
@@ -58,12 +59,17 @@ impl Game {
         }
     }
 
-    /// Puts a new piece at the top. The game is over if there is no room for it.
-    pub(super) fn spawn(&mut self, kind: usize) {
+    /// Puts a new piece at the top. If there is no room for it, the game is over, or the stack has to
+    /// go.
+    pub(super) fn spawn(&mut self, kind: usize, events: &mut Vec<Event>) {
         self.current = Piece::new(kind);
         if !self.board.fits(&self.current) {
             // The stack has reached the top of the visible field, but there is space above it.
             self.current.row -= 1;
+        }
+        if !self.board.fits(&self.current) && !self.mode.can_be_lost() {
+            self.empty_board(events);
+            self.current = Piece::new(kind);
         }
         self.phase = if self.board.fits(&self.current) {
             Phase::Falling
@@ -77,13 +83,20 @@ impl Game {
         self.notice_landing();
     }
 
-    pub(super) fn spawn_next(&mut self) {
+    pub(super) fn spawn_next(&mut self, events: &mut Vec<Event>) {
         let kind = self.take_next();
         self.hold_used = false;
-        self.spawn(kind);
+        self.spawn(kind, events);
     }
 
-    pub(super) fn hold_piece(&mut self) -> bool {
+    /// Takes everything off the board.
+    pub(super) fn empty_board(&mut self, events: &mut Vec<Event>) {
+        let stack = std::mem::replace(&mut self.board, Board::new());
+        self.history.stack = Some((stack, self.time));
+        events.push(Event::Emptied);
+    }
+
+    pub(super) fn hold_piece(&mut self, events: &mut Vec<Event>) -> bool {
         if !self.settings.hold_enabled || self.hold_used {
             return false;
         }
@@ -92,7 +105,7 @@ impl Game {
             None => self.take_next(),
         };
         self.hold_used = true;
-        self.spawn(kind);
+        self.spawn(kind, events);
         true
     }
 

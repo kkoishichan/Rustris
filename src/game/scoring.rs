@@ -85,10 +85,11 @@ impl Game {
     pub(super) fn lock_piece(&mut self, events: &mut Vec<Event>) {
         let spin = self.detect_spin();
         let cells = self.current.cells();
-        let out_of_sight = cells.iter().all(|&(row, _)| row < BUFFER_HEIGHT as i32);
+        let is_out_of_sight = cells.iter().all(|&(row, _)| row < BUFFER_HEIGHT as i32);
         self.board.place(&self.current);
         let rows = self.board.full_rows();
         let lines = rows.len() as u32;
+        let is_over_the_top = is_out_of_sight && lines == 0;
         let all_clear = lines > 0 && self.board.is_empty_without(&rows);
 
         let mut action = self.score(spin, lines, all_clear);
@@ -110,7 +111,7 @@ impl Game {
                 self.board.remove_rows(&rows);
                 Phase::Entry { since }
             };
-        } else if out_of_sight {
+        } else if is_over_the_top && self.mode.can_be_lost() {
             self.phase = Phase::Over;
         } else {
             let holes = self.incoming.take_holes();
@@ -136,6 +137,9 @@ impl Game {
             level_up,
             attack,
         }));
+        if is_over_the_top && self.phase != Phase::Over {
+            self.empty_board(events);
+        }
         if matches!(self.phase, Phase::Rising { .. }) {
             events.push(Event::GarbageRising);
         }

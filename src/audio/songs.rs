@@ -20,6 +20,8 @@ pub struct Section {
 pub struct Song {
     /// Beats per minute, at the calmest moment and at the most exciting one.
     pub tempo: [f32; 2],
+    /// Beats to a bar.
+    pub bar: f32,
     /// After the last one, everything starts again.
     pub sections: &'static [&'static Section],
 }
@@ -32,6 +34,7 @@ impl Song {
             GameMode::Sprint => &MOUNTAIN_KING,
             GameMode::Ultra => &DRUNKEN_SAILOR,
             GameMode::Endless => &PRELUDE,
+            GameMode::Zen => &GYMNOPEDIE,
             GameMode::Versus => &TURKISH_MARCH,
         }
     }
@@ -40,6 +43,7 @@ impl Song {
 /// A Russian folk song about a peddler. No other tune belongs to falling blocks like this one.
 static KOROBEINIKI: Song = Song {
     tempo: [128.0, 164.0],
+    bar: 4.0,
     sections: &[&PEDDLER, &PEDDLER, &PEDDLER_WAITS, &PEDDLER],
 };
 
@@ -66,6 +70,7 @@ static PEDDLER_WAITS: Section = Section {
 /// Edvard Grieg, In the Hall of the Mountain King, 1875. It begins on tiptoe and ends in a rush.
 static MOUNTAIN_KING: Song = Song {
     tempo: [126.0, 216.0],
+    bar: 4.0,
     sections: &[
         &TROLLS,
         &TROLLS,
@@ -93,6 +98,7 @@ static MORE_TROLLS: Section = Section {
 /// What shall we do with the drunken sailor? A shanty for hoisting sails.
 static DRUNKEN_SAILOR: Song = Song {
     tempo: [112.0, 148.0],
+    bar: 4.0,
     sections: &[&SAILOR, &HOORAY, &SAILOR_DANCES, &HOORAY],
 };
 
@@ -122,6 +128,7 @@ static SAILOR_DANCES: Section = Section {
 /// Johann Sebastian Bach, Prelude in C major, BWV 846, 1722. Chords and nothing else.
 static PRELUDE: Song = Song {
     tempo: [66.0, 86.0],
+    bar: 4.0,
     sections: &[&CHORDS_IN_PIECES, &LAST_CHORDS],
 };
 
@@ -141,15 +148,76 @@ static CHORDS_IN_PIECES: Section = Section {
 static LAST_CHORDS: Section = Section {
     tune: "c2:1 c3 f3 a3 c4 f4 c4 a3 c4 a3 f3 a3 f3 d3 f3 d3
            c2 b2 g4 b4 d5 f5 d5 b4 d5 b4 g4 b4 d4 f4 e4 d4
-           c5:16",
+           c5 g4 e4 c4 e4 g4 c5:10",
     second: "",
     chords: "F/c:16 | G7/c | C",
+};
+
+/// Erik Satie, Gymnopédie No. 1, 1888. It never hurries, whatever happens.
+static GYMNOPEDIE: Song = Song {
+    tempo: [72.0, 72.0],
+    bar: 3.0,
+    sections: &[
+        &SLOW_STEPS,
+        &SLOW_DANCE,
+        &DANCE_GOES_ON,
+        &DANCE_TURNS,
+        &BRIGHT_END,
+        &SLOW_STEPS,
+        &SLOW_DANCE,
+        &DANCE_GOES_ON,
+        &DANCE_TURNS,
+        &DARK_END,
+    ],
+};
+
+static SLOW_STEPS: Section = Section {
+    tune: "-:48",
+    second: "",
+    chords: "g2+b3+d4+f#4:12 | d2+a3+c#4+f#4 | g2+b3+d4+f#4 | d2+a3+c#4+f#4",
+};
+
+static SLOW_DANCE: Section = Section {
+    tune: "-:4 f#5 a5 | g5 f#5 c#5 | b4 c#5 d5 | a4:12 | f#4:48",
+    second: "",
+    chords: "g2+b3+d4+f#4:12 | d2+a3+c#4+f#4 | g2+b3+d4+f#4 | d2+a3+c#4+f#4
+             g2+b3+d4+f#4 | d2+a3+c#4+f#4 | g2+b3+d4+f#4 | d2+a3+c#4+f#4",
+};
+
+static DANCE_GOES_ON: Section = Section {
+    tune: "-:4 f#5 a5 | g5 f#5 c#5 | b4 c#5 d5 | a4:12 | c#5 | f#5 | e4:36",
+    second: "",
+    chords: "g2+b3+d4+f#4:12 | d2+a3+c#4+f#4 | g2+b3+d4+f#4 | d2+a3+c#4+f#4
+             f#2+a3+c#4+f#4 | b1+b3+d4+f#4 | e2+g3+b3 | e2+b3+d4+g4 | d2+f3+a3+d4",
+};
+
+static DANCE_TURNS: Section = Section {
+    tune: "a4:4 b4 c5 | e5 d5 b4 | d5 c5 b4 | d5:20 d5:4
+           e5 f5 g5 | a5 c5 d5 | e5 d5 b4 | d5:20 d5:4",
+    second: "",
+    chords: "a1+a3+c4+e4:12 | d2+g3+b3+e4 | d2+d3+g3+b3+e4 | d2+c3+e3+a3+d4 | d2+c3+f#3+a3+d4
+             d2+a3+c4+f4 | d2+a3+c4+e4 | d2+d3+g3+b3+e4 | d2+c3+e3+a3+d4 | d2+c3+f#3+a3+d4",
+};
+
+static BRIGHT_END: Section = Section {
+    tune: "g5:12 | f#5 | b4:4 a4 b4 | c#5 d5 e5 | c#5 d5 e5 | f#4:12 | c5 | d5",
+    second: "",
+    chords: "e2+b3+e4+g4:12 | f#2+a3+c#4+f#4 | b1+b3+d4+f#4 | e2+c#4+e4+a4 | e2+a3+c#4+f#4+a4
+             e2+b2+a3+d4:8 e2+e3+b3+d4+g4:4 | a2+g3+c4+e4+a4:12 | d2+a2+d3+d4+f#4+a4",
+};
+
+static DARK_END: Section = Section {
+    tune: "g5:12 | f5 | b4:4 c5 f5 | e5 d5 c5 | e5 d5 c5 | f4:12 | c5 | d5",
+    second: "",
+    chords: "e2+b3+e4+g4:12 | e2+a3+d4+f4+a4 | e2+a3+c4+f4 | e2+c4+e4+a4 | e2+a3+c4+f4+a4
+             e2+b2+a3+d4:8 e2+e3+b3+d4+g4:4 | a2+g3+c4+e4+a4:12 | d2+a2+d3+d4+f4+a4",
 };
 
 /// Wolfgang Amadeus Mozart, Rondo alla turca, about 1783. Music to march into battle. Every section
 /// begins one beat before its first bar.
 static TURKISH_MARCH: Song = Song {
     tempo: [126.0, 150.0],
+    bar: 4.0,
     sections: &[&MARCH, &MARCH, &MARCH_RETURNS, &TRIUMPH, &TRIUMPH],
 };
 

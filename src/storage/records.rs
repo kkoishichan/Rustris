@@ -76,14 +76,14 @@ impl Records {
         }
     }
 
-    /// The results for `mode`. Versus games are not recorded.
+    /// The results for `mode`, if they are recorded.
     pub fn list(&self, mode: GameMode) -> &[ScoreRecord] {
         match mode {
             GameMode::Marathon => &self.marathon,
             GameMode::Sprint => &self.sprint,
             GameMode::Ultra => &self.ultra,
             GameMode::Endless => &self.endless,
-            GameMode::Versus => &[],
+            GameMode::Zen | GameMode::Versus => &[],
         }
     }
 
@@ -124,7 +124,7 @@ impl Records {
             GameMode::Sprint => &mut self.sprint,
             GameMode::Ultra => &mut self.ultra,
             GameMode::Endless => &mut self.endless,
-            GameMode::Versus => return None,
+            GameMode::Zen | GameMode::Versus => return None,
         };
         let beats = |other: &ScoreRecord| {
             if is_ranked_by_time(mode) {
@@ -233,7 +233,7 @@ mod tests {
                 GameMode::Sprint => &[Level, LevelCap, MarathonGoal, UltraTime],
                 GameMode::Ultra => &[Level, LevelCap, MarathonGoal, SprintGoal],
                 GameMode::Endless => &[MarathonGoal, SprintGoal, UltraTime],
-                GameMode::Versus => {
+                GameMode::Zen | GameMode::Versus => {
                     assert!(!is_ranked(mode, &Settings::default()));
                     continue;
                 }

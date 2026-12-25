@@ -189,7 +189,8 @@ mod tests {
                     time: None,
                     date: String::new(),
                 };
-                let screen = Screen::Records(GameMode::Endless, &[record]);
+                let records = [record];
+                let screen = Screen::Records(GameMode::Endless, &records);
                 let frame = draw_at_rest(&screen, size);
                 let cells = frame.rows().map(|row| {
                     let (before, others) = row.split_at(left);

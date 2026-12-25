@@ -2,6 +2,7 @@
 //! sends it messages, so that neither of them ever has to wait for the other.
 
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::time::{Duration, Instant};
 
 use super::band::{Band, Score};
 use super::notation::Chord;
@@ -11,7 +12,7 @@ use super::synth::{BLOCK, Block, ECHO_TIME, Muffler, Note, Room, SILENCE, Stereo
 /// The music leaves room for the effects.
 const MUSIC_VOLUME: f32 = 0.8;
 /// How loud music from afar is, and up to which frequency it can be heard.
-const FAR_VOLUME: f32 = 0.55;
+const FAR_VOLUME: f32 = 0.44;
 const FAR_FREQUENCY: f32 = 1100.0;
 /// Seconds that music takes to fall silent for a pause and at the end, and to follow a change of mood.
 const PAUSE_TIME: f32 = 0.12;
@@ -22,12 +23,13 @@ const MOOD_TIME: f32 = 1.5;
 const FAR_DELAY: f32 = 0.35;
 /// How much faster the music gets when the game may be over soon.
 const HURRY: f32 = 1.12;
-/// Players join in and leave at the beginning of a bar, which has so many beats.
-const BAR: f32 = 4.0;
 /// The most notes that effects can have at a time.
 const MAX_EFFECT_VOICES: usize = 48;
 /// The most effects that can wait for a device. One that has gone away will never play them.
 const MAX_WAITING: usize = 50;
+/// Effects that have waited for longer than this come too late. Otherwise, a device that has been away
+/// for a while would play all of them at once.
+const MAX_WAIT: Duration = Duration::from_millis(300);
 
 /// What the music should be like.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -36,7 +38,7 @@ pub struct Mood {
     pub tension: f32,
     /// Whether it may be over soon.
     pub is_urgent: bool,
-    /// Whether the music comes from afar.
+    /// Whether music that begins now comes from afar.
     pub is_far: bool,
 }
 
@@ -46,28 +48,24 @@ impl Mood {
         let hurry = if self.is_urgent { HURRY } else { 1.0 };
         (calm + (wild - calm) * self.tension) * hurry
     }
-
-    fn distance(self) -> f32 {
-        if self.is_far { 1.0 } else { 0.0 }
-    }
 }
 
 pub enum Music {
     /// Plays this from the beginning, right away or after a pause.
     Start {
-        score: Score,
+        score: &'static Score,
         is_paused: bool,
     },
     /// Goes on in the same place with this.
-    Replace(Score),
+    Replace(&'static Score),
     Stop,
     Pause(bool),
     Mood(Mood),
 }
 
 pub enum Effects {
-    /// Those that belong together.
-    Play(Vec<Sfx>, Band),
+    /// Those that belong together, and when they were asked for.
+    Play(Vec<Sfx>, Band, Instant),
     /// Cuts off all of them.
     Hush,
 }
@@ -92,7 +90,7 @@ impl Remote {
 
 /// A song that is being played.
 struct Playback {
-    score: Score,
+    score: &'static Score,
     /// The next beat, and the first cue from there on.
     beat: f32,
     next: usize,
@@ -106,39 +104,39 @@ struct Playback {
     voices: Vec<Voice>,
     is_paused: bool,
     is_leaving: bool,
-    /// These two go from 0 to 1.
+    /// From 0 to 1.
     volume: f32,
-    distance: f32,
-    muffler: Muffler,
+    /// What lies between the player and music from afar.
+    muffler: Option<Muffler>,
 }
 
 impl Playback {
-    fn new(score: Score, is_paused: bool, mood: Mood) -> Self {
+    fn new(score: &'static Score, is_paused: bool, mood: Mood) -> Self {
         Self {
             beat: 0.0,
             next: 0,
             mood,
             tension: mood.tension,
-            tempo: mood.tempo(&score),
+            tempo: mood.tempo(score),
             delay: if mood.is_far { FAR_DELAY } else { 0.0 },
             voices: Vec::new(),
             is_paused,
             is_leaving: false,
             volume: if is_paused { 0.0 } else { 1.0 },
-            distance: mood.distance(),
-            muffler: Muffler::default(),
+            muffler: mood.is_far.then(Muffler::default),
             score,
         }
     }
 
-    fn replace(&mut self, score: Score) {
+    fn replace(&mut self, score: &'static Score) {
         self.next = score.cues.partition_point(|cue| cue.at < self.beat);
         self.score = score;
         self.voices.iter_mut().for_each(Voice::stop);
     }
 
     fn is_silent(&self) -> bool {
-        self.volume == 0.0 || self.delay > 0.0
+        let falls_silent = self.is_paused || self.is_leaving;
+        self.delay > 0.0 || falls_silent && self.volume == 0.0
     }
 
     fn chord(&self) -> &Chord {
@@ -149,26 +147,24 @@ impl Playback {
 
     /// Adds what comes next. Returns whether there will be more, now or after a pause.
     fn play(&mut self, output: &mut Outputs, seed: &mut u32, rate: f32) -> bool {
-        let falls_silent = self.is_paused || self.is_leaving;
-        if falls_silent && self.is_silent() {
+        let seconds = BLOCK as f32 / rate;
+        if self.is_silent() {
+            if !self.is_paused {
+                self.delay -= seconds;
+            }
             return !self.is_leaving;
         }
-        let seconds = BLOCK as f32 / rate;
-        if self.delay > 0.0 {
-            self.delay -= seconds;
-            return true;
-        }
-        let tempo = self.mood.tempo(&self.score);
+        let tempo = self.mood.tempo(self.score);
         self.tempo += (tempo - self.tempo) * (seconds / MOOD_TIME).min(1.0);
         self.begin_notes(seed, rate);
         let mut own = Outputs::default();
         self.voices
             .retain_mut(|voice| voice.play(&mut own.direct, &mut own.room, rate));
 
-        self.distance += (self.mood.distance() - self.distance).clamp(-seconds, seconds);
-        if self.distance > 0.0 {
-            let frequency = FAR_FREQUENCY * (4.0 * (1.0 - self.distance)).exp2();
-            self.muffler.play(&mut own.direct, frequency, rate);
+        let mut loudness = MUSIC_VOLUME;
+        if let Some(muffler) = &mut self.muffler {
+            muffler.play(&mut own.direct, FAR_FREQUENCY, rate);
+            loudness = FAR_VOLUME;
         }
         let before = self.volume;
         let change = if self.is_leaving {
@@ -179,7 +175,6 @@ impl Playback {
             seconds / PAUSE_TIME
         };
         self.volume = (before + change).clamp(0.0, 1.0);
-        let loudness = MUSIC_VOLUME * (1.0 - (1.0 - FAR_VOLUME) * self.distance);
         output.add(&own, [before, self.volume].map(|volume| volume * loudness));
         true
     }
@@ -189,7 +184,8 @@ impl Playback {
         let beats_per_second = self.tempo / 60.0;
         let mut start = self.beat;
         let mut end = start + BLOCK as f32 / rate * beats_per_second;
-        if (end / BAR).floor() != (start / BAR).floor() {
+        let bar = self.score.bar;
+        if (end / bar).floor() != (start / bar).floor() {
             self.tension = self.mood.tension;
         }
         loop {
@@ -303,7 +299,8 @@ impl Engine {
 
     fn change_music(&mut self, order: Music) {
         if let Music::Start { .. } | Music::Stop = order {
-            if let Some(mut music) = self.music.take() {
+            // One that has not even begun can go at once.
+            if let Some(mut music) = self.music.take().filter(|music| music.beat > 0.0) {
                 music.is_leaving = true;
                 self.leaving.push(music);
             }
@@ -325,18 +322,28 @@ impl Engine {
     }
 
     fn change_effects(&mut self, order: Effects) {
-        let Effects::Play(effects, band) = order else {
+        let Effects::Play(effects, band, asked) = order else {
             self.effects.iter_mut().for_each(Voice::stop);
             return;
         };
+        if asked.elapsed() > MAX_WAIT {
+            return;
+        }
+        // A song that has just been stopped can still be heard. But nothing should end on a seventh.
+        let leaving = self.leaving.last();
+        let leaving = leaving.filter(|song| song.chord().tones.len() == 3);
+        let mut songs = self.music.iter().chain(leaving);
+        let song = songs.find(|song| !song.is_silent());
         let at_rest = Chord::at_rest();
-        let music = self.music.as_ref().filter(|music| !music.is_silent());
-        let chord = music.map_or(&at_rest, Playback::chord);
+        let chord = song.map_or(&at_rest, Playback::chord);
+        let before = self.effects.len();
         for note in sfx::notes(&effects, band, chord) {
             self.seed = self.seed.wrapping_add(1);
             self.effects.push(Voice::new(note, self.seed, self.rate));
         }
+        // Whatever has just begun is heard.
         let excess = self.effects.len().saturating_sub(MAX_EFFECT_VOICES);
+        let excess = excess.min(before);
         self.effects.iter_mut().take(excess).for_each(Voice::stop);
     }
 
@@ -396,7 +403,7 @@ mod tests {
 
     /// Four beats, 0.5 seconds each: a short note on the first one, and on the third one another that
     /// is only there when it gets exciting.
-    fn score(pitch: f32) -> Score {
+    fn song(pitch: f32) -> Score {
         let cue = |at, from| Cue {
             at,
             length: 0.2,
@@ -411,12 +418,21 @@ mod tests {
             chords: vec![(0.0, Chord::at_rest())],
             length: 4.0,
             tempo: [120.0, 240.0],
+            bar: 4.0,
         }
     }
 
-    fn start(is_paused: bool) -> Music {
-        let score = score(69.0);
+    fn keep(song: Score) -> &'static Score {
+        Box::leak(Box::new(song))
+    }
+
+    fn start(song: Score, is_paused: bool) -> Music {
+        let score = keep(song);
         Music::Start { score, is_paused }
+    }
+
+    fn play(effects: &[Sfx], band: Band) -> Effects {
+        Effects::Play(effects.to_vec(), band, Instant::now())
     }
 
     fn mood(tension: f32) -> Music {
@@ -449,7 +465,7 @@ mod tests {
     fn music_starts_again_at_its_end() {
         let (mut engine, remote) = Engine::new(RATE);
         assert_eq!(loudest(&listen(&mut engine, 0.5)), 0.0);
-        remote.music(start(false));
+        remote.music(start(song(69.0), false));
         let expected = "#...............#...............";
         assert_eq!(picture(&listen(&mut engine, 4.0)), expected);
     }
@@ -461,7 +477,7 @@ mod tests {
             let picture = picture(&listen(&mut engine, seconds));
             picture.split('.').filter(|note| !note.is_empty()).count()
         };
-        remote.music(start(false));
+        remote.music(start(song(69.0), false));
         assert_eq!(count_notes(0.25), 1);
         remote.music(mood(0.5));
         // The other beats get a little shorter.
@@ -473,7 +489,8 @@ mod tests {
     #[test]
     fn all_songs_end_with_a_bar() {
         for mode in GameMode::ALL {
-            assert_eq!(Score::new(mode, Band::Chips).length % BAR, 0.0);
+            let score = Score::of(mode, Band::Chips);
+            assert_eq!(score.length % score.bar, 0.0);
         }
     }
 
@@ -481,12 +498,11 @@ mod tests {
     fn music_fades_when_it_has_to_go() {
         let (mut engine, remote) = Engine::new(RATE);
         // One note after the other, without a gap.
-        let mut score = score(57.0);
-        score.cues.truncate(1);
-        score.cues[0].length = 100.0;
-        score.length = 100.0;
-        let is_paused = false;
-        remote.music(Music::Start { score, is_paused });
+        let mut song = song(57.0);
+        song.cues.truncate(1);
+        song.cues[0].length = 100.0;
+        song.length = 100.0;
+        remote.music(start(song, false));
         listen(&mut engine, 0.5);
         let step = |samples: &[f32]| {
             let steps = samples.windows(2).map(|pair| (pair[1] - pair[0]).abs());
@@ -504,7 +520,7 @@ mod tests {
     #[test]
     fn music_waits_for_the_end_of_a_pause() {
         let (mut engine, remote) = Engine::new(RATE);
-        remote.music(start(true));
+        remote.music(start(song(69.0), true));
         assert_eq!(loudest(&listen(&mut engine, 1.0)), 0.0);
         remote.music(Music::Pause(false));
         assert_eq!(picture(&listen(&mut engine, 1.0)), "#.......");
@@ -513,9 +529,9 @@ mod tests {
     #[test]
     fn another_band_goes_on_in_the_same_place() {
         let (mut engine, remote) = Engine::new(RATE);
-        remote.music(start(false));
+        remote.music(start(song(69.0), false));
         listen(&mut engine, 0.5);
-        remote.music(Music::Replace(score(81.0)));
+        remote.music(Music::Replace(keep(song(81.0))));
         assert_eq!(picture(&listen(&mut engine, 2.0)), "............#...");
     }
 
@@ -529,7 +545,7 @@ mod tests {
         }));
         // The player looks at several things in a row.
         for _ in 0..5 {
-            remote.music(start(false));
+            remote.music(start(song(69.0), false));
             assert_eq!(loudest(&listen(&mut engine, 0.8 * FAR_DELAY)), 0.0);
         }
         assert!(loudest(&listen(&mut engine, 0.8 * FAR_DELAY)) > 0.0);
@@ -539,20 +555,63 @@ mod tests {
     #[test]
     fn effects_fit_the_chord_of_the_music() {
         let (mut engine, remote) = Engine::new(RATE);
-        let mut score = score(69.0);
-        score.chords = vec![(0.0, notation::chords("F:4")[0].what.clone())];
-        let is_paused = false;
+        let mut song = song(69.0);
+        song.chords = vec![(0.0, notation::chords("G:4")[0].what.clone())];
         let pitches = |engine: &mut Engine| {
             engine.effects.clear();
-            remote.effects(Effects::Play(vec![Sfx::MenuSelect], Band::Chips));
+            remote.effects(play(&[Sfx::MenuSelect], Band::Chips));
             engine.next_block();
             let notes = engine.effects.iter();
             notes.map(|voice| voice.pitch() % 12.0).collect::<Vec<_>>()
         };
-        assert_eq!(pitches(&mut engine), [0.0, 9.0, 0.0]);
-        remote.music(Music::Start { score, is_paused });
+        // A minor and G major.
+        let (at_rest, in_song) = ([0.0, 9.0, 0.0], [2.0, 11.0, 2.0]);
+        assert_eq!(pitches(&mut engine), at_rest);
+        remote.music(start(song, true));
+        assert_eq!(pitches(&mut engine), at_rest);
+        remote.music(Music::Pause(false));
+        assert_eq!(pitches(&mut engine), in_song);
+        // The end of a game has a tune, and the music needs a moment to fade.
+        remote.music(Music::Stop);
+        assert_eq!(pitches(&mut engine), in_song);
+        listen(&mut engine, 2.0 * LEAVING_TIME);
+        assert_eq!(pitches(&mut engine), at_rest);
+    }
+
+    #[test]
+    fn a_device_that_has_been_away_does_not_make_up_for_it() {
+        let (mut engine, remote) = Engine::new(RATE);
+        for _ in 0..5 {
+            remote.music(start(song(69.0), false));
+        }
+        let asked = Instant::now().checked_sub(2 * MAX_WAIT).unwrap();
+        remote.effects(Effects::Play(vec![Sfx::NewRecord], Band::Night, asked));
         engine.next_block();
-        assert_eq!(pitches(&mut engine), [0.0, 9.0, 0.0]);
+        assert!(engine.leaving.is_empty() && engine.effects.is_empty());
+        assert!(engine.music.is_some());
+    }
+
+    #[test]
+    fn the_greatest_moments_can_be_heard_from_the_beginning() {
+        const EFFECTS: [Sfx; 6] = [
+            Sfx::HardDrop,
+            Sfx::LineClear(4),
+            Sfx::Combo(3),
+            Sfx::BackToBack,
+            Sfx::AllClear,
+            Sfx::LevelUp,
+        ];
+        let (mut engine, remote) = Engine::new(RATE);
+        for _ in 0..2 {
+            listen(&mut engine, 0.1);
+            remote.effects(play(&EFFECTS, Band::Night));
+        }
+        engine.next_block();
+        // Some of those from before have to go, but none of the new ones.
+        let notes = sfx::notes(&EFFECTS, Band::Night, &Chord::at_rest());
+        let expected: Vec<f32> = notes.iter().map(|note| note.pitch).collect();
+        let voices: Vec<f32> = engine.effects.iter().map(Voice::pitch).collect();
+        assert!(voices.ends_with(&expected));
     }
 
     #[test]
@@ -569,7 +628,7 @@ mod tests {
         let (mut engine, remote) = Engine::new(RATE);
         for _ in 0..10 * MAX_WAITING {
             // A device that does not listen does not hold up the game.
-            remote.effects(Effects::Play(vec![Sfx::NewRecord], Band::Night));
+            remote.effects(play(&[Sfx::NewRecord], Band::Night));
         }
         engine.next_block();
         listen(&mut engine, 0.1);

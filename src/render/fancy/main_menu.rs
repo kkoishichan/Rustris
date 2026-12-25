@@ -26,6 +26,7 @@ pub fn poster(mode: GameMode, level: u32, (width, rows): (i32, i32)) -> Landscap
         GameMode::Sprint => 0.2,
         GameMode::Ultra => 0.12,
         GameMode::Endless => 0.47,
+        GameMode::Zen => 0.42,
         GameMode::Versus => 0.42,
     };
     let sun = Sun::new(width / 2, rows, sun_radius(rows), height);

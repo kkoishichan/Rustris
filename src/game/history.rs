@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use super::Game;
-use super::piece::Piece;
+use super::board::Board;
+use super::piece::{BOARD_WIDTH, Piece};
 use super::scoring::ClearAction;
 
 /// The last event of its kind and its game time.
@@ -16,6 +17,8 @@ pub(super) struct History {
     /// Lines of garbage that have arrived.
     pub attack: Last<u32>,
     pub level_up: Last<()>,
+    /// What was on the board until it was emptied.
+    pub stack: Last<Board>,
 }
 
 /// A piece that a hard drop has put into its place.
@@ -44,6 +47,12 @@ impl Game {
     /// The last garbage from the opponent: how many lines there were.
     pub fn last_attack(&self) -> Option<(&u32, Duration)> {
         self.with_age(&self.history.attack)
+    }
+
+    /// The visible rows of the last stack that had to go because it had reached the top.
+    pub fn last_stack(&self) -> Option<(&[[u8; BOARD_WIDTH]], Duration)> {
+        let (board, age) = self.with_age(&self.history.stack)?;
+        Some((board.visible_rows(), age))
     }
 
     /// How long ago the level went up.

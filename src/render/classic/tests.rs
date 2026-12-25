@@ -143,6 +143,7 @@ fn every_mode_shows_the_numbers_that_matter() {
             GameMode::Ultra,
             format!("SCORE 214|LEVEL 1|LINES 1|TIME  1:58.80|{}|", line(0)),
         ),
+        (GameMode::Zen, "SCORE 214|LINES 1||||".to_string()),
     ] {
         let mut game = Game::new(mode, &Settings::default());
         clear_first_line(&mut game);
@@ -464,7 +465,7 @@ fn the_main_menu_fits_into_every_window_that_is_large_enough_for_the_rest() {
                 assert!(shows(&lines, text), "{text} in {width}x{height}");
             }
             // The other modes, as far as there is room for them.
-            let others = ["SPRINT", "ENDLESS", "MARATHON", "VERSUS"].map(|m| shows(&lines, m));
+            let others = ["SPRINT", "ENDLESS", "MARATHON", "ZEN"].map(|m| shows(&lines, m));
             let count = others.iter().filter(|is_shown| **is_shown).count();
             assert_eq!(
                 count,

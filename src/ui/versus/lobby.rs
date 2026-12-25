@@ -104,7 +104,6 @@ pub fn join(console: &mut Console, address: &mut Address) -> io::Result<Exit> {
         };
         // Otherwise the address may need a correction.
         if let Some((conn, rules)) = find_host(console, addr)? {
-            console.audio.play(Sfx::MenuSelect);
             return duel::run(console, conn, false, rules);
         }
     }

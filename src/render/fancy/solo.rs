@@ -3,16 +3,16 @@
 use std::time::Duration;
 
 use super::color::Rgb;
-use super::look::{Look, PAPER, RAINBOW, piece_color};
+use super::look::{BLOSSOM, Look, PAPER, RAINBOW, piece_color};
 use super::motion::{Clock, Phase, wave};
 use super::picture::Picture;
 use super::scenery::{Landscape, Ring, Sun};
 use super::stage::Stage;
-use super::tower::{self, Brush, FIELD_HEIGHT, FIELD_WIDTH, FLASH_STEPS};
+use super::tower::{self, Brush, FADE_STEPS, FIELD_HEIGHT, FIELD_WIDTH, FLASH_STEPS};
 use super::{Act, scale_for};
-use crate::game::{Game, GameMode, Progress, Queue};
-use crate::render::board::{Field, time_to_flash};
-use crate::render::noise::pick;
+use crate::game::{BOARD_WIDTH, EMPTY, Game, GameMode, Progress, Queue};
+use crate::render::board::{Field, time_to_fade, time_to_flash};
+use crate::render::noise::{noise, pick};
 use crate::render::panel::{Line, Menu, Tone};
 use crate::render::{SoloState, text};
 use crate::storage::MAX_RECORDS;
@@ -30,6 +30,8 @@ const COUNT_STEPS: i32 = 10;
 const RING_STEPS: i32 = 16;
 const RING_DISTANCE: i32 = 3;
 const SPLASH_STEPS: i32 = 7;
+/// How long the petals of an old stack are in the air.
+const FLIGHT_STEPS: i32 = 40;
 const CONFETTI: usize = 70;
 
 /// Where everything is in a window of a certain size. The board is in the middle.
@@ -91,16 +93,16 @@ pub fn landscape(game: &Game, state: &SoloState, (width, rows): (i32, i32)) -> L
     let x = (room.left() - 1) / 2;
     let sun = Sun::new(x, rows, radius, sun_height(game, state));
     let look = Look::of(game.mode, game.level);
-    let landscape = Landscape::new(game.mode, look, sun, width);
-    let stars = match game.mode {
-        // One more for every line.
-        GameMode::Endless => 10 + game.lines as usize,
-        _ => landscape.stars,
-    };
+    let mut landscape = Landscape::new(game.mode, look, sun, width);
+    // There are more of them with every line.
+    match game.mode {
+        GameMode::Endless => landscape.stars = 10 + game.lines as usize,
+        GameMode::Zen => landscape.bloom = (0.3 + 0.007 * game.lines as f32).min(1.0),
+        _ => {}
+    }
     Landscape {
         dimmed: DIMMED,
         is_eclipsed: matches!(state, SoloState::Paused(_)),
-        stars,
         calm: Some(room.calm()),
         ..landscape
     }
@@ -114,6 +116,8 @@ fn sun_height(game: &Game, state: &SoloState) -> f32 {
         SoloState::Over { menu, .. } if menu.content.tone == Tone::Alert => 0.0,
         // It is the clock: when it has sunk into the sea, the time is up.
         _ if game.mode == GameMode::Ultra => 1.0 - 1.35 * goal.unwrap_or(1.0),
+        // The moon is in no hurry.
+        _ if game.mode == GameMode::Zen => 0.75,
         _ => 0.1 + 0.9 * level.or(goal).unwrap_or(1.0),
     }
 }
@@ -147,6 +151,11 @@ pub fn draw(
     if matches!(state, SoloState::Over { rank: Some(_), .. }) {
         draw_confetti(brush.picture, room.calm(), clock);
     }
+    if let (Some((stack, age)), SoloState::Playing { .. }) = (game.last_stack(), state) {
+        if let Some(step) = clock.step(age, FLIGHT_STEPS) {
+            draw_petals(brush, &room, stack, step);
+        }
+    }
     // The tower rises out of the water, but the game does not wait for it.
     let is_new = matches!((act.before, act.current), (Some(Act::Menu(_)), Act::Solo));
     let rising = is_new.then(|| clock.step(act.age(clock.now), RISE_START + RISE_STEPS));
@@ -160,7 +169,10 @@ pub fn draw(
     if let Some(behind) = &behind {
         brush.picture.sink(behind, depth, room.floor + 1);
     }
-    if matches!(game.mode, GameMode::Marathon | GameMode::Ultra) {
+    if matches!(
+        game.mode,
+        GameMode::Marathon | GameMode::Ultra | GameMode::Zen
+    ) {
         let size = (32 * room.scale, height - depth);
         brush.mirror((room.left(), room.floor), size, wave(clock.drift()));
     }
@@ -259,10 +271,14 @@ fn draw_tower(
     brush.field(place, &field, stone_rows);
     let mut danger = 0.0;
     if matches!(state, SoloState::Playing { .. }) {
-        if tower::is_in_danger(&field) {
+        if game.mode.can_be_lost() && tower::is_in_danger(&field) {
             danger = clock.pulse();
         }
-        if let Some(time) = time_to_flash(game, FLASH_STEPS) {
+        let (flash, fade) = (
+            time_to_flash(game, FLASH_STEPS),
+            time_to_fade(game, FADE_STEPS),
+        );
+        for time in flash.into_iter().chain(fade) {
             clock.refresh_after(time);
         }
         if let Some((drop, age)) = game.last_drop() {
@@ -318,6 +334,33 @@ fn draw_splash(brush: &mut Brush, room: &Room, step: i32, kind: usize) {
     }
 }
 
+/// What has been a stack leaves the tower as petals, which the wind takes away to the left.
+fn draw_petals(brush: &mut Brush, room: &Room, stack: &[[u8; BOARD_WIDTH]], step: i32) {
+    let blocks = stack.iter().flatten().enumerate();
+    for (i, &id) in blocks.filter(|(_, id)| **id != EMPTY) {
+        let [down, right] =
+            [i / BOARD_WIDTH, i % BOARD_WIDTH].map(|n| (n as i32 * room.scale) as f32);
+        // The upper ones start first.
+        let start = 9.0 * down / (FIELD_HEIGHT * room.scale) as f32 + 6.0 * noise(62, i);
+        let time = step as f32 - start;
+        let life = 14.0 + 11.0 * noise(63, i);
+        if !(0.0..life).contains(&time) {
+            continue;
+        }
+        let speed = (1.1 + 0.9 * noise(64, i)) * room.scale as f32;
+        let x = room.x as f32 + 2.0 * right - speed * time - 0.05 * time * time;
+        let sway = 1.6 * (0.35 * time + 6.0 * noise(65, i)).sin();
+        let y = 2.0 * (room.row as f32 + down) + (0.25 * time + sway) * room.scale as f32;
+        let color = piece_color(usize::from(id) - 1).mix(BLOSSOM, (0.4 + 0.1 * time).min(1.0));
+        brush.picture.blend(
+            x as i32,
+            y as i32,
+            color,
+            (2.0 * (1.0 - time / life)).min(1.0),
+        );
+    }
+}
+
 /// One of the numbers is large, the others are part of short sentences. New points are counted one by
 /// one, but only while the game `goes_on`. Otherwise the clock stands still.
 fn draw_numbers(brush: &mut Brush, room: &Room, game: &Game, goes_on: bool, clock: &mut Clock) {
@@ -334,6 +377,8 @@ fn draw_numbers(brush: &mut Brush, room: &Room, game: &Game, goes_on: bool, cloc
     let (large, small) = match game.mode {
         GameMode::Sprint => (time, vec![lines]),
         GameMode::Ultra => (time, vec![text::count(score, "point"), lines]),
+        // There is only one level.
+        GameMode::Zen => (text::grouped(score), vec![lines]),
         _ => (
             text::grouped(score),
             vec![format!("Level {}", game.level), lines],
@@ -365,8 +410,10 @@ fn draw_confetti(picture: &mut Picture, (left, top): (i32, i32), clock: &mut Clo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::Settings;
+    use crate::game::{Action, Settings};
     use crate::render::Panel;
+    use crate::render::fancy::tests::draw_at_rest;
+    use crate::render::tests::playing;
 
     const PLAYING: SoloState = SoloState::Playing {
         is_waiting: false,
@@ -398,5 +445,42 @@ mod tests {
             game.update(Duration::from_secs(seconds));
         }
         assert!(height(&game, PLAYING) < start);
+    }
+
+    #[test]
+    fn walls_glow_if_there_is_something_to_lose() {
+        let size = (100, 34);
+        let Room { x, row, .. } = Room::new((100, 34));
+        let wall = |game: &Game| -> Vec<_> {
+            let frame = draw_at_rest(&playing(game), size);
+            let rows = frame.rows().skip(row as usize).take(5);
+            rows.map(|cells| cells[x as usize - 1].background).collect()
+        };
+        for mode in [GameMode::Marathon, GameMode::Zen] {
+            let mut game = Game::new(mode, &Settings::default());
+            let low = wall(&game);
+            let mut now = Duration::ZERO;
+            while !tower::is_in_danger(&Field::of_player(&game)) {
+                now += Duration::from_millis(50);
+                game.update(now);
+                game.press(Action::HardDrop, now);
+            }
+            assert_eq!(wall(&game) != low, mode.can_be_lost(), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn every_line_makes_the_tree_blossom() {
+        let size = (100, 34);
+        let mut game = Game::new(GameMode::Zen, &Settings::default());
+        let blossoms = [0, 30, 60, 100].map(|lines| {
+            game.lines = lines;
+            let picture = landscape(&game, &PLAYING, size).paint(size, 0, &[]);
+            let pixels = (0..2 * size.1).flat_map(|y| (0..size.0).map(move |x| (x, y)));
+            let colors = pixels.filter_map(|(x, y)| picture.color_at(x, y));
+            colors.filter(|color| *color == BLOSSOM).count()
+        });
+        assert!(blossoms[0] > 0, "{blossoms:?}");
+        assert!(blossoms.is_sorted_by(|a, b| a < b), "{blossoms:?}");
     }
 }

@@ -196,7 +196,7 @@ fn run_page(
                     Style::Fancy => Style::Classic,
                 });
                 // The whole window would flicker if the key was being held.
-                console.settle();
+                console.settle_key(key);
                 console.audio.play(Sfx::MenuMove);
             }
             (KeyCode::Enter | KeyCode::Left | KeyCode::Right, Item::Sound(channel)) => {

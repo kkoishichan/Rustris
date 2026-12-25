@@ -1,6 +1,8 @@
 //! Who plays the songs, and how. There are two bands: one out of an old console, and one that goes with
 //! a landscape at night.
 
+use std::sync::OnceLock;
+
 use super::instruments::*;
 use super::notation::{self, Chord, Timed};
 use super::songs::{BEAT, Section, Song};
@@ -27,6 +29,8 @@ enum Line {
     Steps(&'static str, i32),
     /// The same with the notes of a chord that is written out.
     Pieces(&'static str, i32),
+    /// All of these notes but the lowest at every `x`.
+    Above(&'static str),
     /// The whole chord at every `x`, within one octave from this pitch on.
     Strokes(&'static str, i32),
     /// The whole chord for as long as it lasts.
@@ -77,7 +81,7 @@ impl Part {
     }
 }
 
-use Line::{Beat, Chords, Pieces, Second, Steps, Strokes, Tune};
+use Line::{Above, Beat, Chords, Pieces, Second, Steps, Strokes, Tune};
 
 /// The pitches of a large and a smaller drum. For what hisses it does not matter.
 const LOW: i32 = 33;
@@ -204,10 +208,34 @@ static PRELUDE_NIGHT: &[Part] = &[
     part(&HAT, Beat("o.x.o.x.o.x.o.x.", 60), 1.0, 0.25).from(0.75),
 ];
 
+const ONE_BASS_NOTE: &str = "0-----------";
+
+static GYMNOPEDIE_CHIPS: &[Part] = &[
+    part(&CHIP_LEAD, Tune(0), 0.9, 0.0),
+    part(&CHIP_LEAD, Tune(0), 0.25, 0.6).late(0.75),
+    part(&CHIP_BASS, Pieces(ONE_BASS_NOTE, 0), 0.65, 0.0),
+    part(&CHIP_PLUCK, Pieces("....1.2.3.4.", 0), 0.6, -0.3),
+];
+
+/// The chord follows the bass, except for the last two bars of all.
+const AFTER_THE_BASS: &str = "....x-------";
+const TO_THE_END: &str = "....x------- ....x------- ....x------- ....x------- ....x-------
+                          ....x---x--- x----------- x-----------";
+
+static GYMNOPEDIE_NIGHT: &[Part] = &[
+    part(&WHISTLE, Tune(0), 0.9, -0.1).during("xxxxx....."),
+    part(&CELESTA, Tune(0), 1.8, 0.25).during(".....xxxxx"),
+    part(&FIDDLE, Tune(0), 0.6, -0.2).during(".....xxxxx"),
+    part(&HARP, Pieces(ONE_BASS_NOTE, 0), 1.0, 0.0),
+    part(&HARP, Above(AFTER_THE_BASS), 0.6, 0.2).during("xxxx.xxxx."),
+    part(&HARP, Above(TO_THE_END), 0.6, 0.2).during("....x....x"),
+    part(&MIST, Chords(55), 1.0, 0.0),
+];
+
 static TURKISH_MARCH_CHIPS: &[Part] = &[
     part(&CHIP_LEAD, Tune(0), 1.0, 0.0),
     part(&CHIP_ALTO, Second(0), 0.9, -0.35),
-    part(&CHIP_BASS, Steps("2.2.0.2.", 36), 1.0, 0.0),
+    part(&CHIP_BASS, Steps("0.2.0.2.", 36), 1.0, 0.0),
     part(&CHIP_HAT, Beat("..x...x.", 60), 1.0, 0.2),
     part(&CHIP_KICK, Beat("x...x...", 38), 1.0, 0.0).from(0.2),
     part(&CHIP_SNARE, Beat("x.......", 60), 1.0, 0.0).from(0.3),
@@ -241,10 +269,15 @@ fn parts(mode: GameMode, band: Band) -> &'static [Part] {
         (GameMode::Ultra, Band::Night) => DRUNKEN_SAILOR_NIGHT,
         (GameMode::Endless, Band::Chips) => PRELUDE_CHIPS,
         (GameMode::Endless, Band::Night) => PRELUDE_NIGHT,
+        (GameMode::Zen, Band::Chips) => GYMNOPEDIE_CHIPS,
+        (GameMode::Zen, Band::Night) => GYMNOPEDIE_NIGHT,
         (GameMode::Versus, Band::Chips) => TURKISH_MARCH_CHIPS,
         (GameMode::Versus, Band::Night) => TURKISH_MARCH_NIGHT,
     }
 }
+
+/// Sixteenths between two notes of the same pitch.
+const GAP: f32 = 0.5;
 
 /// A pitch and how loud it is played.
 type Stroke = (i32, f32);
@@ -269,7 +302,14 @@ impl Part {
             strokes.collect()
         };
         let sing = |voice, octaves: i32| {
-            let notes = notation::notes(voice).into_iter();
+            let mut notes = notation::notes(voice);
+            for i in 1..notes.len() {
+                // Without a gap, a note that comes twice would sound like a long one.
+                if notes[i - 1].what == notes[i].what {
+                    notes[i - 1].length -= GAP;
+                }
+            }
+            let notes = notes.into_iter();
             let notes = notes.map(|note| note.with((note.what + 12 * octaves, accent(note.at))));
             notes.collect()
         };
@@ -285,6 +325,9 @@ impl Part {
                     .map(|pitch| pitch + 12 * octaves)
                     .into_iter()
                     .collect()
+            }),
+            Above(pattern) => follow(pattern, &|_, chord| {
+                chord.written.iter().skip(1).copied().collect()
             }),
             Strokes(pattern, lowest) => follow(pattern, &|_, chord| chord.within(lowest)),
             Chords(lowest) => chords
@@ -317,7 +360,8 @@ fn accent(at: f32) -> f32 {
 /// The marks of a pattern, which is repeated until the end, with the time that each of them holds.
 fn marks(pattern: &str, end: f32) -> Vec<Timed<char>> {
     let mut marks: Vec<Timed<char>> = Vec::new();
-    let pattern = pattern.chars().filter(|mark| *mark != ' ').cycle();
+    let pattern = pattern.chars().filter(|mark| !mark.is_whitespace());
+    let pattern = pattern.cycle();
     for (at, mark) in pattern.take(end as usize).enumerate() {
         match (mark, marks.last_mut()) {
             ('.', _) => {}
@@ -353,17 +397,26 @@ pub struct Score {
     /// After this many beats, everything starts again.
     pub length: f32,
     pub tempo: [f32; 2],
+    /// Players join in and leave at the beginning of a bar, which has so many beats.
+    pub bar: f32,
 }
 
 impl Score {
-    /// The song that goes with a mode.
-    pub fn new(mode: GameMode, band: Band) -> Self {
+    /// The song that goes with a mode. It is worked out when it is needed for the first time.
+    pub fn of(mode: GameMode, band: Band) -> &'static Self {
+        const COUNT: usize = 2 * GameMode::ALL.len();
+        static SCORES: [OnceLock<Score>; COUNT] = [const { OnceLock::new() }; COUNT];
+        SCORES[2 * mode as usize + band as usize].get_or_init(|| Self::new(mode, band))
+    }
+
+    fn new(mode: GameMode, band: Band) -> Self {
         let song = Song::of(mode);
         let mut score = Self {
             cues: Vec::new(),
             chords: Vec::new(),
             length: 0.0,
             tempo: song.tempo,
+            bar: song.bar,
         };
         for (i, section) in song.sections.iter().enumerate() {
             let start = score.length;

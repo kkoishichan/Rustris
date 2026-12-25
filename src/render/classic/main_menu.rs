@@ -66,7 +66,8 @@ fn draw_modes(canvas: &mut Canvas, mode: GameMode, is_selected: bool) {
         canvas.put(0, left.saturating_sub(3), "←", ACCENT);
         canvas.put(0, left + MODE_WIDTH + 2, "→", ACCENT);
     }
-    for step in 1..=modes.len() / 2 {
+    // None of them is there twice.
+    for step in 1..=(modes.len() - 1) / 2 {
         let distance = MODE_WIDTH / 2 + 4 + MODE_DISTANCE * step - MODE_DISTANCE / 2;
         let half = MODE_DISTANCE / 2;
         if distance + half <= center {

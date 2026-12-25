@@ -1,61 +1,95 @@
 //! Opens the sound device.
 
-use std::mem;
+use std::iter;
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SampleFormat, SizedSample, SupportedStreamConfig};
+use cpal::{FromSample, SampleFormat, SampleRate, SizedSample, Stream, SupportedStreamConfig};
 
 use super::engine::{Engine, Remote};
+use super::synth::Stereo;
+
+/// How long the game waits for a device at the start.
+const PATIENCE: Duration = Duration::from_secs(3);
+/// This many frames per second are enough for everything that people can hear.
+const USUAL_RATE: u32 = 44_100;
 
 /// Starts an engine that plays on the device. There may be no device, or none that works.
 pub fn open() -> Option<Remote> {
-    let host = cpal::default_host();
-    open_device(&host.default_output_device()?)
-        .or_else(|| host.output_devices().ok()?.find_map(|it| open_device(&it)))
+    let (sender, receiver) = mpsc::channel();
+    // The sound system may take its time, or not answer at all.
+    thread::spawn(move || {
+        let host = cpal::default_host();
+        let device = host.default_output_device();
+        let playing = device.and_then(|it| open_device(&it)).or_else(|| {
+            let mut devices = host.output_devices().ok()?;
+            devices.find_map(|it| open_device(&it))
+        });
+        // The stream plays until it is dropped. That would wait for its own thread, which does not
+        // answer any more if the device has gone away. So both end together with the program.
+        if let Some((_stream, remote)) = playing {
+            if sender.send(remote).is_ok() {
+                loop {
+                    thread::park();
+                }
+            }
+        }
+    });
+    receiver.recv_timeout(PATIENCE).ok()
 }
 
-fn open_device(device: &cpal::Device) -> Option<Remote> {
+fn open_device(device: &cpal::Device) -> Option<(Stream, Remote)> {
     let default = device.default_output_config().ok()?;
     start(device, &default).or_else(|| {
-        let mut others = device.supported_output_configs().ok()?;
-        others.find_map(|config| start(device, &config.with_max_sample_rate()))
+        let mut others: Vec<_> = device.supported_output_configs().ok()?.collect();
+        // The best ones first.
+        others.sort_by(|a, b| b.cmp_default_heuristics(a));
+        others.into_iter().find_map(|range| {
+            // Some devices claim to be able to do anything.
+            let rate = SampleRate(48_000).clamp(range.min_sample_rate(), range.max_sample_rate());
+            start(device, &range.with_sample_rate(rate))
+        })
     })
 }
 
-fn start(device: &cpal::Device, config: &SupportedStreamConfig) -> Option<Remote> {
-    let (engine, remote) = Engine::new(config.sample_rate().0);
+fn start(device: &cpal::Device, config: &SupportedStreamConfig) -> Option<(Stream, Remote)> {
+    let rate = config.sample_rate().0;
+    let times = (rate / USUAL_RATE).max(1);
+    let (engine, remote) = Engine::new(rate / times);
+    let frames = repeat_frames(engine, times as usize);
     let stream = match config.sample_format() {
-        SampleFormat::I8 => build::<i8>(device, config, engine),
-        SampleFormat::I16 => build::<i16>(device, config, engine),
-        SampleFormat::I32 => build::<i32>(device, config, engine),
-        SampleFormat::I64 => build::<i64>(device, config, engine),
-        SampleFormat::U8 => build::<u8>(device, config, engine),
-        SampleFormat::U16 => build::<u16>(device, config, engine),
-        SampleFormat::U32 => build::<u32>(device, config, engine),
-        SampleFormat::U64 => build::<u64>(device, config, engine),
-        SampleFormat::F32 => build::<f32>(device, config, engine),
-        SampleFormat::F64 => build::<f64>(device, config, engine),
+        SampleFormat::I8 => build::<i8>(device, config, frames),
+        SampleFormat::I16 => build::<i16>(device, config, frames),
+        SampleFormat::I32 => build::<i32>(device, config, frames),
+        SampleFormat::I64 => build::<i64>(device, config, frames),
+        SampleFormat::U8 => build::<u8>(device, config, frames),
+        SampleFormat::U16 => build::<u16>(device, config, frames),
+        SampleFormat::U32 => build::<u32>(device, config, frames),
+        SampleFormat::U64 => build::<u64>(device, config, frames),
+        SampleFormat::F32 => build::<f32>(device, config, frames),
+        SampleFormat::F64 => build::<f64>(device, config, frames),
         _ => None,
     }?;
     stream.play().ok()?;
-    // Closing the stream would wait for its thread, which does not answer any more if the sound
-    // device has gone away. It ends together with the program instead.
-    mem::forget(stream);
-    Some(remote)
+    Some((stream, remote))
+}
+
+/// Fast devices get every frame several times. The instruments would sound different at their rate.
+fn repeat_frames(mut engine: Engine, times: usize) -> impl Iterator<Item = Stereo> + Send {
+    iter::from_fn(move || Some(engine.next())).flat_map(move |frame| iter::repeat_n(frame, times))
 }
 
 fn build<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: &SupportedStreamConfig,
-    mut engine: Engine,
-) -> Option<cpal::Stream> {
+    mut frames: impl Iterator<Item = Stereo> + Send + 'static,
+) -> Option<Stream> {
     let channels = usize::from(config.channels()).max(1);
     let fill = move |data: &mut [T], _: &_| {
-        for frame in data.chunks_mut(channels) {
-            let [left, right] = engine.next();
-            match frame {
+        for (samples, [left, right]) in data.chunks_mut(channels).zip(&mut frames) {
+            match samples {
                 [both] => *both = T::from_sample((left + right) / 2.0),
                 [first, second, others @ ..] => {
                     *first = T::from_sample(left);
@@ -72,4 +106,32 @@ fn build<T: SizedSample + FromSample<f32>>(
     device
         .build_output_stream(&config.config(), fill, on_error, None)
         .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::band::Band;
+    use crate::audio::engine::Effects;
+    use crate::audio::sfx::Sfx;
+    use std::time::Instant;
+
+    #[test]
+    fn fast_devices_get_every_frame_several_times() {
+        let mut played = [1, 3].map(|times| {
+            let (engine, remote) = Engine::new(USUAL_RATE);
+            let effects = vec![Sfx::MenuSelect];
+            remote.effects(Effects::Play(effects, Band::Chips, Instant::now()));
+            repeat_frames(engine, times)
+                .take(times * 1000)
+                .collect::<Vec<_>>()
+        });
+        let [usual, fast] = &mut played;
+        assert!(usual.iter().any(|frame| *frame != [0.0; 2]));
+        assert!(
+            fast.chunks(3)
+                .zip(usual)
+                .all(|(frames, frame)| frames == [*frame; 3])
+        );
+    }
 }

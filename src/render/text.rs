@@ -61,6 +61,7 @@ pub fn mode(mode: GameMode) -> &'static str {
         GameMode::Sprint => "SPRINT",
         GameMode::Ultra => "ULTRA",
         GameMode::Endless => "ENDLESS",
+        GameMode::Zen => "ZEN",
         GameMode::Versus => "VERSUS",
     }
 }
@@ -87,6 +88,7 @@ pub fn objective(mode: GameMode, settings: &Settings) -> String {
         GameMode::Sprint => format!("Race to {} lines", settings.sprint_goal),
         GameMode::Ultra => format!("Score in {} s", settings.ultra_time),
         GameMode::Endless => "As long as you can".to_string(),
+        GameMode::Zen => "No rush, no game over".to_string(),
         GameMode::Versus => "1 on 1 over LAN".to_string(),
     }
 }

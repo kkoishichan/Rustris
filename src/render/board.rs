@@ -18,7 +18,12 @@ pub enum Cell {
     Ghost(usize),
     /// Part of a full line, and how much of the time until it goes has passed, from 0 to 1.
     Full(f32),
+    /// Part of a stack that is not there any more, and how much of it has faded, from 0 to 1.
+    Fading(usize, f32),
 }
+
+/// How long the last stack can be seen after the board was emptied. The game does not wait for that.
+const FADE_TIME: Duration = Duration::from_millis(600);
 
 /// The visible part of a board with everything on it.
 #[derive(Clone, Debug, PartialEq)]
@@ -62,7 +67,7 @@ impl Field {
         field
     }
 
-    /// The player's own board. It also shows the ghost piece and lines that are being cleared.
+    /// The player's own board. It also shows the ghost piece and whatever is on its way out.
     pub fn of_player(game: &Game) -> Self {
         let mut field = Self::new(&game.snapshot());
         if game.phase == Phase::Falling && game.settings.ghost {
@@ -71,6 +76,13 @@ impl Field {
         if let Some((rows, progress)) = game.clearing() {
             for row in rows.iter().filter_map(|row| row.checked_sub(BUFFER_HEIGHT)) {
                 field.0[row] = [Cell::Full(progress); BOARD_WIDTH];
+            }
+        }
+        if let Some((stack, progress)) = fading_stack(game) {
+            for (cell, &id) in field.0.iter_mut().flatten().zip(stack.iter().flatten()) {
+                if *cell == Cell::Empty && id != EMPTY {
+                    *cell = Cell::Fading(usize::from(id) - 1, progress);
+                }
             }
         }
         field
@@ -91,12 +103,29 @@ impl Field {
     }
 }
 
+/// The stack that is fading at the moment, and how far that has got, from 0 to 1.
+fn fading_stack(game: &Game) -> Option<(&[[u8; BOARD_WIDTH]], f32)> {
+    let (stack, age) = game.last_stack()?;
+    (age < FADE_TIME).then(|| (stack, age.div_duration_f32(FADE_TIME)))
+}
+
 /// How long it takes until full lines look different, if they do that `steps` times before they go.
 pub fn time_to_flash(game: &Game, steps: f32) -> Option<Duration> {
     let (_, progress) = game.clearing()?;
-    let next = ((progress * steps).floor() + 1.0) / steps;
     let delay = Duration::from_millis(game.settings.clear_delay_ms.into());
-    Some(delay.mul_f32((next - progress).max(0.0)))
+    Some(time_to_step(progress, steps, delay))
+}
+
+/// The same for a stack that is fading.
+pub fn time_to_fade(game: &Game, steps: f32) -> Option<Duration> {
+    let (_, progress) = fading_stack(game)?;
+    Some(time_to_step(progress, steps, FADE_TIME))
+}
+
+/// Time until the next of so many equal steps, of which all together take `whole`.
+fn time_to_step(progress: f32, steps: f32, whole: Duration) -> Duration {
+    let next = ((progress * steps).floor() + 1.0) / steps;
+    whole.mul_f32((next - progress).max(0.0))
 }
 
 /// The blocks of a piece in the queue or on hold: their rows and columns, counted from its upper left
@@ -122,7 +151,7 @@ pub fn columns_of(blocks: &[[usize; 2]; 4]) -> usize {
 mod tests {
     use super::*;
     use crate::game::GameMode;
-    use crate::game::tests::clear_first_line;
+    use crate::game::tests::{clear_first_line, fill_to_the_top};
 
     #[test]
     fn boards_show_what_snapshots_say() {
@@ -160,13 +189,43 @@ mod tests {
         assert_eq!(as_opponent, Field::of_player(&game));
         for progress in [0.0, 0.5] {
             assert_eq!(bottom(&game), [Cell::Full(progress); BOARD_WIDTH]);
+            assert!(time_to_flash(&game, 3.0).is_some_and(|time| !time.is_zero()));
             now += Duration::from_millis(150);
             game.update(now);
         }
+        assert_eq!(time_to_flash(&game, 3.0), None);
         // What was above it has come down.
         assert_eq!(
             bottom(&game)[7..],
             [Cell::Empty, Cell::Block(1), Cell::Block(1)]
         );
+    }
+
+    #[test]
+    fn an_old_stack_fades_behind_the_next_piece() {
+        let mut game = Game::new(GameMode::Zen, &Settings::default());
+        // The next piece can already be seen.
+        let mut now = fill_to_the_top(&mut game) + Duration::from_millis(150);
+        game.update(now);
+        let count = |game: &Game, is_wanted: fn(&Cell) -> bool| {
+            let Field(cells) = Field::of_player(game);
+            cells
+                .iter()
+                .flatten()
+                .filter(|cell| is_wanted(cell))
+                .count()
+        };
+        let is_fading = |cell: &Cell| matches!(cell, Cell::Fading(..));
+        let is_ghost = |cell: &Cell| matches!(cell, Cell::Ghost(_));
+        let is_block = |cell: &Cell| matches!(cell, Cell::Block(_));
+        // The piece and its ghost are what matters.
+        assert_eq!(count(&game, is_ghost), 4);
+        assert!(count(&game, is_block) <= 4);
+        assert!(count(&game, is_fading) > VISIBLE_HEIGHT);
+        assert!(time_to_fade(&game, 3.0).is_some_and(|time| time < FADE_TIME / 3));
+        now += FADE_TIME;
+        game.update(now);
+        assert_eq!(count(&game, is_fading), 0);
+        assert_eq!(time_to_fade(&game, 3.0), None);
     }
 }

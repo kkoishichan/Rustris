@@ -512,7 +512,8 @@ const SCATTERING: f32 = 0.65;
 /// swallow a good part of it.
 pub const ECHO_TIME: f32 = 2.4;
 const DULL_FROM: f32 = 6500.0;
-/// With this, as much comes back in the end as has gone in.
+/// With this, as much comes back in the end as has gone in if it is noise, and two or three times as
+/// much if it is music, which has fewer high notes.
 const ECHO_LEVEL: f32 = 0.37;
 
 /// A large, soft room. What goes in keeps coming back from its walls.

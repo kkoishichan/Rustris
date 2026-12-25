@@ -31,6 +31,19 @@ pub(crate) fn clear_first_line(game: &mut Game) -> Duration {
     now
 }
 
+/// Drops pieces until the board has been emptied for the first time. Returns the game time at which
+/// that has just happened.
+pub(crate) fn fill_to_the_top(game: &mut Game) -> Duration {
+    let mut now = Duration::ZERO;
+    while game.last_stack().is_none_or(|(_, age)| !age.is_zero()) {
+        now += ms(50);
+        game.update(now);
+        game.press(Action::HardDrop, now);
+        assert!(now < Duration::from_secs(60), "it never gets there");
+    }
+    now
+}
+
 /// The default settings, except for one.
 pub(crate) fn with_changed(setting: Setting) -> Settings {
     let mut settings = Settings::default();
@@ -109,7 +122,7 @@ impl Run {
 
     /// Puts a piece of the given kind into play.
     fn give(&mut self, kind: usize) {
-        self.game.spawn(kind);
+        self.game.spawn(kind, &mut Vec::new());
     }
 
     /// Lowers the piece in play to the ground without locking it.
@@ -361,6 +374,8 @@ fn only_marathon_and_endless_have_rising_levels() {
         // Everybody has the same conditions in these two.
         (GameMode::Sprint, 1),
         (GameMode::Ultra, 1),
+        // And nobody is in a hurry here.
+        (GameMode::Zen, 1),
         (GameMode::Versus, 5),
     ] {
         let mut run = Run::new(mode, settings);
@@ -419,7 +434,11 @@ fn ultra_ends_on_time() {
 
 /// Stacks blocks in the middle of the field, up to and including `top`.
 fn tower(top: usize) -> Run {
-    let mut run = Run::new(GameMode::Marathon, no_anim());
+    tower_in(GameMode::Marathon, top)
+}
+
+fn tower_in(mode: GameMode, top: usize) -> Run {
+    let mut run = Run::new(mode, no_anim());
     for row in top..BOARD_HEIGHT {
         run.game.board[row][3..7].fill(1);
     }
@@ -484,6 +503,84 @@ fn a_piece_without_room_ends_the_game() {
     run.tap(Action::RotateCw);
     assert_eq!(run.wait(ENTRY_MS), []);
     assert_eq!(run.game.phase, Phase::Over);
+}
+
+#[test]
+fn zen_goes_on_with_an_empty_board() {
+    // What there is on the board and in the numbers once the stack has reached the top.
+    let check = |run: &Run, events: &[Event], stack: [u8; BOARD_WIDTH]| {
+        let game = &run.game;
+        assert!(events.contains(&Event::Emptied), "{events:?}");
+        assert_eq!(game.phase, Phase::Falling);
+        assert_eq!((game.score, game.lines, game.level), (1234, 56, 1));
+        assert_eq!(game.board, Board::new());
+        assert_eq!(game.current.row, Piece::new(game.current.kind).row);
+        assert!(!game.is_in_danger());
+        let (rows, age) = game.last_stack().expect("there has been one");
+        assert_eq!((rows[VISIBLE_HEIGHT - 1], age), (stack, Duration::ZERO));
+    };
+    let full = |top| {
+        let mut run = tower_in(GameMode::Zen, top);
+        (run.game.score, run.game.lines) = (1234, 56);
+        assert!(run.game.last_stack().is_none() && !run.game.is_in_danger());
+        run
+    };
+    let stack = [0, 0, 0, 1, 1, 1, 1, 0, 0, 0];
+
+    // There is no room for the next piece.
+    let mut run = full(BUFFER_HEIGHT - 1);
+    run.game.phase = Phase::Entry { since: run.now };
+    let mut events = run.wait(ENTRY_MS - 1);
+    assert_eq!(events, []);
+    events.extend(run.wait(1));
+    check(&run, &events, stack);
+
+    // Nor is there any for the piece that comes back from hold.
+    let mut run = full(BUFFER_HEIGHT - 1);
+    run.game.hold = Some(KIND_T);
+    let events = run.press(Action::Hold);
+    check(&run, &events, stack);
+    assert_eq!(run.game.current.kind, KIND_T);
+
+    // The piece itself has locked above the field.
+    let mut run = full(BUFFER_HEIGHT);
+    run.give(KIND_I);
+    let mut events = run.tap(Action::HardDrop);
+    assert_eq!(run.game.board, Board::new());
+    let is_lock = |event: &Event| matches!(event, Event::Locked(_));
+    let [lock, emptied] = [
+        events.iter().position(is_lock),
+        events.iter().position(|event| *event == Event::Emptied),
+    ];
+    assert!(lock < emptied, "{events:?}");
+    let age = run.game.last_stack().map(|(_, age)| age);
+    assert_eq!(age, Some(Duration::ZERO));
+    events = run.wait(ENTRY_MS);
+    assert_eq!((run.game.phase.clone(), events), (Phase::Falling, vec![]));
+}
+
+/// However badly somebody plays.
+#[test]
+fn zen_never_ends() {
+    let mut rng = StdRng::seed_from_u64(3);
+    for _ in 0..20 {
+        let mut run = Run::new(GameMode::Zen, random_settings(&mut rng));
+        let mut times_emptied = 0;
+        for _ in 0..400 {
+            let actions = [Action::Left, Action::Right, Action::RotateCw, Action::Hold];
+            let mut events = run.tap(*actions.choose(&mut rng).unwrap());
+            events.extend(run.tap(Action::HardDrop));
+            run.now += Duration::from_secs(2);
+            events.extend(run.game.update(run.now));
+            times_emptied += events
+                .iter()
+                .filter(|event| **event == Event::Emptied)
+                .count();
+            assert_ne!(run.game.phase, Phase::Over);
+            assert_eq!(run.game.level, 1);
+        }
+        assert!(times_emptied > 5, "{times_emptied}");
+    }
 }
 
 // ---------- falling and locking ----------

@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use super::Sfx;
 use super::band::{Band, Score};
 use super::engine::{Effects, Mood, Music, Remote};
@@ -8,7 +10,7 @@ use crate::game::{Game, GameMode, Progress};
 const WILDEST_LEVEL: u32 = 15;
 /// In a match, the music is in full swing from the beginning, and wildest after this many lines.
 const MATCH_TENSION: f32 = 0.4;
-const WILDEST_LINES: u32 = 60;
+const WILDEST_LINES: u32 = 40;
 /// Steps between calm and exciting. The music does not have to hear about anything smaller.
 const TENSION_STEPS: f32 = 50.0;
 
@@ -41,7 +43,11 @@ impl Mood {
                 game.level.saturating_sub(1) as f32 / (WILDEST_LEVEL - 1) as f32
             }
             GameMode::Sprint | GameMode::Ultra => Progress::of(game).goal.unwrap_or(0.0),
-            GameMode::Versus => MATCH_TENSION + game.lines as f32 / WILDEST_LINES as f32,
+            GameMode::Zen => 0.0,
+            GameMode::Versus => {
+                let lines = game.lines as f32 / WILDEST_LINES as f32;
+                MATCH_TENSION + (1.0 - MATCH_TENSION) * lines
+            }
         };
         Self {
             tension: (tension.min(1.0) * TENSION_STEPS).round() / TENSION_STEPS,
@@ -110,7 +116,7 @@ impl Audio {
             }
             Channel::Sfx => {
                 self.sfx_on = on;
-                self.change_effects(Effects::Hush);
+                self.hush();
             }
         }
     }
@@ -124,7 +130,7 @@ impl Audio {
         }
     }
 
-    /// Lets the other band play. It goes on where this one has stopped.
+    /// Lets the other band play. In a game, it goes on where this one has stopped.
     pub fn set_band(&mut self, band: Band) {
         if self.band == band {
             return;
@@ -136,7 +142,7 @@ impl Audio {
         if self.mood.is_far {
             self.begin(mode);
         } else {
-            self.change_music(Music::Replace(Score::new(mode, band)));
+            self.change_music(Music::Replace(Score::of(mode, band)));
         }
     }
 
@@ -179,7 +185,7 @@ impl Audio {
             self.change_music(Music::Stop);
         } else {
             self.change_music(Music::Start {
-                score: Score::new(mode, self.band),
+                score: Score::of(mode, self.band),
                 is_paused: self.is_paused(),
             });
         }
@@ -219,8 +225,14 @@ impl Audio {
     /// Plays effects that belong together.
     pub fn play_all(&mut self, sfx: &[Sfx]) {
         if self.sfx_on && !sfx.is_empty() {
-            self.change_effects(Effects::Play(sfx.to_vec(), self.band));
+            let order = Effects::Play(sfx.to_vec(), self.band, Instant::now());
+            self.change_effects(order);
         }
+    }
+
+    /// Cuts off all effects, such as the last notes of a game when the next one begins.
+    pub fn hush(&mut self) {
+        self.change_effects(Effects::Hush);
     }
 }
 
@@ -350,6 +362,8 @@ mod tests {
         assert_eq!(tension(GameMode::Sprint, 20, 1), 0.5);
         assert_eq!(tension(GameMode::Ultra, 20, 1), 0.0);
         assert_eq!(tension(GameMode::Versus, 0, 1), MATCH_TENSION);
-        assert_eq!(tension(GameMode::Versus, 100, 1), 1.0);
+        assert!(tension(GameMode::Versus, WILDEST_LINES - 1, 1) < 1.0);
+        assert_eq!(tension(GameMode::Versus, WILDEST_LINES, 1), 1.0);
+        assert_eq!(tension(GameMode::Zen, 500, 1), 0.0);
     }
 }

@@ -146,7 +146,7 @@ impl Game {
                 }
             }
             Action::Hold => {
-                if self.hold_piece() {
+                if self.hold_piece(events) {
                     events.push(Event::Held);
                 }
             }
@@ -238,7 +238,7 @@ impl Game {
     /// Brings in the next piece and applies what was pressed while waiting for it.
     pub(super) fn enter_next_piece(&mut self, events: &mut Vec<Event>) {
         let buffered = std::mem::take(&mut self.buffered);
-        self.spawn_next();
+        self.spawn_next(events);
         // This can even save the game, if there is no room for the next piece but for the held one.
         if buffered.hold {
             self.perform(Action::Hold, events);

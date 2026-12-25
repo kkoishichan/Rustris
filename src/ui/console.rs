@@ -29,11 +29,18 @@ pub struct Console {
 struct MenuKeys {
     /// The key pressed last while a menu was open.
     last_press: Option<KeyCode>,
-    /// Menus do not react to keys before this time.
+    /// Menus do not react to keys before this time, or only not to one of them.
     settled_at: Option<Instant>,
+    settling_key: Option<KeyCode>,
 }
 
 impl MenuKeys {
+    /// See `Console::settle` and `Console::settle_key`.
+    fn settle(&mut self, key: Option<KeyCode>) {
+        self.settled_at = Some(Instant::now() + SETTLE_TIME);
+        self.settling_key = key;
+    }
+
     /// Lets a key move the cursor. Returns any other key and the item it was pressed on.
     fn apply<T: Copy + PartialEq>(
         &mut self,
@@ -42,7 +49,8 @@ impl MenuKeys {
         cursor: &mut T,
     ) -> Option<(KeyCode, T)> {
         let now = Instant::now();
-        if let Some(at) = self.settled_at.filter(|at| now < *at) {
+        let is_settling = self.settling_key.is_none_or(|key| key == code);
+        if let Some(at) = self.settled_at.filter(|at| is_settling && now < *at) {
             // Not every terminal tells that a key is only being held, so wait until it is let go.
             if !repeated {
                 self.settled_at = Some(at.max(now + MAX_REPEAT_INTERVAL));
@@ -158,7 +166,12 @@ impl Console {
     /// Makes menus ignore keys for a moment. What is pressed when something comes to a sudden end was
     /// not meant for the menu that follows.
     pub fn settle(&mut self) {
-        self.menu_keys.settled_at = Some(Instant::now() + SETTLE_TIME);
+        self.menu_keys.settle(None);
+    }
+
+    /// Makes them ignore only this key, until the player has let go of it.
+    pub fn settle_key(&mut self, key: KeyCode) {
+        self.menu_keys.settle(Some(key));
     }
 
     /// Shows a menu and lets the player move the cursor until any other key is pressed. Returns
@@ -314,5 +327,13 @@ mod tests {
             let waits_longer = !repeated && remaining < MAX_REPEAT_INTERVAL;
             assert_eq!(keys.settled_at.unwrap() > at, waits_longer);
         }
+        // Whoever holds one key can still press another one.
+        keys.settle(Some(KeyCode::Right));
+        let mut apply = |code| {
+            let repeated = false;
+            keys.apply(Key { code, repeated }, &menu, &mut cursor)
+        };
+        assert_eq!(apply(KeyCode::Right), None);
+        assert_eq!(apply(KeyCode::Esc), Some((KeyCode::Esc, 1)));
     }
 }

@@ -246,7 +246,8 @@ fn every_state_of_a_game_can_be_drawn() {
             };
             let mut game = Game::seeded(mode, &settings, rng.r#gen());
             let mut now = Duration::ZERO;
-            while game.next_deadline().is_some() {
+            // Until the game is over. One of the modes would go on forever.
+            while game.next_deadline().is_some() && now < Duration::from_secs(30) {
                 let action = ACTIONS[rng.gen_range(0..ACTIONS.len())];
                 game.press(action, now);
                 game.release(action, now);

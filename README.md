@@ -58,7 +58,10 @@ Holding a key works best where the terminal reports when it is released: on Wind
 | Sprint   | Clear lines (default 40) as fast as possible                 |
 | Ultra    | Score as high as possible within a time limit (default 120s) |
 | Endless  | Play with no goal, until game over or until you end the game |
+| Zen      | Take it easy: no goal, no hurry and no game over             |
 | Versus   | LAN 1v1 - send garbage lines to your opponent                |
+
+In Zen, the pieces never fall faster than at the start. When there is no room for another one, the board is emptied, and the game goes on. There is nothing to win either: no result, and no records.
 
 ## Styles
 
@@ -77,9 +80,10 @@ Every mode has a tune of its own, and all of them are old enough to belong to ev
 | Sprint   | Edvard Grieg: In the Hall of the Mountain King |
 | Ultra    | Drunken Sailor, a sea shanty                   |
 | Endless  | Johann Sebastian Bach: Prelude in C major      |
+| Zen      | Erik Satie: Gymnopédie No. 1                   |
 | Versus   | Wolfgang Amadeus Mozart: Turkish March         |
 
-The further a game has come, the faster the tune gets and the more instruments join in. When the stack is close to the top, everybody hurries. The sound effects are in harmony with what is being played. There are no sound files: everything is made while it plays.
+The further a game has come, the faster the tune gets and the more instruments join in. When the stack is close to the top, everybody hurries, except in Zen. Most sound effects take their notes from the chord that is being played. There are no sound files: everything is made while it plays.
 
 ## Versus Mode (LAN Multiplayer)
 
@@ -212,7 +216,7 @@ A game starts with the first key, or after a second. Rotating, holding and movin
 - **Guideline scoring** - T-Spin (Mini/Full), Back-to-Back, Combo, All Clear
 - **Guideline gravity** with level cap setting
 - **BGM & SFX** that follow the game (see [Music](#music))
-- **Leaderboard** - top 10 per mode, for games by the default rules only (see [Settings](#settings)). Kept in `rustris/records.json` in the data directory of your system, on Linux `~/.local/share`; a damaged file is set aside as `records.json.bak1`
+- **Leaderboard** - top 10 for each of the modes from Marathon to Endless, for games by the default rules only (see [Settings](#settings)). Kept in `rustris/records.json` in the data directory of your system, on Linux `~/.local/share`; a damaged file is set aside as `records.json.bak1`
 - **Two styles** to choose from (see [Styles](#styles))
 - **Automatic pause** when you switch to another window or make this one too small. After a pause, the game goes on after a second or with the next key, in Sprint and Ultra at once
 - **LAN Versus** - P2P TCP multiplayer with protocol handshake, garbage system, dual-board rendering, rematch support

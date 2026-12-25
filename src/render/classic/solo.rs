@@ -101,6 +101,8 @@ fn draw_numbers(canvas: &mut Canvas, game: &Game) {
         GameMode::Marathon | GameMode::Endless | GameMode::Versus => vec![score, level, lines],
         GameMode::Sprint => vec![time, level, lines],
         GameMode::Ultra => vec![score, level, lines, time],
+        // There is only one level.
+        GameMode::Zen => vec![score, lines],
     };
     for (row, (name, value)) in numbers.iter().enumerate() {
         canvas.put(row, 0, name, MUTED);

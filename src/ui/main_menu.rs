@@ -60,7 +60,10 @@ pub fn run(console: &mut Console) -> io::Result<()> {
             Some((KeyCode::Enter, item)) => item,
             // Esc leads out of every other screen, but one press too many should not end the game.
             Some((KeyCode::Esc, _)) => {
-                cursor = Item::Quit;
+                if cursor != Item::Quit {
+                    cursor = Item::Quit;
+                    console.audio.play(Sfx::MenuMove);
+                }
                 continue;
             }
             Some((key, _)) => {
@@ -100,7 +103,7 @@ fn switch_mode(mode: &mut GameMode, modes: &[GameMode], key: KeyCode, audio: &mu
 
 fn best_result(records: &Records, mode: GameMode, settings: &Settings) -> String {
     match records.list(mode).first() {
-        _ if mode == GameMode::Versus => String::new(),
+        _ if !RANKED_MODES.contains(&mode) => String::new(),
         _ if !is_ranked(mode, settings) => text::UNRANKED.to_string(),
         Some(best) => format!("Best {}", text::result(best, mode)),
         None => text::NO_RECORD.to_string(),
@@ -143,6 +146,8 @@ mod tests {
         ] {
             assert_eq!(line(mode, &settings), "No record yet");
         }
-        assert_eq!(line(GameMode::Versus, &changed), "");
+        for mode in [GameMode::Zen, GameMode::Versus] {
+            assert_eq!(line(mode, &changed), "");
+        }
     }
 }

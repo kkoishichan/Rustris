@@ -161,6 +161,7 @@ impl Setting {
             GameMode::Endless => &[Level, LevelCap, NextCount, Ghost, Hold],
             GameMode::Sprint => &[SprintGoal, NextCount, Ghost, Hold],
             GameMode::Ultra => &[UltraTime, NextCount, Ghost, Hold],
+            GameMode::Zen => &[NextCount, Ghost, Hold],
             GameMode::Versus => &[],
         }
     }

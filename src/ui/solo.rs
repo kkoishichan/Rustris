@@ -61,8 +61,8 @@ fn play(console: &mut Console, mode: GameMode) -> io::Result<(Game, End)> {
         session.advance(console);
         if !has_begun && !session.is_waiting() {
             has_begun = true;
-            console.audio.play(Sfx::Go);
             console.audio.start_bgm(&session.game);
+            console.audio.play(Sfx::Go);
         }
         console.audio.follow(&session.game);
         let seconds = seconds_left(&session.game);
@@ -145,10 +145,12 @@ fn pause(console: &mut Console, game: &Game) -> io::Result<Option<End>> {
             (key, _) if is_menu_key(key) => Item::Resume,
             _ => continue,
         };
-        console.audio.play(match item {
-            Item::Resume => Sfx::Resume,
-            Item::Settings | Item::Help | Item::Retry => Sfx::MenuSelect,
-            Item::Leave => Sfx::MenuBack,
+        console.audio.play_all(match item {
+            Item::Resume => &[Sfx::Resume],
+            Item::Settings | Item::Help | Item::Retry => &[Sfx::MenuSelect],
+            // The result has a sound of its own.
+            Item::Leave if matches!(leave, End::Finished) => &[],
+            Item::Leave => &[Sfx::MenuBack],
         });
         match item {
             Item::Resume => return Ok(None),
@@ -210,7 +212,13 @@ fn show_result(
             (KeyCode::Esc, _) => false,
             _ => continue,
         };
-        console.audio.play(Sfx::MenuSelect);
+        // The end of this game must not be heard in the next one.
+        console.audio.hush();
+        console.audio.play(if again {
+            Sfx::MenuSelect
+        } else {
+            Sfx::MenuBack
+        });
         return Ok(again);
     }
 }

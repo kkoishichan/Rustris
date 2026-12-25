@@ -185,6 +185,7 @@ fn sounds_for(events: &[Event]) -> Vec<Sfx> {
                 }
                 sounds.extend(sounds_for_lock(lock));
             }
+            Event::Emptied => sounds.push(Sfx::Emptied),
             Event::GarbageRising => sounds.push(Sfx::GarbageRising),
         }
     }
@@ -212,6 +213,9 @@ fn sounds_for_lock(lock: &Lock) -> Vec<Sfx> {
     }
     if lock.level_up {
         sounds.push(Sfx::LevelUp);
+    }
+    if lock.attack.is_some() {
+        sounds.push(Sfx::GarbageSent);
     }
     sounds
 }

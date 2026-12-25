@@ -7,6 +7,8 @@ use crate::game::{GameMode, KIND_COUNT};
 pub const PAPER: Rgb = Rgb::hex(0xfff1d6);
 /// Garbage on its way, danger and defeat.
 pub const ALERT: Rgb = Rgb::hex(0xff5a45);
+/// What grows on a tree, and what is left of a stack that had to go.
+pub const BLOSSOM: Rgb = Rgb::hex(0xffb3c8);
 /// Garbage, and pieces that cannot be used.
 pub const STONE: Rgb = Rgb::hex(0x8e8798);
 
@@ -70,6 +72,8 @@ const DESERT: Look = Look::hex([0xfff0b0, 0xf2952c, 0x5c1522, 0x6e2418, 0x1c0b10
 const SEA: Look = Look::hex([0xffe9b0, 0xe8a25c, 0x0a4450, 0x0b5058, 0x051a22]);
 /// Far out.
 const SPACE: Look = Look::hex([0xe8f1ff, 0x4f7fd0, 0x10144a, 0x1a2268, 0x080a1e]);
+/// A garden in the light of the moon.
+const GARDEN: Look = Look::hex([0xfff4d8, 0x7fae92, 0x123a3a, 0x1b4a44, 0x06171a]);
 /// A city at night.
 const CITY: Look = Look::hex([0xffd9c8, 0xd8508a, 0x2b1350, 0x3d1f66, 0x100a24]);
 
@@ -91,6 +95,7 @@ impl Look {
             GameMode::Marathon | GameMode::Endless => Self::at_level(level),
             GameMode::Sprint => DESERT,
             GameMode::Ultra => SEA,
+            GameMode::Zen => GARDEN,
             GameMode::Versus => CITY,
         }
     }
@@ -151,7 +156,7 @@ mod tests {
     use super::*;
 
     fn all_looks() -> impl Iterator<Item = Look> {
-        HOURS.into_iter().chain([DESERT, SEA, SPACE, CITY])
+        HOURS.into_iter().chain([DESERT, SEA, SPACE, GARDEN, CITY])
     }
 
     #[test]

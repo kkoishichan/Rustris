@@ -98,6 +98,8 @@ impl Terminal {
         #[cfg(unix)]
         {
             let mut goodbye = Vec::new();
+            // A signal can come in the middle of a frame.
+            execute!(goodbye, terminal::EndSynchronizedUpdate, style::ResetColor)?;
             restore(&mut goodbye)?;
             signals::say_before_the_end(goodbye);
         }
@@ -327,9 +329,6 @@ fn restore(out: &mut impl io::Write) -> io::Result<()> {
     #[cfg(unix)]
     execute!(
         out,
-        // A signal can end the game in the middle of a frame.
-        terminal::EndSynchronizedUpdate,
-        style::ResetColor,
         event::PopKeyboardEnhancementFlags,
         style::Print(RELEASE_MOUSE),
         // Some terminals have no alternate screen. There, the shell has to go on below the frame.

@@ -110,6 +110,7 @@ fn wait_for<T>(
         // This comes first, or a peer that never stops talking could lock the player in.
         if let Some(key) = console.terminal.poll_key(POLL_INTERVAL)? {
             if key.code == KeyCode::Esc {
+                console.audio.play(Sfx::MenuBack);
                 return Err(Failure::Cancelled);
             }
         }

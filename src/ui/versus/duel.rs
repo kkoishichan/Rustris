@@ -145,8 +145,8 @@ fn play(
     let keys = key_hints(settings, "Options");
     // Whether there is anything that the player has not seen yet.
     let mut has_news = true;
-    console.audio.play(Sfx::Go);
     console.audio.start_bgm(&session.game);
+    console.audio.play(Sfx::Go);
 
     let won = 'playing: loop {
         for message in conn.incoming() {
@@ -170,7 +170,7 @@ fn play(
         let due = session.game.next_deadline();
         let events = session.advance(console);
         has_news |= session.game.next_deadline() != due;
-        send_attacks(events, conn, &mut console.audio);
+        send_attacks(events, conn);
         board_sync.update(conn, &session.game);
         console.audio.follow(&session.game);
 
@@ -205,8 +205,7 @@ fn play(
                 options = Some(OptionsItem::Continue);
             }
             Some(key) => {
-                let events = session.press(key, console);
-                send_attacks(events, conn, &mut console.audio);
+                send_attacks(session.press(key, console), conn);
             }
             None => {}
         }
@@ -223,12 +222,11 @@ fn play(
     })
 }
 
-fn send_attacks(events: Vec<Event>, conn: &mut Connection, audio: &mut Audio) {
+fn send_attacks(events: Vec<Event>, conn: &mut Connection) {
     for event in events {
         if let Event::Locked(lock) = event {
             if let Some(attack) = lock.attack {
                 conn.send(&NetMessage::GarbageAttack(attack));
-                audio.play(Sfx::GarbageSent);
             }
         }
     }
@@ -389,6 +387,7 @@ fn show_result(
                     // word of the host decides, but it cannot take back a victory.
                     Ok(NetMessage::MatchResult(MatchOutcome::Lose)) if !is_host && !won => {
                         won = true;
+                        console.audio.hush();
                         console.audio.play(verdict_sound(won));
                     }
                     Ok(_) => {}
@@ -413,6 +412,8 @@ fn show_result(
         match console.poll(screen, &page, &mut cursor, CALM_POLL_INTERVAL)? {
             Some((KeyCode::Enter, true)) if rematch.we_asked => {}
             Some((KeyCode::Enter, true)) => {
+                // The end of this match must not be heard in the next one.
+                console.audio.hush();
                 console.audio.play(Sfx::MenuSelect);
                 conn.send(&NetMessage::Rematch);
                 if rematch.they_asked {
@@ -421,6 +422,7 @@ fn show_result(
                 rematch.we_asked = true;
             }
             Some((KeyCode::Enter | KeyCode::Esc, _)) => {
+                console.audio.hush();
                 console.audio.play(Sfx::MenuBack);
                 return Ok(None);
             }

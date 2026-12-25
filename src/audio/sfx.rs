@@ -1,5 +1,5 @@
-//! What happens, as it sounds. Wherever an effect has a tune of its own, that is made of the chord
-//! which the music has reached.
+//! What happens, as it sounds. Tunes are made of the chord that the music has reached, unless they
+//! bring bad news.
 
 use super::band::Band;
 use super::instruments::*;
@@ -15,6 +15,8 @@ pub enum Sfx {
     Lock,
     LineClear(u32),
     LevelUp,
+    /// The stack had to go, but the game goes on.
+    Emptied,
     GameOver,
     MenuMove,
     MenuSelect,
@@ -46,7 +48,8 @@ pub enum Sfx {
 
 /// Combos sound higher and higher up to this one.
 const MAX_COMBO: u32 = 10;
-/// From here on, bells ring: the C above the middle of a piano. Combos begin an octave below.
+/// Most tunes begin above the second of these: the C in the middle of a piano, and the next one.
+const LOW: i32 = 60;
 const HIGH: i32 = 72;
 
 /// Where the notes of an effect are written down.
@@ -149,12 +152,12 @@ pub fn notes(effects: &[Sfx], band: Band, chord: &Chord) -> Vec<Note> {
 fn chips(effect: Sfx, sheet: &mut Sheet) {
     match effect {
         Sfx::Move => sheet.hit(&BLIP, 69, 0.0, 0.5),
-        Sfx::Rotate => sheet.run(&BLIP, &[72, 76], 0.025, 0.6),
+        Sfx::Rotate => sheet.climb(&BLIP, [0, 1], 0.025, 0.6),
         Sfx::HardDrop => {
             sheet.hit(&BOOM, 45, 0.0, 0.9);
             sheet.hit(&CRASH, 60, 0.0, 0.7);
         }
-        Sfx::Hold => sheet.run(&BLIP, &[74, 79], 0.03, 0.8),
+        Sfx::Hold => sheet.climb(&BLIP, [1, 2], 0.03, 0.8),
         Sfx::Lock => sheet.hit(&BOOM, 57, 0.0, 0.4),
         Sfx::LineClear(4..) => {
             sheet.hit(&CRASH, 60, 0.0, 1.0);
@@ -162,19 +165,20 @@ fn chips(effect: Sfx, sheet: &mut Sheet) {
         }
         Sfx::LineClear(lines) => sheet.climb(&BEEP, 0..=lines as usize, 0.045, 0.9),
         Sfx::LevelUp => sheet.climb(&BEEP, 0..5, 0.065, 0.9),
+        Sfx::Emptied => sheet.climb(&BLIP, (0..8).rev(), 0.06, 0.6),
         Sfx::GameOver | Sfx::VersusLose => sheet.run(&BEEP, &[69, 66, 63, 59], 0.17, 1.0),
-        Sfx::MenuMove => sheet.hit(&BLIP, 76, 0.0, 0.5),
+        Sfx::MenuMove => sheet.climb(&BLIP, [1], 0.1, 0.5),
         Sfx::MenuSelect => sheet.climb(&BEEP, [0, 2, 3], 0.045, 0.7),
-        Sfx::MenuBack => sheet.run(&BEEP, &[72, 67], 0.045, 0.7),
-        Sfx::Pause => sheet.run(&BEEP, &[67, 62], 0.07, 0.8),
-        Sfx::Resume => sheet.run(&BEEP, &[62, 67], 0.07, 0.8),
-        Sfx::TSpinMini => sheet.run(&BLIP, &[76, 79, 76], 0.035, 0.9),
+        Sfx::MenuBack => sheet.climb_from(LOW, &BEEP, [3, 1], 0.045, 0.7),
+        Sfx::Pause => sheet.climb_from(LOW, &BEEP, [2, 1], 0.07, 0.8),
+        Sfx::Resume => sheet.climb_from(LOW, &BEEP, [1, 2], 0.07, 0.8),
+        Sfx::TSpinMini => sheet.climb(&BLIP, [1, 2, 1], 0.035, 0.9),
         Sfx::TSpin => sheet.climb(&BEEP, [0, 2, 3], 0.035, 0.9),
         Sfx::TSpinClear(lines) => sheet.climb(&BEEP, 1..lines as usize + 4, 0.045, 1.0),
         Sfx::AllClear => sheet.climb(&BEEP, [3, 4, 5, 6, 5, 6, 7], 0.05, 1.0),
         Sfx::Combo(combo) => {
             let rung = combo.min(MAX_COMBO) as usize;
-            sheet.climb_from(HIGH - 12, &BEEP, [rung, rung + 1], 0.035, 0.8);
+            sheet.climb_from(LOW, &BEEP, [rung, rung + 1], 0.035, 0.8);
         }
         Sfx::BackToBack => sheet.climb(&BEEP, [3, 4, 5], 0.035, 0.8),
         Sfx::Clear | Sfx::VersusWin => sheet.climb(&BEEP, FANFARE, 0.09, 1.0),
@@ -184,9 +188,9 @@ fn chips(effect: Sfx, sheet: &mut Sheet) {
         }
         Sfx::Count => sheet.hit(&BEEP, 69, 0.0, 0.9),
         Sfx::Go => sheet.climb(&BEEP, [3], 0.12, 1.0),
-        Sfx::Tick => sheet.hit(&BLIP, 84, 0.0, 0.7),
+        Sfx::Tick => sheet.climb(&BLIP, [3], 0.1, 0.7),
         Sfx::GarbageReceived => sheet.run(&BEEP, &[55, 49], 0.06, 0.8),
-        Sfx::GarbageSent => sheet.run(&BLIP, &[67, 74, 79], 0.03, 0.8),
+        Sfx::GarbageSent => sheet.climb_from(LOW, &BLIP, [2, 4, 5], 0.03, 0.8),
         Sfx::GarbageRising => {
             sheet.hit(&BOOM, 38, 0.0, 0.8);
             sheet.hit(&CRASH, 60, 0.0, 0.6);
@@ -228,6 +232,10 @@ fn night(effect: Sfx, sheet: &mut Sheet) {
             sheet.climb(&CHIME, [0, 1, 2, 3, 4, 6], 0.08, 0.7);
             sheet.chord(&SWELL, 60, 0.4, 0.8);
         }
+        Sfx::Emptied => {
+            sheet.hit(&WIND, 60, 0.0, 0.8);
+            sheet.climb(&CHIME, (0..8).rev(), 0.09, 0.55);
+        }
         Sfx::GameOver | Sfx::VersusLose => {
             sheet.run(&HORN, &[57, 54, 51, 47], 0.26, 1.1);
             sheet.run(&CHIME, &[69, 66, 63, 59], 0.26, 0.9);
@@ -239,8 +247,8 @@ fn night(effect: Sfx, sheet: &mut Sheet) {
             sheet.climb(&CHIME, [1, 3], 0.06, 0.5);
         }
         Sfx::MenuBack => sheet.climb(&CHIME, [2, 0], 0.06, 0.6),
-        Sfx::Pause => sheet.run(&CHIME, &[76, 69, 64], 0.08, 0.7),
-        Sfx::Resume => sheet.run(&CHIME, &[64, 69, 76], 0.08, 0.7),
+        Sfx::Pause => sheet.climb_from(LOW, &CHIME, [4, 2, 1], 0.08, 0.7),
+        Sfx::Resume => sheet.climb_from(LOW, &CHIME, [1, 2, 4], 0.08, 0.7),
         Sfx::TSpinMini => sheet.run(&KNOCK, &[84, 79, 84], 0.04, 0.8),
         Sfx::TSpin => {
             sheet.hit(&WIND, 60, 0.0, 0.7);
@@ -258,7 +266,7 @@ fn night(effect: Sfx, sheet: &mut Sheet) {
         }
         Sfx::Combo(combo) => {
             let rung = combo.min(MAX_COMBO) as usize;
-            sheet.climb_from(HIGH - 12, &CHIME, [rung, rung + 1], 0.05, 0.8);
+            sheet.climb_from(LOW, &CHIME, [rung, rung + 1], 0.05, 0.8);
         }
         Sfx::BackToBack => sheet.climb(&GLITTER, [4, 6, 8], 0.05, 1.0),
         Sfx::Clear | Sfx::VersusWin => fanfare(sheet),
@@ -297,7 +305,7 @@ fn night(effect: Sfx, sheet: &mut Sheet) {
 fn fanfare(sheet: &mut Sheet) {
     sheet.climb(&CHIME, FANFARE, 0.11, 0.9);
     for (rung, delay) in FANFARE.into_iter().zip([0.0, 0.11, 0.22, 0.33, 0.44, 0.55]) {
-        sheet.hit(&HORN, sheet.chord.rung(rung, HIGH - 12), delay, 0.5);
+        sheet.hit(&HORN, sheet.chord.rung(rung, LOW), delay, 0.5);
     }
     sheet.chord(&SWELL, 60, 0.33, 0.8);
     sheet.chord(&SWELL, 60, 0.55, 1.0);
@@ -305,8 +313,9 @@ fn fanfare(sheet: &mut Sheet) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::notation;
+    use super::super::band::Score;
     use super::*;
+    use crate::game::GameMode;
 
     const ALL: &[Sfx] = &[
         Sfx::Move,
@@ -317,6 +326,7 @@ mod tests {
         Sfx::LineClear(1),
         Sfx::LineClear(4),
         Sfx::LevelUp,
+        Sfx::Emptied,
         Sfx::GameOver,
         Sfx::MenuMove,
         Sfx::MenuSelect,
@@ -345,14 +355,15 @@ mod tests {
 
     #[test]
     fn everything_can_be_heard_with_every_chord() {
-        for chord in ["Am", "E7/g#", "g3+bb3+e4+g4+c#5"] {
-            let chord = &notation::chords(&format!("{chord}:16"))[0].what;
+        for mode in GameMode::ALL {
             for band in [Band::Chips, Band::Night] {
-                for &effect in ALL {
-                    let notes = notes(&[effect], band, chord);
-                    assert!(!notes.is_empty(), "{effect:?}");
-                    let is_fine = |note: &Note| (30.0..=108.0).contains(&note.pitch);
-                    assert!(notes.iter().all(is_fine), "{effect:?}");
+                for (_, chord) in &Score::of(mode, band).chords {
+                    for &effect in ALL {
+                        let notes = notes(&[effect], band, chord);
+                        assert!(!notes.is_empty(), "{effect:?}");
+                        let is_fine = |note: &Note| (30.0..=112.0).contains(&note.pitch);
+                        assert!(notes.iter().all(is_fine), "{effect:?}");
+                    }
                 }
             }
         }

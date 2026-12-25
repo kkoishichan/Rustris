@@ -3,11 +3,12 @@
 use std::time::Duration;
 
 use super::color::Rgb;
-use super::look::{ALERT, Look, PAPER, STONE, piece_color};
+use super::look::{ALERT, BLOSSOM, Look, PAPER, STONE, piece_color};
 use super::motion::{Clock, Phase};
 use super::picture::Picture;
 use crate::game::{BOARD_WIDTH, DANGER_ROWS, HardDrop, Queue, VISIBLE_HEIGHT};
 use crate::render::board::{Cell, Field, blocks_of, columns_of};
+use crate::render::noise::noise;
 
 /// Columns of a piece in the queue or on hold, at scale 1.
 pub const PIECE_WIDTH: i32 = 8;
@@ -17,6 +18,9 @@ pub const FIELD_HEIGHT: i32 = VISIBLE_HEIGHT as i32;
 /// How often a full line changes its look before it goes: it flashes twice and then opens from the
 /// middle.
 pub const FLASH_STEPS: f32 = 7.0;
+
+/// How often an old stack looks different while it fades.
+pub const FADE_STEPS: f32 = 15.0;
 
 /// Whether the stack is so high that the game may be over soon.
 pub fn is_in_danger(field: &Field) -> bool {
@@ -103,6 +107,7 @@ impl Brush<'_> {
                 match cell {
                     Cell::Empty => {}
                     Cell::Full(progress) => self.flash(place, [down, right], progress),
+                    Cell::Fading(kind, progress) => self.fade(corner, down, kind, progress),
                     Cell::Ghost(kind) => self.ghost(corner, kind),
                     Cell::Falling(kind) => {
                         let is_top = !matches!(above, Some(Cell::Falling(_)));
@@ -152,6 +157,20 @@ impl Brush<'_> {
         if from_middle + 2 > step {
             let color = if step == 0 { Rgb::WHITE } else { self.look.sun };
             self.cell(place, [down, right], color);
+        }
+    }
+
+    /// A block of an old stack. It falls apart pixel by pixel, the upper ones first.
+    fn fade(&mut self, (x, row): (i32, i32), down: usize, kind: usize, progress: f32) {
+        let (size, y) = (2 * self.scale, 2 * row);
+        let color = piece_color(kind).mix(BLOSSOM, 0.35 + 0.4 * progress);
+        let color = color.mix(self.look.ink, 0.45);
+        let start = 0.55 * down as f32 / FIELD_HEIGHT as f32;
+        for (x, y) in (y..y + size).flat_map(|y| (x..x + size).map(move |x| (x, y))) {
+            let end = start + 0.45 * noise(61, (y * self.picture.width + x) as usize);
+            if progress < end {
+                self.picture.dot(x, y, color);
+            }
         }
     }
 

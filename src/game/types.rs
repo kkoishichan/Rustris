@@ -9,22 +9,30 @@ pub enum GameMode {
     Sprint,
     Ultra,
     Endless,
+    Zen,
     Versus,
 }
 
 impl GameMode {
     /// In the order of the menu.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Marathon,
         Self::Sprint,
         Self::Ultra,
         Self::Endless,
+        Self::Zen,
         Self::Versus,
     ];
 
     /// Whether a game is a race against the clock.
     pub fn is_race(self) -> bool {
         matches!(self, Self::Sprint | Self::Ultra)
+    }
+
+    /// Whether the game is over when the stack reaches the top. Otherwise, it goes on with an empty
+    /// board.
+    pub fn can_be_lost(self) -> bool {
+        self != Self::Zen
     }
 }
 
@@ -59,6 +67,8 @@ pub enum Event {
     Held,
     HardDropped,
     Locked(Lock),
+    /// The stack has reached the top and is gone, but the game goes on.
+    Emptied,
     GarbageRising,
 }
 

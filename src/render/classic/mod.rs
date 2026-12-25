@@ -13,7 +13,7 @@ mod solo;
 #[cfg(test)]
 mod tests;
 
-use super::board::time_to_flash;
+use super::board::{time_to_fade, time_to_flash};
 use super::news::News;
 use super::{Lobby, Panel, Screen, text};
 use crate::game::{Game, GameMode};
@@ -112,7 +112,9 @@ fn keep(frame: &mut Frame, game: &Game, news: [&Option<News>; 2]) {
     for lasts in news.into_iter().flatten().filter_map(|news| news.lasts) {
         frame.refresh_after(lasts);
     }
-    if let Some(time) = time_to_flash(game, playfield::FLASH_STEPS) {
+    let flash = time_to_flash(game, playfield::FLASH_STEPS);
+    let fade = time_to_fade(game, playfield::FADE_STEPS);
+    for time in flash.into_iter().chain(fade) {
         frame.refresh_after(time);
     }
 }
