@@ -1,10 +1,11 @@
 //! The song about the peddler once more, as an old console would play it. Only the tune is the folk
 //! song. Everything around it has been written for this game and is made out of the tune: he walks
 //! through the snow, somebody comes along, and by way of a valley, a frozen river and a hill they get
-//! to a fair.
+//! to a fair. The tune is in front all the way. It only breaks off at the top of the hill and in the
+//! last two bars, where everybody waits for its first note.
 
 use super::korobeiniki::PEDDLER;
-use super::{Section, Song};
+use super::{FIRST_HALF, SECOND_HALF, Section, Song};
 use crate::audio::band::Line::*;
 use crate::audio::band::{Part, part};
 use crate::audio::instruments::*;
@@ -41,8 +42,8 @@ static SNOWY_ROAD: Section = Section {
     ..PEDDLER
 };
 
-/// A second tune, which moves when the first one rests. When both come back, the first one is in the
-/// bass.
+/// Somebody comes along, with a voice that moves when the tune rests. When both of them come back, the
+/// tune is in the bass.
 static COMPANY: Section = Section {
     second: "-:4 e4 f4 e4:2 d4 | c4:4 e4 a4:8 | a4:4 g#4 f#4 g#4 | a4:2 g4 f4 e4 d4 c#4 b3 c#4
              d4 f4 a4:4 d5 b4 | c5 b4:2 a4 g4:4 a4 | a4 g#4 f#4 g#4 | a4 e4 c4 -",
@@ -51,22 +52,22 @@ static COMPANY: Section = Section {
     ..PEDDLER
 };
 
-/// The first bar goes down by a fifth, so it can go on from where it has arrived, again and again. The
-/// voices take turns, and the step after the last one is the tune in the valley.
+/// They run after each other: the second voice sings the same as the first one, but a beat later and
+/// an octave lower. After two bars, it goes in front, in the next key, and after the fourth key, they
+/// are down in the valley.
 static DOWNHILL: Section = Section {
-    tune: "e5:4 b4:2 c5 d5 e5:1 d5 c5:2 b4 | a4:4 - b4:2 c5:6
-           d5:4 a4:2 b4 c5 d5:1 c5 b4:2 a4 | g4:4 - a4:2 b4:6
-           c5:4 g4:2 a4 b4 c5:1 b4 a4:2 g4 | f4:4 - g4:2 a4:6
-           bb4:4 f4:2 g4 a4 bb4:1 a4 g4:2 f4 | e4:4 - f4:2 g4:6",
-    second: "-:8 f#4:2 g#4:6 | a4:4 e4:2 f4 g4 a4:1 g4 f4:2 e4
-             d4:4 - e4:2 f4:6 | g4:4 d4:2 e4 f4 g4:1 f4 e4:2 d4
-             c4:4 - d4:2 e4:6 | f4:4 c4:2 d4 e4 f4:1 e4 d4:2 c4
-             bb3:4 - c4:2 d4:6 | e4:4 bb3:2 c4 d4 e4:1 d4 c4:2 bb3",
-    chords: "E7/g#:8 E7 | Am/c Am | Dm/f Dm | G7/b G7
-             C/e:12 C:4 | F/a:12 F:4 | Bb/d:12 Bb:4 | g2+bb2+d3+e3:12 e2+g2+bb2+d3:4",
+    tune: "b5:4 f#5:2 g5 a5 b5:1 a5 g5:2 f#5 | e5:4 e5:2 g5 b5:4 a5:2 g5
+           e5:4 b4:2 c5 d5 e5:1 d5 c5:2 b4 | a4:4 a4:2 c5 e5:4 d5:2 c5
+           a5:4 e5:2 f5 g5 a5:1 g5 f5:2 e5 | d5:4 d5:2 f5 a5:4 g5:2 f5
+           d5:4 a4:2 bb4 c5 d5:1 c5 bb4:2 a4 | g4:4 g4:2 bb4 d5:4 c5:2 bb4",
+    second: "-:4 b4 f#4:2 g4 a4 b4:1 a4 | g4:2 f#4 e4:4 e4:2 g4 b4:4
+             -:4 e4 b3:2 c4 d4 e4:1 d4 | c4:2 b3 a3:4 a3:2 c4 e4:4
+             -:4 a4 e4:2 f4 g4 a4:1 g4 | f4:2 e4 d4:4 d4:2 f4 a4:4
+             -:4 d4 a3:2 bb3 c4 d4:1 c4 | bb3:2 a3 g3:4 g3:2 bb3 d4:4",
+    chords: "B7/d#:8 B7 | Em Em/g | E7/g# E7 | Am Am/c | A7/c# A7 | Dm Dm/f | D7/f# D7 | Gm Gm/bb:4 Gm",
 };
 
-/// The tune walks below the other one here. Later on, the same two voices change places.
+/// The tune walks below the other voice here. Later on, the two of them change places.
 static VALLEY: Section = Section {
     tune: "a4:4 e4:2 f4 g4 a4:1 g4 f4:2 e4 | d4:4 d4:2 f4 a4:4 g4:2 f4
            e4:4 e4:2 f4 g4:4 a4 | f4 d4 d4:8
@@ -78,28 +79,30 @@ static VALLEY: Section = Section {
              Gm/bb:12 C7:4 | F:12 Gm/bb:4 | A7:8 e3+g3+b3:4 A7 | Dm:16",
 };
 
-/// Both halves of the tune fit together if one of them is in C major. They change places in the middle.
+/// The second half of the tune twice, and for the first time, both of them sing hand in hand. In the
+/// middle, they change places and get closer to each other.
 static WARM_WINDOWS: Section = Section {
     tune: "-:2 d5:4 f5:2 a5:4 g5:2 f5 | e5:6 c5:2 e5:4 d5:2 c5
-           b4:4 b4:2 c5 d5:4 e5 | c5 a4 a4 c5:1 d5 e5 f5
-           g5:4 d5:3 e5:1 f5:2 g5:1 f5 e5:2 d5 | c5:4 c5:2 e5 g5:4 f5:2 e5
-           d5:4 d5:2 e5 f5:4 g5 | e5 c5 c5:8",
-    second: "g4:4 d4:3 e4:1 f4:2 g4:1 f4 e4:2 d4 | c4:4 c4:2 e4 g4:4 f4:2 e4
-             d4:4 d4:2 e4 f4:4 g4 | e4 c4 c4:8
-             -:2 d4:4 f4:2 a4:4 g4:2 f4 | e4:6 c4:2 e4:4 d4:2 c4
-             b3:4 b3:2 c4 d4:4 e4 | c4 a3 a3:8",
-    chords: "G7:16 | C:12 Dm:4 | G7:12 C:4 | C F:12 | G7:16 | C:12 Dm:4 | G7:12 C:4 | C F:12",
+           b4:4 b4:2 c5 d5:4 e5 | c5 a4 a4:8
+           -:2 d5:4 f5:2 a5:4 g5:2 f5 | e5:6 c5:2 e5:4 d5:2 c5
+           b4:4 b4:2 c5 d5:4 e5 | c5 a4 a4 -",
+    second: "f4:6 a4:2 d5:4 b4:2 a4 | a4:6 e4:2 a4:4 f4:2 e4
+             d4:4 d4:2 e4 f4:4 e4 | e4 c4 c4:8
+             a4:6 d5:2 f5:4 e5:2 d5 | c5:6 a4:2 c5:4 b4:2 a4
+             f#4:4 f#4:2 a4 b4:4 g#4 | a4 e4 c4 -",
+    chords: "Dm:16 | Am/c | b2+d3+f3:12 E7/g#:4 | Am:12 Am/g:4
+             Dm/f:16 | Am/e | B7/d#:8 E7/g# | Am:12 E7:4",
 };
 
 /// The first half of the tune, twice as slow and far above, and below it nothing but broken chords.
 static NORTHERN_LIGHTS: Section = Section {
     tune: "b5:8 f#5:4 g5 | a5 b5:2 a5 g5:4 f#5 | e5:8 e5:4 g5 | b5:8 a5:4 g5
            f#5:8 f#5:4 g5 | a5:8 b5 | g5 e5 | e5:12 -:4",
-    second: "e4:2 b4 d5 e4 b4 d5 e4 b4 | d4 a4 e5 d4 a4 e5 d4 a4
-             c4 g4 b4 c4 g4 b4 c4 g4 | g3 d4 b4 g3 d4 b4 g3 d4
-             b3 f#4 d5 b3 f#4 d5 b3 d4 | d4 a4 e5 a4 g3 d4 b4 d4
+    second: "e4:2 b4 d5 e4 b4 d5 e4 b4 | d4 b4 d5 d4 b4 d5 d4 b4
+             c4 a4 c5 c4 a4 c5 c4 a4 | g3 e4 b4 g3 e4 b4 g3 e4
+             b3 f#4 d5 b3 f#4 d5 b3 d4 | c4 a4 e5 a4 b3 a4 d#5 a4
              c4 g4 b4 c4 g4 b4 c4 g4 | e4 b4 d5 e4 b4 d5 -:4",
-    chords: "Em:16 | D | C | G | Bm | D:8 G | C:16 | Em",
+    chords: "Em:16 | Bm/d | Am/c | Em/g | Bm | Am/c:8 B7 | C:16 | Em",
 };
 
 /// Ice is a mirror: whenever the tune goes up, its image goes down. Even the run at the end is upside
@@ -114,22 +117,24 @@ static ON_THE_ICE: Section = Section {
     ..PEDDLER
 };
 
-/// The end of the tune once more, down where the hill begins, and then a third higher. Each time, the
+/// The end of the tune once more, down where the hill begins, and then a step higher. Each time, the
 /// other voice answers as it did in the snow.
 static UPHILL: Section = Section {
-    tune: "b3:4 b3:2 c4 d4:4 e4 | c4 a3 a3 - | d4:4 d4:2 e4 f4:4 g4 | e4 c4 c4 -",
-    second: "-:26 e4:1 f4 g4 a4:0.5 g4 f4:1 e4 | -:26 g4:1 a4 b4 c5:0.5 b4 a4:1 g4",
-    chords: "E7:8 E7/g# | Am:16 | G7:8 G7/b | C:12 C/e:4",
+    tune: "b3:4 b3:2 c4 d4:4 e4 | c4 a3 a3 - | c#4:4 c#4:2 d4 e4:4 f#4 | d4 b3 b3 -",
+    second: "-:26 e4:1 f4 g4 a4:0.5 g4 f4:1 e4 | -:26 f#4:1 g4 a4 b4:0.5 a4 g4:1 f#4",
+    chords: "E7:8 E7/g# | Am:12 Am/g:4 | F#7:8 F#7/a# | Bm:12 Bm/a:4",
 };
 
-/// Now there is only time for one bar of it, twice as fast, and they pull each other up: whenever one
-/// of them has got somewhere, the other one starts. The last step leads to the first note of the song.
+/// Always one more step, and less and less time for it, until there is none left for an answer. After
+/// the sixth one, they are an octave higher, where the tune is at home. But they do not sing the last
+/// note of its climb: it is the first one at the fair.
 static STEEPER: Section = Section {
-    tune: "a4:8 f4:2 f4:1 g4 a4:4 | b4:8 g4:2 g4:1 a4 b4:4
-           c5:8 a4:2 a4:1 b4 c5:4 | d5:8 b4:2 b4:1 c5 d5:4",
-    second: "a3:2 a3:1 b3 c4:4 d4:8 | b3:2 b3:1 c4 d4:4 e4:8
-             c4:2 c4:1 d4 e4:4 f4:8 | d4:2 d4:1 e4 f4:4 -:8",
-    chords: "F:8 Dm:4 Dm/f | G:8 Em:4 Em/g | Am:8 F:4 F/a | b2+d3+f3 Dm/a f3+b3+d4:8",
+    tune: "d#4:2 d#4:1 e4 f#4:2 g#4 e4 c#4 c#4:4 | f4:2 f4:1 f#4 g#4:2 a#4 f#4 d#4 d#4:4
+           g4:1 g4 ab4 bb4 c5 ab4 f4:2 a4:1 a4 bb4 c5 d5 bb4 g4:2 | b4:8 b4:2 b4:1 c5 d5:4",
+    second: "g#3:4 g#3:2 g#3 g#3 g#4:1 a4 b4 c#5:0.5 b4 a4:1 g#4
+             a#3:4 a#3:2 a#3 a#3 a#4:1 b4 c#5 d#5:0.5 c#5 b4:1 a#4
+             c4:2 c4:1 c4 c4:2 c4 d4 d4:1 d4 d4:2 d4 | e4:4 d4:2 d4 -:8",
+    chords: "G#7:4 G#7/c C#m C#m/b | A#7 A#7/d D#m:8 | C7/e:4 Fm D7/f# Gm | E7/g#:16",
 };
 
 /// Somebody plays the accordion, and in the second half, everybody sings along.
@@ -141,8 +146,7 @@ static FAIR: Section = Section {
     ..PEDDLER
 };
 
-/// The accordion can still be heard for a while. From here on, the bass sinks step by step until the
-/// song begins again.
+/// The accordion can still be heard for a while. From here on, the bass sinks until the last call.
 static OUT_OF_TOWN: Section = Section {
     tune: "e5:4 b4:2 c5 d5 e5:1 d5 c5:2 b4 | a4:4 a4:2 c5 e5:4 d5:2 c5
            b4:4 b4:2 c5 d5:4 e5 | c5 a4 a4:8",
@@ -150,11 +154,12 @@ static OUT_OF_TOWN: Section = Section {
     chords: "E7/b:16 | Am | E7/g# | Am/g:8 D7/f#",
 };
 
-/// Two of them call each other. The one who answers last starts the song again.
+/// Two of them call each other with the second half of the tune, but they do not get to its end: the
+/// third bar takes twice as long, and in place of its last note, the song begins again.
 static FAR_AWAY: Section = Section {
-    tune: "-:2 d5:4 f5:2 a5:8 | -:16 | -:2 b4:4 d5:2 f5:8 | -:16",
-    second: "-:16 | -:2 c5:4 e5:2 g5:8 | -:16 | -:2 a4:4 c5:2 e5:4 e4:1 f#4 g#4 b4",
-    chords: "Dm/f:16 | C/e | d3+f3+b3 | Am/c:8 E7/b",
+    tune: "-:2 d5:4 f5:2 a5:4 g5:2 f5 | e5:6 c5:2 e5:4 d5:2 c5 | b4:8 b4:4 c5 | d5:16",
+    second: "-:60 e4:1 f#4 g#4 b4",
+    chords: "Dm/f:12 Dm:4 | Am/c:4 Am:12 | E7/g#:12 Am:4 | E7/b:16",
 };
 
 /// The tune in the bass, as if somebody had to carry it, and one more note on the way to the next
@@ -171,23 +176,23 @@ static WALKING: [&str; 14] = [
      d3 a3 f3 d3 | a2 e3 a3 f#3 | g#3 e3 b2 g#2 | a2 e3 a3 g#3",
     "e3:8 g#2 | a2 c3 | e3 b2:4 e3 | a2:12 g2:4
      f2:8 f2:4 g2 | c3:8 g3:4 f3:2 d3 | e3:8 b2:4 e3 | a2:12 e3:4",
-    "g#3:8 e3 | c3 a2 | f3 d3 | b2 g2 | e3 e3:4 c3 | a2:8 a2:4 f2 | d3:8 d3:4 bb2 | g2:8 g2:4 e2",
+    "d#3:8 b2 | e3 g2 | g#2 e2 | a2 c3 | c#3 a2 | d3 f2 | f#2 d3 | g2 bb2:4 g2",
     "a2:8 c#3 | d3 f2:4 g2 | a2:8 e3:4 a2 | d3:8 d3:4 c3
      bb2:8 bb2:4 c3 | f2:8 c3:4 bb2:2 g2 | a2:8 e3:4 a2 | d3:8 a2:4 f2",
-    "g2:4 d3 g2 b2 | c3 e3 c3 d3 | g2 d3 b2 c3 | e3 f3 c3 a2
-     g2 d3 g2 b2 | c3 e3 c3 d3 | g2 d3 b2 c3 | c3 f3 a3 f3",
+    "d3:4 a2 f3 d3 | c3 e3 c3 a2 | b2 d3 b2 g#2 | a2 e3 a3 g3
+     f3 a2 d3 a2 | e3 c3 a2 e3 | d#3 b2:2 a2 g#2:4 e2 | a2 c3 a2 b2",
     PACK,
     NORTHERN_LIGHTS.tune,
     "a2:4 g2:12 | c3:4 a2:12 | g2 c3:4 | a2:16
      g2:8 a2:4 b2 | c3:12 a2:4 | g#2:12 a2:4 | a2 f2:8 f2:4",
-    "e2:8 g#2 | a2 c3:4 a2 | g2:8 b2 | c3 g2:4 e2",
-    "f2:8 d3:4 f2 | g2:8 e3:4 g2 | a2:8 f3:4 a2 | b2 a2 g2 f2",
+    "e2:8 g#2 | a2 c3:4 g2 | f#2:8 a#2 | b2 d3:4 a2",
+    "g#2:4 c3 c#3 b2 | a#2 d3 d#3 d#3 | e3 f3 f#3 g3 | g#3 e3 b2 g#2",
     "e2:4 e3 b2 g#2 | a2 e3 c3 a2 | e3 g#2 b2 e2 | a2 c3 e3 c#3
      d3 f3 d3 b2 | c3 e3 a2 f#2 | g#2 e3 b2 g#2 | a2 e3 a2 c#3",
     "a2:4 e3 c#3 a2 | d3 a2 f2 g2 | a2 c#3 e3 a2 | d3 f3 d3 c3
      bb2 g2 bb2 c3 | f2 a2 c3 bb2:2 g2 | a2:4 c#3 e3 a2 | d3 f3 d3 a3",
     "b3:12 g#3:4 | a3:12 a3:4 | g#3:12 g#3:4 | g3:8 f#3",
-    "f3:12 f3:4 | e3:12 e3:4 | d3:12 d3:4 | c3:8 b2",
+    "f3:12 d3:4 | c3 a2:8 a2:4 | g#2:12 a2:4 | b2:12 b2:4",
 ];
 
 static RUNNING: [&str; 14] = [
@@ -197,25 +202,25 @@ static RUNNING: [&str; 14] = [
      g#3 f#3 e3 d3 b2 a2 g#2 b2 | a2 c3 e3 c3 a3 e3 g#3 b3",
     "e3:4 e3:2 d3 b2:4 g#2 | a2 a2:2 e3 c3:4 c3:2 d3 | e3:4 e3:2 d3 b2:4 e3 | a2 a2:2 e3 a2:4 g2
      f2 f2:2 d3 f2:4 g2 | c3 c3:2 e3 g3:4 f3:2 d3 | e3:4 e3:2 d3 b2:4 e3 | a2 a2:2 c3 e3:4 e3:2 f#3",
-    "g#3:2 g#3 g#3 g#3 e3 e3 e3 e3 | c3 c3 c3 c3 a2 a2 a2 a2
-     f3 f3 f3 f3 d3 d3 d3 d3 | b2 b2 b2 b2 g2 g2 g2 g2
-     e3 e3 e3 e3 e3 e3 c3 c3 | a2 a2 a2 a2 a2 a2 f2 f2
-     d3 d3 d3 d3 d3 d3 bb2 bb2 | g2 g2 g2 g2 g2 g2 e2 e2",
+    "d#3:2 d#3 d#3 d#3 b2 b2 b2 b2 | e3 e3 e3 e3 g2 g2 g2 g2
+     g#2 g#2 g#2 g#2 e2 e2 e2 e2 | a2 a2 a2 a2 c3 c3 c3 c3
+     c#3 c#3 c#3 c#3 a2 a2 a2 a2 | d3 d3 d3 d3 f2 f2 f2 f2
+     f#2 f#2 f#2 f#2 d3 d3 d3 d3 | g2 g2 g2 g2 bb2 bb2 g2 g2",
     "a2:2 a2 c#3:4 e3:2 e3 c#3:4 | d3:2 d3 a2:4 f2:2 f2 g2:4
      a2:2 a2 c#3:4 e3:2 e3 a2:4 | d3:2 d3 f3:4 d3:2 d3 c3:4
      bb2:2 bb2 g2:4 bb2:2 bb2 c3:4 | f2:2 f2 a2:4 c3:2 c3 bb2 g2
      a2 a2 c#3:4 e3:2 e3 a2:4 | d3:2 d3 f3:4 d3:2 a2 f2:4",
-    "g2:2 g2 d3:4 g2:2 g2 b2:4 | c3:2 c3 e3:4 c3:2 c3 d3:4
-     g2:2 g2 d3:4 b2:2 b2 c3:4 | e3:2 e3 f3:4 c3:2 c3 a2:4
-     g2:2 g2 d3:4 g2:2 g2 b2:4 | c3:2 c3 e3:4 c3:2 c3 d3:4
-     g2:2 g2 d3:4 b2:2 b2 c3:4 | c3:2 e3 f3 c3 f2 a2 c3 f3",
+    "d3:2 d3 a2:4 f3:2 f3 d3:4 | c3:2 c3 e3:4 c3:2 c3 a2:4
+     b2:2 b2 d3:4 b2:2 b2 g#2:4 | a2:2 a2 e3:4 a3:2 a3 g3:4
+     f3:2 f3 a2:4 d3:2 d3 a2:4 | e3:2 e3 c3:4 a2:2 a2 e3:4
+     d#3:2 d#3 b2 a2 g#2 g#2 e2:4 | a2:2 e3 c3 e3 a2 c3 g#2 b2",
     PACK,
     NORTHERN_LIGHTS.tune,
     "a2:4 g2 g2 g2 | c3 a2 a2 a2 | g2 g2 g2 c3 | a2 a2 a2 a2
      g2 g2 a2 b2 | c3 c3 c3 a2 | g#2 g#2 g#2 a2 | a2 f2 f2 f2",
-    "e2:4 e2 g#2 g#2 | a2 a2 c3 a2 | g2:2 g2 g2 g2 b2 b2 b2 b2 | c3 c3 c3 c3 g2 g2 e2 e2",
-    "f2:2 f2 f2 f2 d3 d3 f2 f2 | g2 g2 g2 g2 e3 e3 g2 g2
-     a2:1 a2 e3 a2 a2 a2 e3 a2 f3 f3 c3 f3 a2 a2 c3 a2 | b2:2 b2 a2 a2 g2 g2 f2:1 f2 f2 f2",
+    "e2:4 e2 g#2 g#2 | a2 a2 c3 g2 | f#2:2 f#2 f#2 f#2 a#2 a#2 a#2 a#2 | b2 b2 b2 b2 d3 d3 a2 a2",
+    "g#2:2 g#2 c3 c3 c#3 c#3 b2 b2 | a#2 a#2 d3 d3 d#3 d#3 d#3 d#3
+     e3:1 e3 c3 e3 f3 f3 c3 f3 f#3 f#3 d3 f#3 g3 g3 d3 g3 | g#3:2 g#3 e3 e3 b2 b2 g#2:1 g#2 g#2 g#2",
     "e2:2 b2 e3 g#3 e3 b2 e3 g#2 | a2 e3 a3 e3 c3 e3 a2 c3
      e3 b2 g#2 e2 b2 g#2 e2 g#2 | a2 c3 e3 c3 a2 e3 c#3 a2
      d3 d3 f3 a3 d3 f3 b2 d3 | c3 g2 c3 e3 a2 e2 f#2 a2
@@ -225,12 +230,26 @@ static RUNNING: [&str; 14] = [
      bb2 d3 g3 d3 bb2 g2 c3 g2 | f2 a2 c3 f3 c3 a2 bb2 g2
      a2 e3 c#3 a2 e3 g3 a2 e3 | d3 f3 a3 f3 d3 f3 g3 a3",
     "b3:4 b3:2 b3 b3:4 g#3 | a3 a3:2 a3 a3:4 a3 | g#3 g#3:2 g#3 g#3:4 g#3 | g3 g3:2 g3 f#3:4 f#3",
-    "f3:4 f3:2 f3 f3:4 f3 | e3 e3:2 e3 e3:4 e3 | d3 d3:2 d3 d3:4 d3 | c3 c3:2 c3 b2:4 b2",
+    "f3:4 f3:2 f3 f3:4 d3 | c3 a2:2 a2 a2:4 a2 | g#2 g#2:2 g#2 g#2:4 a2 | b2 b2:2 b2 b2:4 b2",
 ];
+
+/// For voices that take turns: each of them has two bars, or one.
+const TWO_BARS: &str = "xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx ................ ................";
+
+const NEXT_TWO_BARS: &str = "................ ................ xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx";
+
+const ONE_BAR: &str = "xxxxxxxxxxxxxxxx ................";
+
+const NEXT_BAR: &str = "................ xxxxxxxxxxxxxxxx";
 
 /// Chords in the holes that the tune leaves: whenever it holds a note, one of them answers.
 const ANSWERING: &str = "..x-............ ..x-......x-.... ..x-......x-..x- ..x-..x-........
                          ....x-....x-.... ..x-x-....x-.... ..x-......x-..x- ..x-..x-..x-....";
+
+/// Uphill, the other voice replies whenever the tune rests. Where it gets steeper, it also pushes.
+const REPLYING: &str = "..........xxxxxx ..........xxxxxx ................ ..........xxxxxx";
+
+const PUSHING: &str = "xxxxxxxxxx...... xxxxxxxxxx...... xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx";
 
 /// The accordion of the fair can already be heard at the foot of the hill, wherever nobody answers. At
 /// the top, it holds a single chord.
@@ -241,10 +260,10 @@ const BREATHLESS: &str = "................ ................ ................ ...
 const SQUEEZING: &str = "..x-..x-..x-..x- ..x-..x-..x-..x- ..x-..x-..x-..x- ..x-..x-........
                          ................ ................ ................ ................";
 
-/// Two people call each other, and each time, the other side of the valley repeats it.
-const FROM_THE_RIGHT: &str = "-:8 d5:4 f5:2 a5 | -:16 | -:8 b4:4 d5:2 f5 | -:16";
+/// The other side of the valley repeats how the first two calls began. After that, it is quiet there.
+const FROM_THE_RIGHT: &str = "-:10 d4:4 f4:2 | -:48";
 
-const FROM_THE_LEFT: &str = "-:16 | -:8 c5:4 e5:2 g5 | -:32";
+const FROM_THE_LEFT: &str = "-:24 e4:6 c4:2 | -:32";
 
 /// Steps in the snow. Downhill, they get faster, and at the end of the hill, louder.
 const HURRYING: &str = "x...o...x...o... x...o...x...o... x...o...x...o... x...o...x...o...
@@ -293,16 +312,21 @@ const fn noise(
 
 /// Two pulses, a triangle and noise: at any moment, there is at most one note for each of them. Both
 /// bands play the same, but one of them stands outside.
-const fn on_a_console(console: &'static Console) -> [Part; 78] {
+const fn on_a_console(console: &'static Console) -> [Part; 86] {
     let mut parts = [
-        // The first pulse has the tune, unless the triangle has it.
+        // The first pulse has the tune, unless the triangle has it or both of them take turns.
         part(&console.square, Tune(0), 1.15, -0.05)
             .held(0.75)
             .during("x............."),
         part(&console.narrow, Tune(0), 0.95, -0.1)
             .held(0.92)
             .during(".x............"),
-        part(&console.narrow, Tune(0), 0.87, -0.2)
+        part(&console.narrow, Tune(0), 1.0, -0.2)
+            .only(TWO_BARS)
+            .held(0.85)
+            .during("..x..........."),
+        part(&console.square, Second(0), 0.66, -0.2)
+            .only(NEXT_TWO_BARS)
             .held(0.85)
             .during("..x..........."),
         part(&console.narrow, Tune(0), 1.08, -0.2)
@@ -318,7 +342,19 @@ const fn on_a_console(console: &'static Console) -> [Part; 78] {
             .held(0.8)
             .during(".........x...."),
         part(&console.square, Tune(0), 1.1, -0.2)
+            .only(FIRST_HALF)
             .held(0.85)
+            .during("....x........."),
+        part(&console.square, Second(0), 0.6, -0.2)
+            .until(0.55)
+            .only(SECOND_HALF)
+            .held(0.9)
+            .during("....x........."),
+        part(&console.square, Second(0), 0.65, -0.2)
+            .from(0.55)
+            .only(SECOND_HALF)
+            .strumming(2.0)
+            .held(0.8)
             .during("....x........."),
         part(&console.square, Second(0), 0.65, -0.2)
             .held(0.6)
@@ -359,10 +395,14 @@ const fn on_a_console(console: &'static Console) -> [Part; 78] {
         part(&console.narrow, Tune(0), 0.85, -0.15)
             .held(0.88)
             .during("............x."),
-        part(&console.call, Tune(0), 1.1, -0.4)
+        part(&console.call, Tune(0), 0.9, -0.4)
+            .only(ONE_BAR)
             .held(0.95)
             .during(".............x"),
         part(&console.call, Own(FROM_THE_LEFT, 0), 0.28, -0.4)
+            .held(0.95)
+            .during(".............x"),
+        part(&console.call, Second(0), 0.95, -0.4)
             .held(0.95)
             .during(".............x"),
         // The second one answers, and later strums like a balalaika.
@@ -390,13 +430,18 @@ const fn on_a_console(console: &'static Console) -> [Part; 78] {
         part(&console.narrow, Second(0), 0.55, 0.3)
             .until(0.55)
             .held(0.9)
-            .during("....x......x.."),
+            .during("...........x.."),
         part(&console.narrow, Second(0), 0.6, 0.3)
             .from(0.55)
             .strumming(2.0)
             .held(0.8)
-            .during("....x......x.."),
-        part(&console.narrow, Second(0), 0.97, 0.3)
+            .during("...........x.."),
+        part(&console.narrow, Tune(0), 1.0, 0.3)
+            .only(NEXT_TWO_BARS)
+            .held(0.85)
+            .during("..x..........."),
+        part(&console.square, Second(0), 0.66, 0.3)
+            .only(TWO_BARS)
             .held(0.85)
             .during("..x..........."),
         part(&console.square, Second(0), 0.5, 0.3)
@@ -408,6 +453,21 @@ const fn on_a_console(console: &'static Console) -> [Part; 78] {
             .strumming(2.0)
             .held(0.8)
             .during("...x.........."),
+        part(&console.narrow, Tune(0), 1.0, 0.3)
+            .only(SECOND_HALF)
+            .held(0.85)
+            .during("....x........."),
+        part(&console.narrow, Second(0), 0.55, 0.3)
+            .until(0.55)
+            .only(FIRST_HALF)
+            .held(0.9)
+            .during("....x........."),
+        part(&console.narrow, Second(0), 0.6, 0.3)
+            .from(0.55)
+            .only(FIRST_HALF)
+            .strumming(2.0)
+            .held(0.8)
+            .during("....x........."),
         part(&console.square, Tune(-2), 1.3, 0.15)
             .until(0.55)
             .held(0.9)
@@ -435,14 +495,17 @@ const fn on_a_console(console: &'static Console) -> [Part; 78] {
             .held(0.7)
             .during("........x....."),
         part(&console.narrow, Second(0), 0.9, 0.3)
+            .only(REPLYING)
             .held(0.85)
-            .during("........x....."),
-        part(&console.square, Second(0), 0.8, 0.2)
+            .during("........xx...."),
+        part(&console.square, Second(0), 0.7, 0.2)
             .until(0.55)
+            .only(PUSHING)
             .held(0.85)
             .during(".........x...."),
-        part(&console.square, Second(0), 0.85, 0.2)
+        part(&console.square, Second(0), 0.75, 0.2)
             .from(0.55)
+            .only(PUSHING)
             .strumming(2.0)
             .held(0.8)
             .during(".........x...."),
@@ -464,7 +527,8 @@ const fn on_a_console(console: &'static Console) -> [Part; 78] {
         part(&console.thin, Flutter("..x...x...x...x.", 64), 0.7, 0.4)
             .held(0.7)
             .during("............x."),
-        part(&console.call, Second(0), 0.95, 0.55)
+        part(&console.call, Tune(0), 0.9, 0.55)
+            .only(NEXT_BAR)
             .held(0.95)
             .during(".............x"),
         part(&console.call, Own(FROM_THE_RIGHT, 0), 0.3, 0.55)
@@ -609,12 +673,23 @@ mod tests {
     use super::super::tests::{outline, peddler};
     use super::*;
     use crate::audio::band::Band;
-    use crate::audio::notation::notes;
+    use crate::audio::notation::{Timed, notes};
     use crate::audio::score::Score;
     use crate::audio::synth::Wave;
     use crate::game::GameMode;
 
     const BANDS: [Band; 2] = [Band::Chips, Band::Night];
+
+    /// What the peddler sings between two bars, counted from the first of them.
+    fn bars(from: usize, to: usize) -> impl Iterator<Item = Timed<i32>> + Clone {
+        let [from, to] = [from, to].map(|bar| 16.0 * bar as f32);
+        let notes = notes(PEDDLER.tune).into_iter();
+        let notes = notes.filter(move |note| (from..to).contains(&note.at));
+        notes.map(move |note| Timed {
+            at: note.at - from,
+            ..note
+        })
+    }
 
     #[test]
     fn the_peddler_comes_by() {
@@ -626,11 +701,58 @@ mod tests {
 
         let (first_half, second_half) = song.split_at(17);
         assert_eq!(outline(&[OUT_OF_TOWN.tune], 0), first_half);
-        // Two halves at the same time, one of them in C major, and then they change places.
-        let tune = outline(&[WARM_WINDOWS.tune], 0);
-        let (his, other) = tune.split_at(second_half.len());
-        assert_eq!(his, second_half);
-        assert_eq!(outline(&[WARM_WINDOWS.second], 0), [other, his].concat());
+        assert_eq!(outline(&[WARM_WINDOWS.tune], 0), second_half.repeat(2));
+    }
+
+    #[test]
+    fn they_run_after_each_other_through_four_keys() {
+        let keys = [7, 0, 5, -2].into_iter().zip([0.0, 32.0, 64.0, 96.0]);
+        let ahead = keys.flat_map(|(higher, start)| {
+            bars(0, 2).map(move |note| Timed {
+                at: note.at + start,
+                what: note.what + higher,
+                ..note
+            })
+        });
+        assert_eq!(notes(DOWNHILL.tune), ahead.clone().collect::<Vec<_>>());
+
+        // On the last beat of these two bars, the one behind gets ready to go in front.
+        let behind = ahead.filter(|note| note.at % 32.0 < 28.0);
+        let behind = behind.map(|note| Timed {
+            at: note.at + 4.0,
+            what: note.what - 12,
+            ..note
+        });
+        assert_eq!(notes(DOWNHILL.second), behind.collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn every_step_up_the_hill_is_equally_high() {
+        let pitches = |notes: Vec<Timed<i32>>| {
+            let mut pitches: Vec<_> = notes.iter().map(|note| note.what).collect();
+            pitches.dedup();
+            pitches
+        };
+        let end = pitches(bars(2, 4).collect());
+        let steps = (0..=6).flat_map(|step| end.iter().map(move |pitch| pitch - 12 + 2 * step));
+        // Of the last one, there are only three notes. The fair has the next one.
+        let way = [UPHILL.tune, STEEPER.tune, FAIR.tune].map(notes).concat();
+        assert_eq!(pitches(way)[..40], steps.collect::<Vec<_>>()[..40]);
+    }
+
+    #[test]
+    fn the_last_call_waits_for_the_first_note() {
+        // Two bars as they are, and then the next one twice as slow, without its last note.
+        let slow = bars(6, 7).map(|note| (32.0 + 2.0 * note.at, note.what));
+        let song = bars(4, 6).map(|note| (note.at, note.what)).chain(slow);
+        let song: Vec<_> = song.collect();
+        let (missing, called) = song.split_last().unwrap();
+        let calls: Vec<_> = notes(FAR_AWAY.tune)
+            .iter()
+            .map(|note| (note.at, note.what))
+            .collect();
+        assert_eq!(calls, called);
+        assert_eq!(notes(SNOWY_ROAD.tune)[0].what, missing.1);
     }
 
     #[test]
