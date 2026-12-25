@@ -18,8 +18,9 @@ const HOST_TITLE: &str = "HOST GAME";
 const JOIN_TITLE: &str = "JOIN GAME";
 /// How long a peer may take to introduce itself. Anything can connect to an open port.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-/// How many may do so at the same time. Beyond that, the one who has taken longest has to go.
-const MAX_GUESTS: usize = 16;
+/// How many may do so at the same time. Beyond that, the one who has taken longest has to go. A friend
+/// needs a third of a second, so this leaves room for hundreds of others in every second.
+const MAX_GUESTS: usize = 128;
 
 pub fn host(
     console: &mut Console,
@@ -65,7 +66,7 @@ fn wait_for_client(
     // silent must not keep the others waiting.
     let mut guests: VecDeque<(Handshake, Instant)> = VecDeque::new();
     loop {
-        if let Some(conn) = listener.accept() {
+        for conn in listener.incoming() {
             if guests.len() == MAX_GUESTS {
                 guests.pop_front();
             }

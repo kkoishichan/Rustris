@@ -1,6 +1,10 @@
+use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, TcpListener, UdpSocket};
 
 use super::{Connection, NetError};
+
+/// Somebody who never stops connecting must not keep the game from doing anything else.
+const MAX_CONNECTIONS_AT_ONCE: usize = 128;
 
 #[cfg(target_os = "linux")]
 fn default_gateway() -> Option<Ipv4Addr> {
@@ -91,17 +95,22 @@ impl Listener {
         Ok(Self(listener))
     }
 
-    /// A connection that has come in since the last call. One that already broke again is nothing
-    /// to worry the host about.
-    pub fn accept(&self) -> Option<Connection> {
-        let (stream, _) = self.0.accept().ok()?;
-        Connection::new(stream).ok()
+    /// The connections that have come in since the last call, up to a limit. One that already broke
+    /// again is nothing to worry the host about.
+    pub fn incoming(&self) -> impl Iterator<Item = Connection> {
+        self.0
+            .incoming()
+            .take(MAX_CONNECTIONS_AT_ONCE)
+            .take_while(|stream| !matches!(stream, Err(e) if e.kind() == ErrorKind::WouldBlock))
+            .filter_map(|stream| Connection::new(stream.ok()?).ok())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io;
+    use std::net::TcpStream;
+    use std::time::Duration;
+    use std::{io, thread};
 
     use super::super::transport::tests::eventually;
     use super::super::{Connecting, NetMessage};
@@ -119,12 +128,12 @@ mod tests {
         let address = listener.0.local_addr().unwrap();
         // Not only programs on the same computer can reach it.
         assert!(address.ip().is_unspecified());
-        assert!(listener.accept().is_none());
+        assert!(listener.incoming().next().is_none());
 
         let connect = || Connecting::to((Ipv4Addr::LOCALHOST, address.port()).into());
         let mut connecting = connect();
         let mut client = eventually(|| connecting.poll().unwrap());
-        let mut host = eventually(|| listener.accept());
+        let mut host = eventually(|| listener.incoming().next());
         client.send(&NetMessage::Ready);
         assert_eq!(eventually(|| host.try_recv().unwrap()), NetMessage::Ready);
 
@@ -134,5 +143,15 @@ mod tests {
         let mut connecting = connect();
         let refused = eventually(|| connecting.poll().err());
         assert_eq!(refused, NetError::Io(io::ErrorKind::ConnectionRefused));
+    }
+
+    /// A friend may stand behind many strangers.
+    #[test]
+    fn nobody_has_to_queue() {
+        let listener = Listener::bind(0).unwrap();
+        let port = listener.0.local_addr().unwrap().port();
+        let crowd = [(); 20].map(|()| TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap());
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(listener.incoming().count(), crowd.len());
     }
 }
