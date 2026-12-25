@@ -93,6 +93,106 @@ mod tests {
         outline(&[korobeiniki::PEDDLER.tune], 0)
     }
 
+    /// The most of a tune that can be put together from pieces of the peddler's, as a share of its
+    /// notes. Every piece is in a minor key, and it is long enough to be recognised. It does not matter
+    /// how fast it is, in which octaves it is, or whether there are one or two quick notes in between.
+    fn share_of_the_peddler(tune: &str) -> f32 {
+        const PIECE: usize = 5;
+        let song = peddler();
+        let notes = notation::notes(tune);
+        // How much of the first notes belongs to him, for any number of them.
+        let mut his = vec![0.0; notes.len() + 1];
+        for start in 0..notes.len() {
+            his[start + 1] = f32::max(his[start], his[start + 1]);
+            for first in 0..12 * song.len() {
+                let (key, from) = (first / song.len(), first % song.len());
+                let sings = |note: usize| (song[(from + note) % song.len()] + key as i32) % 12;
+                let (mut sung, mut in_between, mut length) = (0, 0, his[start]);
+                for (end, note) in (start + 1..).zip(&notes[start..]) {
+                    let class = note.what % 12;
+                    if class == sings(sung) {
+                        (sung, in_between) = (sung + 1, 0);
+                    } else if sung == 0 || class != sings(sung - 1) {
+                        in_between += 1;
+                        if sung == 0 || note.length > 1.0 || in_between > 2 {
+                            break;
+                        }
+                    }
+                    length += note.length;
+                    if sung >= PIECE {
+                        his[end] = f32::max(his[end], length);
+                    }
+                }
+            }
+        }
+        his[notes.len()] / notes.iter().map(|note| note.length).sum::<f32>()
+    }
+
+    /// There is no other theme than his. Whoever leaves it is on the way to it: that takes no longer than
+    /// the tune itself, and then it begins.
+    #[test]
+    fn everything_leads_to_the_peddler() {
+        let whole_tune = notation::length(korobeiniki::PEDDLER.tune);
+        let mut astray = Vec::new();
+        for mode in GameMode::ALL {
+            let sections = Song::of(mode).sections;
+            let shares = sections
+                .iter()
+                .map(|section| share_of_the_peddler(section.tune));
+            let shares: Vec<_> = shares.collect();
+            let lengths = sections
+                .iter()
+                .map(|section| notation::length(section.chords));
+            let lengths: Vec<_> = lengths.collect();
+            for (i, share) in shares.iter().enumerate() {
+                let leads_to_him =
+                    shares[(i + 1) % shares.len()] >= 0.6 && lengths[i] <= whole_tune;
+                if *share < 0.6 && !leads_to_him {
+                    astray.push(format!("{mode:?}, section {}: {share:.2}", i + 1));
+                }
+            }
+            let his: f32 = shares
+                .iter()
+                .zip(&lengths)
+                .map(|(share, length)| share * length)
+                .sum();
+            let his = his / lengths.iter().sum::<f32>();
+            if his < 0.8 {
+                astray.push(format!("{mode:?}, all of it: {his:.2}"));
+            }
+        }
+        assert!(astray.is_empty(), "{astray:#?}");
+    }
+
+    /// The root of a major chord that is at rest, so neither of a minor one nor of one that wants to go on.
+    fn major_root(chord: &notation::Chord) -> Option<i32> {
+        let has = |tone: i32| chord.tones.iter().any(|other| (other - tone) % 12 == 0);
+        let is_root = |root: &i32| has(root + 7) && (has(root + 3) || has(root + 4));
+        let tones = [chord.bass].into_iter().chain(chord.tones.iter().copied());
+        let root = tones.into_iter().find(is_root)?;
+        (has(root + 4) && !has(root + 10)).then_some(root % 12)
+    }
+
+    /// The song is a sad one. On its way, it may come by a major chord, but it never stays there.
+    #[test]
+    fn every_song_stays_in_minor() {
+        let mut bright = Vec::new();
+        for mode in GameMode::ALL {
+            for (i, section) in Song::of(mode).sections.iter().enumerate() {
+                let chords = notation::chords(section.chords);
+                let major = chords
+                    .iter()
+                    .filter(|chord| major_root(&chord.what).is_some());
+                let share =
+                    major.map(|chord| chord.length).sum::<f32>() / notation::length(section.chords);
+                if share > 0.4 {
+                    bright.push(format!("{mode:?}, section {}: {share:.2}", i + 1));
+                }
+            }
+        }
+        assert!(bright.is_empty(), "{bright:#?}");
+    }
+
     #[test]
     fn the_voices_of_every_section_are_equally_long() {
         for mode in GameMode::ALL {
