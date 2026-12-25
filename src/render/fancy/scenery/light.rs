@@ -3,7 +3,7 @@
 use super::super::color::Rgb;
 use super::super::look::Look;
 use super::layer::Layer;
-use super::{Place, Star, View, haze};
+use super::{Place, Star, Sun, View, haze};
 
 /// The light of lamps, of windows and of fire.
 pub const WARM: Rgb = Rgb::hex(0xffb45a);
@@ -73,23 +73,27 @@ impl Light {
     }
 }
 
+/// The higher the sun is above the horizon, the more light comes from there. That changes in a few
+/// steps, or half of the window would be different after every line.
+pub fn strength(sun: &Sun, horizon: i32) -> f32 {
+    const STEPS: f32 = 5.0;
+    let height = (horizon - sun.y) as f32 / horizon as f32;
+    if height < 0.0 {
+        0.0
+    } else {
+        (STEPS * (1.4 * height + 0.35).min(1.0)).round() / STEPS
+    }
+}
+
 impl View {
-    /// The higher the sun is, the more light comes from there. That changes in a few steps, or half of
-    /// the window would be different after every line.
+    /// As it is at this time of day.
     pub(super) fn light(&self) -> Light {
-        const STEPS: f32 = 5.0;
-        let height = (self.horizon - self.sun.y) as f32 / self.horizon as f32;
-        let strength = if height < 0.0 {
-            0.0
-        } else {
-            (STEPS * (1.4 * height + 0.35).min(1.0)).round() / STEPS
-        };
         let Look { sun, night, .. } = self.look;
         Light {
             sun,
             night,
             snow: sun,
-            strength,
+            strength: strength(&self.sun, self.horizon),
             haze: 0.0,
         }
     }

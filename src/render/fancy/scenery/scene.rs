@@ -2,7 +2,8 @@
 //! again.
 
 use super::super::picture::Picture;
-use super::{Lands, Landscape, Painting, Ring, Star, View, sky};
+use super::light::strength;
+use super::{Lands, Landscape, Painting, Ring, Star, Sun, View, sky};
 use crate::game::GameMode;
 
 /// Paints what moves, as it is at the tick of the view, and whatever is in front of that. Returns the
@@ -33,12 +34,34 @@ impl Landscape {
         last: &mut Option<Scene>,
     ) -> Painting {
         let clouds = self.drift(tick);
-        let same = |scene: &Scene| scene.landscape == *self && scene.size == size;
-        let scene = match last.take().filter(same) {
-            Some(scene) if (scene.clouds, &*scene.rings) == (clouds, rings) => scene,
+        let is_same = |scene: &Scene| {
+            scene.landscape == *self && scene.clouds == clouds && scene.rings == rings
+        };
+        let scene = match last.take().filter(|scene| scene.size == size) {
+            Some(scene) if is_same(&scene) => scene,
             last => self.scene(size, clouds, rings, last),
         };
         last.insert(scene).at(tick)
+    }
+
+    /// Whether its land looks the same as that of another one. The sun can move, as long as that does
+    /// not change the light.
+    fn has_land_of(&self, other: &Self) -> bool {
+        let light = |landscape: &Self| match landscape.place {
+            // The glow around the hole comes from close by.
+            GameMode::Endless => landscape.sun.y as f32,
+            _ => strength(&landscape.sun, landscape.horizon),
+        };
+        let same = Self {
+            sun: Sun {
+                y: self.sun.y,
+                ..other.sun
+            },
+            // Blossoms are in front of it.
+            bloom: self.bloom,
+            ..other.clone()
+        };
+        light(self) == light(other) && *self == same
     }
 
     /// How far clouds have come after so many steps.
@@ -52,11 +75,15 @@ impl Landscape {
     }
 
     fn scene(&self, size: (i32, i32), clouds: i32, rings: &[Ring], last: Option<Scene>) -> Scene {
-        // Whatever passes in front of them, the sky and the land are the same.
-        let (sky, lands) = match last {
-            Some(Scene { sky, view, .. }) => (sky, view.lands.again()),
-            None => (sky(self, size), Lands::default()),
-        };
+        // Both take long to paint, and often they are the same as the last time.
+        let (mut clear_sky, mut lands) = (None, Lands::default());
+        if let Some(last) = last {
+            if self.has_land_of(&last.landscape) {
+                lands = last.view.lands.again();
+            }
+            clear_sky = (*self == last.landscape).then_some(last.sky);
+        }
+        let sky = clear_sky.unwrap_or_else(|| sky(self, size));
         let mut view = self.view(sky.clone());
         view.lands = lands;
         view.light_of_lines(rings);
@@ -137,6 +164,24 @@ mod tests {
                 let new = landscape.at_step(SIZE, tick);
                 assert!(kept.picture == new.picture, "{mode:?} at {tick}");
                 assert_eq!(kept.stars, new.stars, "{mode:?} at {tick}");
+            }
+        }
+    }
+
+    /// During a game, the sun moves, and there are more and more blossoms.
+    #[test]
+    fn land_is_new_whenever_it_looks_different() {
+        for mode in GameMode::ALL {
+            let mut scene = None;
+            for step in 0..25 {
+                let mut landscape = place(mode);
+                landscape.sun = Sun::new(20, horizon(SIZE.1), 10, 1.1 - 0.06 * step as f32);
+                landscape.bloom = 0.04 * step as f32;
+                let picture = landscape.paint(SIZE, 1, &[], &mut scene).picture;
+                assert!(
+                    picture == landscape.at_step(SIZE, 1).picture,
+                    "{mode:?}, step {step}"
+                );
             }
         }
     }

@@ -43,7 +43,7 @@ pub struct Spot {
 
 impl View {
     /// Paints a piece of land. `work_out` is only asked for it if it is not there yet, so that may only
-    /// depend on the landscape, not on the time nor on what has been painted before.
+    /// depend on what `has_land_of` compares, not on the time nor on what has been painted before.
     pub(super) fn land(&mut self, work_out: impl FnOnce(&Self) -> Land) {
         let land = self.lands.next().unwrap_or_else(|| work_out(self));
         for (x, y, color) in land.pixels() {
@@ -263,16 +263,18 @@ mod tests {
             pixels: Vec::new(),
             ..last
         });
-        // Clouds and water go on.
-        let second = landscape.paint(SIZE, 5, &[], &mut scene).picture;
-        assert!(
-            second != landscape.at_step(SIZE, 5).picture,
-            "nothing was kept"
-        );
-        assert_eq!(scene.as_ref().unwrap().view.lands.lands.len(), count);
+        // Clouds and water go on, and so does the sun.
+        let mut later = landscape.clone();
+        later.sun.y += 1;
+        for landscape in [&landscape, &later] {
+            let picture = landscape.paint(SIZE, 5, &[], &mut scene).picture;
+            let whole = landscape.at_step(SIZE, 5).picture;
+            assert!(picture != whole, "nothing was kept");
+            assert_eq!(scene.as_ref().unwrap().view.lands.lands.len(), count);
+        }
         // Somewhere else, everything is new.
         let mut other = landscape.clone();
-        other.sun.y += 1;
+        other.sun.x += 1;
         let there = other.paint(SIZE, 4, &[], &mut scene).picture;
         assert!(there == other.at_step(SIZE, 4).picture && there != first);
     }
