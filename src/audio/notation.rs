@@ -35,6 +35,13 @@ impl Chord {
         named_chord("Am").expect("this is a chord")
     }
 
+    /// Whether it is a plain major or minor chord. All others want to go on to one of these.
+    pub fn is_at_rest(&self) -> bool {
+        let has = |tone: i32| self.tones.iter().any(|other| (other - tone) % 12 == 0);
+        let is_root = |root: &i32| has(root + 7) && (has(root + 3) || has(root + 4));
+        self.tones.len() == 3 && self.tones.iter().any(is_root)
+    }
+
     /// The pitches of a chord on its way up. 0 is the bass note, the first one from `lowest` on. The
     /// others are the third, the fifth, the next root and so on.
     pub fn step(&self, step: usize, lowest: i32) -> i32 {
@@ -193,6 +200,18 @@ mod tests {
         );
         assert_eq!(length("a4:4 c5:2 - | bb3 f#5:1"), 11.0);
         assert_eq!(length(""), 0.0);
+    }
+
+    #[test]
+    fn only_plain_chords_are_at_rest() {
+        let is_at_rest = |name| chords(name)[0].what.is_at_rest();
+        for name in ["C", "F#m/a", "e2+b4+e5+g5", "a2+f4+a4+c5"] {
+            assert!(is_at_rest(name), "{name}");
+        }
+        // Sevenths, a diminished chord and one that has a second instead of a third.
+        for name in ["E7", "a2+c3+e3+g3", "b2+d3+f3", "a2+b2+e3"] {
+            assert!(!is_at_rest(name), "{name}");
+        }
     }
 
     #[test]

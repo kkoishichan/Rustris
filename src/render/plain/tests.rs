@@ -9,7 +9,7 @@ use crate::game::{
 };
 use crate::render::board::Field;
 use crate::render::pages::solo::Room;
-use crate::render::tests::playing;
+use crate::render::tests::{duel, playing};
 use crate::render::{Duel, DuelState, Ending, MainMenu, ModeSlide, Panel, SoloState, Tone};
 
 fn drawn(screen: &Screen, size: (usize, usize)) -> Frame {
@@ -94,6 +94,21 @@ fn a_match_looks_like_this() {
     // Below the boards, there is nothing.
     assert_eq!(shown[..expected.len()], expected);
     assert!(shown[expected.len()..].iter().all(String::is_empty));
+}
+
+/// Even the smallest board has room for letters of our own, but not for the count as well.
+#[test]
+fn a_question_on_a_board_is_large() {
+    let game = Game::new(GameMode::Versus, &Settings::default());
+    let opponent = game.snapshot();
+    let duel = duel(&game, &opponent);
+    let [shown, without_count] = [Some(3), None].map(|count| {
+        let is_leaving = true;
+        let state = DuelState::Countdown { count, is_leaving };
+        drawn(&Screen::Duel(&duel, state), (34, 23)).text()
+    });
+    assert!(!shown.concat().contains("LEAVE?"), "{shown:?}");
+    assert_eq!(shown, without_count);
 }
 
 /// Themes can have any background, and it has to stay in sight.

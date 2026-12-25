@@ -175,7 +175,7 @@ const NORTHERN_LIGHTS: [[Rgb; 2]; WINTER.len()] = [
 ];
 /// A garden in the light of the moon.
 const GARDEN: Look = Look::hex([0xfff4d8, 0x7fae92, 0x123a3a, 0x1b4a44, 0x06171a]);
-/// The palace of a king who lives in a mountain.
+/// A fortress in a lake under a red moon.
 const PALACE: Look = Look::hex([0xe8402f, 0x921a22, 0x360c18, 0x240a12, 0x18090d]);
 /// A city at night.
 const CITY: Look = Look::hex([0xffd9c8, 0xd8508a, 0x2b1350, 0x3d1f66, 0x100a24]);

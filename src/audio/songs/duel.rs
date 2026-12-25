@@ -8,8 +8,8 @@
 //! the steps, and the one after it takes the third.
 
 use super::{Section, Song};
-use crate::audio::band::Line::*;
-use crate::audio::band::{LOW, Part, part};
+use crate::audio::band::Line::{self, *};
+use crate::audio::band::{self, LOW, Part};
 use crate::audio::instruments::*;
 use crate::audio::synth::Instrument;
 
@@ -222,6 +222,11 @@ static BASS: [&str; 11] = [
      g2:2 g2:1 bb2:2 g2:1 e2:2 e2:1 c3:2 e2:1 | c2:2 c2:1 g2:2 c2:1 e2:2 e2:1 bb2:2 g2:1",
 ];
 
+/// Everybody plays in threes, except for the harp in `WAVES`.
+const fn part(player: &'static Instrument, line: Line, gain: f32, pan: f32) -> Part {
+    band::part(player, line, gain, pan).pulse(3.0)
+}
+
 /// Whose turn it is: at first that of the one who begins, and then that of the other one. Whoever does
 /// not have the tune has the second voice.
 type Turns = [&'static str; 2];
@@ -377,8 +382,8 @@ static CHIPS: &[Part] = &all::<24, 56>(
     parts_of(&Lead {
         player: &CHIP_LEAD,
         low: &CHIP_LEAD,
-        gain: 1.1,
-        behind: 0.53,
+        gain: 1.05,
+        behind: 0.5,
         pan: -0.4,
         turn: 0,
         leads: "........x..",
@@ -387,8 +392,8 @@ static CHIPS: &[Part] = &all::<24, 56>(
     parts_of(&Lead {
         player: &CHIP_ALTO,
         low: &CHIP_ALTO,
-        gain: 1.65,
-        behind: 1.45,
+        gain: 1.58,
+        behind: 1.35,
         pan: 0.4,
         turn: 1,
         leads: "......x..x.",
@@ -397,7 +402,7 @@ static CHIPS: &[Part] = &all::<24, 56>(
     [
         part(&CHIP_BASS, Each(&BASS), 0.8, 0.0).held(0.85),
         part(&CHIP_PLUCK, Strokes(PUSHING, 55), 0.36, 0.0).during("xx.x..x...x"),
-        part(&CHIP_PLUCK, Strokes(ON_TWO_AND_FOUR, 55), 0.36, 0.0).during("..x..x...x."),
+        part(&CHIP_PLUCK, Strokes(ON_TWO_AND_FOUR, 55), 0.3, 0.0).during("..x..x...x."),
         part(&CHIP_PLUCK, Strokes(BLOWS, 55), 0.45, 0.0).during("....x......"),
         part(&CHIP_PLUCK, Steps(RIPPLES, 60), 0.3, 0.15).during("x........xx"),
         part(&CHIP_PLUCK, Steps(RIPPLES, 48), 0.3, 0.15).during("...x.x....."),
@@ -454,8 +459,8 @@ static NIGHT: &[Part] = &all::<28, 60>(
     parts_of(&Lead {
         player: &NEON,
         low: &NEON,
-        gain: 1.2,
-        behind: 0.8,
+        gain: 1.15,
+        behind: 0.75,
         pan: -0.4,
         turn: 0,
         leads: "........x..",
@@ -464,8 +469,8 @@ static NIGHT: &[Part] = &all::<28, 60>(
     parts_of(&Lead {
         player: &FIDDLE,
         low: &BRASS,
-        gain: 1.05,
-        behind: 0.68,
+        gain: 1.0,
+        behind: 0.64,
         pan: 0.4,
         turn: 1,
         leads: "......x..x.",
@@ -476,13 +481,17 @@ static NIGHT: &[Part] = &all::<28, 60>(
         part(&PIZZICATO, Each(&BASS), 0.45, 0.0),
         part(&ENGINE, Each(&BASS), 0.35, 0.0).from(0.6).held(0.8),
         part(&ORGAN, Strokes(PUSHING, 55), 0.85, 0.0).during("xx.x..x...x"),
-        part(&ORGAN, Strokes(ON_TWO_AND_FOUR, 55), 0.85, 0.0).during("..x..x...x."),
+        part(&ORGAN, Strokes(ON_TWO_AND_FOUR, 55), 0.7, 0.0).during("..x..x...x."),
         part(&BRASS, Strokes(BLOWS, 55), 0.45, 0.0).during("....x......"),
         part(&BRASS, Strokes(PUSHING, 55), 0.22, 0.0)
             .from(0.55)
             .during("xx.x..x...x"),
-        part(&HARP, Steps(WAVES, 60), 0.42, -0.15).during("xxx...x.xxx"),
-        part(&HARP, Steps(WAVES, 48), 0.42, -0.15).during("...x.x....."),
+        part(&HARP, Steps(WAVES, 60), 0.42, -0.15)
+            .pulse(4.0)
+            .during("xxx...x.xxx"),
+        part(&HARP, Steps(WAVES, 48), 0.42, -0.15)
+            .pulse(4.0)
+            .during("...x.x....."),
         part(&HARP, Steps(RISING_RIPPLES, 60), 0.42, 0.0).during(".......x..."),
         part(&MIST, Chords(57), 0.8, 0.0),
         part(&PIZZICATO, Tune(0), 0.35, 0.4)
@@ -590,6 +599,19 @@ mod tests {
         for (at, pitch) in notes(NECK_AND_NECK.tune) {
             if (48.0..87.0).contains(&at) {
                 assert!(second.contains(&(at + 3.0, pitch - 12)), "{at}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_pulse_is_louder_than_what_lies_between() {
+        let sung = |part: &&Part| matches!(part.line, Tune(_) | Second(_));
+        for part in CHIPS.iter().chain(NIGHT).filter(sung) {
+            for (i, section) in SONG.sections.iter().enumerate() {
+                for note in part.play(i, section, &notation::chords(section.chords)) {
+                    let (_, gain) = note.what;
+                    assert_eq!(gain == 1.0, note.at % 3.0 == 0.0, "{}", note.at);
+                }
             }
         }
     }

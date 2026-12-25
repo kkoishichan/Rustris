@@ -140,10 +140,14 @@ impl Playback {
         self.delay > 0.0 || falls_silent && self.volume == 0.0
     }
 
-    fn chord(&self) -> &Chord {
+    /// The chord that the music has reached. Nothing should end on one that wants to go on, so a song
+    /// that goes away gives the next one that does not.
+    fn chord(&self) -> Option<&Chord> {
         let chords = &self.score.chords;
         let index = chords.partition_point(|(at, _)| *at <= self.beat);
-        &chords[index.saturating_sub(1)].1
+        let (before, from_here) = chords.split_at(index.saturating_sub(1));
+        let mut chords = from_here.iter().chain(before).map(|(_, chord)| chord);
+        chords.find(|chord| !self.is_leaving || chord.is_at_rest())
     }
 
     /// Adds what comes next. Returns whether there will be more, now or after a pause.
@@ -157,7 +161,11 @@ impl Playback {
         }
         let tempo = self.mood.tempo(self.score);
         self.tempo += (tempo - self.tempo) * (seconds / MOOD_TIME).min(1.0);
-        self.begin_notes(seed, rate);
+        // The clock of the game stands still as soon as there is a pause. If the song went on while it
+        // fades, the one of Ultra would come to its end before the time is up.
+        if !self.is_paused {
+            self.begin_notes(seed, rate);
+        }
         let mut own = Outputs::default();
         self.voices
             .retain_mut(|voice| voice.play(&mut own.direct, &mut own.room, rate));
@@ -337,13 +345,11 @@ impl Engine {
         if asked.elapsed() > MAX_WAIT {
             return;
         }
-        // A song that has just been stopped can still be heard. But nothing should end on a seventh.
-        let leaving = self.leaving.last();
-        let leaving = leaving.filter(|song| song.chord().tones.len() == 3);
-        let mut songs = self.music.iter().chain(leaving);
+        // A song that has just been stopped can still be heard.
+        let mut songs = self.music.iter().chain(self.leaving.last());
         let song = songs.find(|song| !song.is_silent());
         let at_rest = Chord::at_rest();
-        let chord = song.map_or(&at_rest, Playback::chord);
+        let chord = song.and_then(Playback::chord).unwrap_or(&at_rest);
         let before = self.effects.len();
         for note in sfx::notes(&effects, band, chord) {
             self.seed = self.seed.wrapping_add(1);
@@ -464,6 +470,15 @@ mod tests {
             .fold(0.0, |max, sample| max.max(sample.abs()))
     }
 
+    /// The notes of an effect, whatever the octave.
+    fn pitches(engine: &mut Engine, remote: &Remote) -> Vec<f32> {
+        engine.effects.clear();
+        remote.effects(play(&[Sfx::MenuSelect], Band::Chips));
+        engine.next_block();
+        let notes = engine.effects.iter();
+        notes.map(|voice| voice.pitch() % 12.0).collect()
+    }
+
     /// The loudest sample of every eighth of a second, as a drawing: `#` is a note, `.` is silence.
     fn picture(samples: &[f32]) -> String {
         let parts = samples.chunks(RATE as usize / 8);
@@ -552,6 +567,19 @@ mod tests {
     }
 
     #[test]
+    fn music_stands_still_during_a_pause() {
+        let (mut engine, remote) = Engine::new(RATE);
+        remote.music(start(song(69.0), false));
+        let mut beat_after = |seconds| {
+            listen(&mut engine, seconds);
+            engine.music.as_ref().unwrap().beat
+        };
+        let before = beat_after(0.5);
+        remote.music(Music::Pause(true));
+        assert_eq!(beat_after(0.5), before);
+    }
+
+    #[test]
     fn another_band_goes_on_in_the_same_place() {
         let (mut engine, remote) = Engine::new(RATE);
         remote.music(start(song(69.0), false));
@@ -582,25 +610,34 @@ mod tests {
         let (mut engine, remote) = Engine::new(RATE);
         let mut song = song(69.0);
         song.chords = vec![(0.0, notation::chords("G:4")[0].what.clone())];
-        let pitches = |engine: &mut Engine| {
-            engine.effects.clear();
-            remote.effects(play(&[Sfx::MenuSelect], Band::Chips));
-            engine.next_block();
-            let notes = engine.effects.iter();
-            notes.map(|voice| voice.pitch() % 12.0).collect::<Vec<_>>()
-        };
         // A minor and G major.
         let (at_rest, in_song) = ([0.0, 9.0, 0.0], [2.0, 11.0, 2.0]);
-        assert_eq!(pitches(&mut engine), at_rest);
+        assert_eq!(pitches(&mut engine, &remote), at_rest);
         remote.music(start(song, true));
-        assert_eq!(pitches(&mut engine), at_rest);
+        assert_eq!(pitches(&mut engine, &remote), at_rest);
         remote.music(Music::Pause(false));
-        assert_eq!(pitches(&mut engine), in_song);
+        assert_eq!(pitches(&mut engine, &remote), in_song);
         // The end of a game has a tune, and the music needs a moment to fade.
         remote.music(Music::Stop);
-        assert_eq!(pitches(&mut engine), in_song);
+        assert_eq!(pitches(&mut engine, &remote), in_song);
         listen(&mut engine, 2.0 * LEAVING_TIME);
-        assert_eq!(pitches(&mut engine), at_rest);
+        assert_eq!(pitches(&mut engine, &remote), at_rest);
+    }
+
+    #[test]
+    fn nothing_ends_on_a_chord_that_wants_to_go_on() {
+        // One for each beat. They all lead to G minor, and the last one goes back to the beginning.
+        let chords = notation::chords("Gm:1 D7 f#2+a2+c3 D7/a");
+        for beat in 0..4 {
+            let (mut engine, remote) = Engine::new(RATE);
+            let mut song = song(69.0);
+            let chords = chords.iter();
+            song.chords = chords.map(|chord| (chord.at, chord.what.clone())).collect();
+            remote.music(start(song, false));
+            listen(&mut engine, 0.5 * beat as f32 + 0.1);
+            remote.music(Music::Stop);
+            assert_eq!(pitches(&mut engine, &remote), [2.0, 10.0, 2.0], "{beat}");
+        }
     }
 
     #[test]

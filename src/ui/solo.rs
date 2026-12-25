@@ -193,10 +193,8 @@ fn pause_menu(game: &Game, asked: Option<Item>) -> Panel<Item> {
 /// Lets the player choose something from the pause menu. Returns `None` if the game goes on.
 fn pause(console: &mut Console, game: &Game) -> io::Result<Option<End>> {
     let leave = end_of(game);
-    // Races are often started over. Other games are too long to lose them to a single letter, and after
-    // a while also to a single Enter.
-    let retry_key = game.mode.is_race().then_some(RETRY_KEY);
-    let is_long = !game.mode.is_race() && game.lines >= MANY_LINES;
+    let is_race = game.mode.is_race();
+    let is_long = !is_race && game.lines >= MANY_LINES;
     console.audio.play(Sfx::Pause);
     let mut cursor = Item::Resume;
     let mut asked = None;
@@ -206,17 +204,21 @@ fn pause(console: &mut Console, game: &Game) -> io::Result<Option<End>> {
         let answer = console.poll(screen, &menu, &mut cursor, None)?;
         // Going to another item is an answer as well.
         asked = asked.filter(|item| *item == cursor);
-        let item = match answer {
-            Some((KeyCode::Enter, item)) => item,
-            Some((key, _)) if Some(key) == retry_key => Item::Retry,
-            Some((key, _)) if is_menu_key(key) => Item::Resume,
+        let (key, item) = match answer {
+            Some((KeyCode::Enter, item)) => (KeyCode::Enter, item),
+            Some((RETRY_KEY, _)) => (RETRY_KEY, Item::Retry),
+            Some((key, _)) if is_menu_key(key) => (key, Item::Resume),
             _ => continue,
         };
-        if is_long && matches!(item, Item::Retry | Item::Leave) && asked.is_none() {
+        // Races are often started over. Other games are too long to lose them to a single letter, and
+        // after a while also to a single Enter.
+        let is_loss = matches!(item, Item::Retry | Item::Leave);
+        let asks = is_long || (!is_race && key == RETRY_KEY);
+        if is_loss && asks && asked != Some(item) {
             console.audio.play(Sfx::MenuSelect);
-            asked = Some(item);
+            (cursor, asked) = (item, Some(item));
             // The press that has led to the question is not the answer.
-            console.settle_key(KeyCode::Enter);
+            console.settle_key(key);
             continue;
         }
         console.audio.play_all(match item {
@@ -229,7 +231,7 @@ fn pause(console: &mut Console, game: &Game) -> io::Result<Option<End>> {
         match item {
             Item::Resume => return Ok(None),
             Item::Settings => settings::run_in_game(console, game.mode, game.level)?,
-            Item::Help => help::run(console)?,
+            Item::Help => help::run(console, game.mode)?,
             Item::Retry => return Ok(Some(End::Retry)),
             Item::Leave => return Ok(Some(leave)),
         }

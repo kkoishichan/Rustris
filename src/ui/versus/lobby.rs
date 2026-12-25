@@ -10,7 +10,7 @@ use super::{CALM_POLL_INTERVAL, Exit, Failure, duel, message, wait_for};
 use crate::audio::Sfx;
 use crate::game::Settings;
 use crate::net::{self, Connecting, Connection, Handshake, Listener, NetError};
-use crate::render::{Lobby, Panel, Screen, text};
+use crate::render::{self, Lobby, Panel, Screen, text};
 use crate::storage::History;
 use crate::ui::console::Console;
 
@@ -59,7 +59,8 @@ fn wait_for_client(
 ) -> io::Result<Option<Connection>> {
     let ip = net::local_ip().map_or("No network".to_string(), |ip| ip.to_string());
     let mut error = String::new();
-    let page = Panel::new(HOST_TITLE);
+    // At first the cursor is on nothing, so nobody leaves by pressing Enter once too often.
+    let mut stays = true;
     // Those that have connected but not introduced themselves yet, and since when. One that stays
     // silent must not keep the others waiting.
     let mut guests: VecDeque<(Handshake, Instant)> = VecDeque::new();
@@ -94,8 +95,16 @@ fn wait_for_client(
                 menu,
             )
         };
-        let answer = console.poll(screen, &page, &mut (), CALM_POLL_INTERVAL)?;
-        if let Some((KeyCode::Esc, ())) = answer {
+        let page = Panel::new(HOST_TITLE);
+        // Nobody can choose what cannot be seen.
+        let page = if render::has_way_back(console.terminal.size(), &ip) {
+            page.item(false, "Back")
+        } else {
+            stays = true;
+            page
+        };
+        let answer = console.poll(screen, &page, &mut stays, CALM_POLL_INTERVAL)?;
+        if let Some((KeyCode::Esc, _) | (KeyCode::Enter, false)) = answer {
             console.audio.play(Sfx::MenuBack);
             return Ok(None);
         }

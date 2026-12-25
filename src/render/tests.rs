@@ -325,26 +325,36 @@ pub fn show_all(levels: &[u32], mut show: impl FnMut(&Screen)) {
     }
     for error in ["", "Update your Rustris"] {
         let (ip, port) = ("192.168.100.200", 21711);
-        let page = Panel::new("HOST GAME");
-        show(&Screen::Lobby(Lobby { ip, port, error }, page.at(())));
+        let page = Panel::new("HOST GAME").item(false, "Back");
+        for stays in [true, false] {
+            show(&Screen::Lobby(Lobby { ip, port, error }, page.at(stays)));
+        }
     }
-    let help = Panel::new("HELP")
-        .pair("Move", "← →")
-        .pair("Turn right", "↑ / X")
-        .pair("Turn left", "Z")
-        .pair("Soft drop", "↓")
-        .pair("Hard drop", "Space")
-        .blank()
-        .pair("Hold", "C")
-        .pair("Pause", "Esc / P")
-        .pair("Retry", "R")
-        .pair("Back", "Esc")
-        .pair("Quit", "Ctrl+C");
     let notes: &[&[&str]] = &[
         &["No hard drop and", "no hold in Classic"],
         &["Rustris 0.9.0"],
     ];
-    show(&Screen::Controls(help.at(()), notes));
+    for is_classic in [false, true] {
+        let help = Panel::new("HELP")
+            .pair("Move", "← →")
+            .pair("Turn right", "↑ / X")
+            .pair("Turn left", "Z")
+            .pair("Soft drop", "↓");
+        let help = if is_classic {
+            help.blank()
+        } else {
+            help.pair("Hard drop", "Space").blank().pair("Hold", "C")
+        };
+        let help = help
+            .pair("Pause", "Esc / P")
+            .pair("Retry", "R")
+            .pair("Back", "Esc")
+            .pair("Quit", "Ctrl+C");
+        show(&Screen::Controls(
+            help.at(()),
+            &notes[usize::from(!is_classic)..],
+        ));
+    }
 }
 
 /// Draws a screen in every style and in windows of all sizes. Returns the frames.

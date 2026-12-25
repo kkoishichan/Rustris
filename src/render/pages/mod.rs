@@ -5,7 +5,7 @@
 //! with nothing else on the screen, so it is the last resort for small windows.
 
 pub mod duel;
-mod lobby;
+pub mod lobby;
 pub mod main_menu;
 mod menu;
 mod records;

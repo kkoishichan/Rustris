@@ -183,6 +183,15 @@ impl Sketch {
         });
         board.expect("there is no board")
     }
+
+    /// The word on every board, that of the player first.
+    fn words(&self) -> Vec<Option<&str>> {
+        let words = self.things.iter().filter_map(|(thing, _)| match thing {
+            Thing::Board { word, .. } => Some(word.as_deref()),
+            _ => None,
+        });
+        words.collect()
+    }
 }
 
 impl Surface for Sketch {
@@ -300,9 +309,9 @@ fn flaws(screen: &Screen, size: (usize, usize)) -> Vec<String> {
 }
 
 /// Windows that make a difference, and some others.
-const WIDTHS: [usize; 28] = [
-    34, 40, 48, 52, 59, 60, 70, 79, 80, 84, 92, 93, 100, 103, 104, 113, 119, 120, 123, 125, 149,
-    150, 159, 160, 189, 190, 214, 251,
+const WIDTHS: [usize; 29] = [
+    34, 40, 48, 52, 59, 60, 66, 70, 79, 80, 84, 92, 93, 100, 103, 104, 113, 119, 120, 123, 125,
+    149, 150, 159, 160, 189, 190, 214, 251,
 ];
 const HEIGHTS: [usize; 20] = [
     23, 24, 27, 28, 29, 31, 34, 36, 38, 40, 44, 45, 46, 47, 48, 50, 54, 56, 60, 63,
@@ -518,6 +527,32 @@ fn the_lobby_always_says_what_may_be_wrong() {
     });
 }
 
+/// They also want to leave some day. But that is no reason for smaller letters.
+#[test]
+fn the_lobby_shows_the_way_back_if_there_is_room() {
+    show_all(&[1], |screen| {
+        if !matches!(screen, Screen::Lobby(..)) {
+            return;
+        }
+        for (size, font, has_way_back) in [
+            ((34, 23), Font::Plain, true),
+            ((80, 24), Font::Plain, true),
+            ((100, 30), Font::Small, false),
+            ((125, 31), Font::Small, true),
+            ((251, 63), Font::Small, true),
+        ] {
+            let sketch = Sketch::of(screen, size);
+            let mut things = sketch.things.iter();
+            let waits = |(thing, _): &(Thing, Area)| matches!(thing, Thing::Text(text, other, _) if text == text::WAITING && *other == font);
+            assert!(things.any(waits), "in {size:?}");
+            assert_eq!(sketch.shows("Back"), has_way_back, "in {size:?}");
+            // The cursor cannot go to what is not there.
+            let can_choose = lobby::has_way_back(size, "192.168.100.200");
+            assert_eq!(can_choose, has_way_back, "in {size:?}");
+        }
+    });
+}
+
 /// Players who want to meet have to know whether they have the same one.
 #[test]
 fn there_is_always_room_for_the_version() {
@@ -700,7 +735,9 @@ fn every_window_tells_that_a_game_waits() {
             for size in [(34, 23), (80, 24), (100, 50), (251, 63)] {
                 let words = |is_waiting| {
                     let sketch = Sketch::of(&in_play(&duel, is_waiting), size);
-                    let word = sketch.board().0.map(str::to_string);
+                    let words = sketch.words();
+                    assert!(words.iter().all(|word| *word == words[0]), "{words:?}");
+                    let word = words[0].map(str::to_string);
                     (word, sketch.shows("READY"))
                 };
                 let ready = is_new.then(|| "READY".to_string());
@@ -708,6 +745,25 @@ fn every_window_tells_that_a_game_waits() {
                 let go = is_new.then(|| "GO!".to_string());
                 assert_eq!(words(false), (go, false), "{mode:?} in {size:?}");
             }
+        }
+    }
+}
+
+/// Esc before a match does not mean that the player wants to leave, so there is a question first. The
+/// opponent has nothing to do with it.
+#[test]
+fn only_the_player_is_asked_before_a_match() {
+    let game = Game::new(GameMode::Versus, &Settings::default());
+    let opponent = game.snapshot();
+    let duel = duel(&game, &opponent);
+    for size in [(34, 23), (80, 24), (100, 50), (251, 63)] {
+        for is_leaving in [false, true] {
+            let count = Some(3);
+            let state = DuelState::Countdown { count, is_leaving };
+            let sketch = Sketch::of(&Screen::Duel(&duel, state), size);
+            let words = sketch.words();
+            assert_eq!(words[0], is_leaving.then_some("LEAVE?"), "{size:?}");
+            assert!(words[1..].iter().all(Option::is_none), "{size:?}");
         }
     }
 }

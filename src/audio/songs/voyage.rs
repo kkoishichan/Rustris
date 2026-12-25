@@ -4,7 +4,7 @@
 //! way home, it takes the whole circle, over all twelve notes. All the while, two voices sink and sink,
 //! and never arrive anywhere.
 
-use super::{Section, Song};
+use super::{FIRST_HALF, SECOND_HALF, Section, Song};
 use crate::audio::band::Line::*;
 use crate::audio::band::{LOW, MIDDLE, Part, part};
 use crate::audio::instruments::*;
@@ -348,11 +348,6 @@ const DOWNSTREAM: [&str; 2] = ["5.3.5.3.", ".4.2.4.1"];
 /// When the tune is as fast as they are, they make way.
 const RESTING: [&str; 2] = ["1...3...", "..5...4."];
 
-/// Only one half of a section.
-const FIRST_HALF: &str = "xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx
-                          ................ ................ ................ ................";
-const OTHER_HALF: &str = "................ ................ ................ ................
-                          xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx";
 /// On the way down, the tune goes from one side to the other, until it is at home.
 const TO_THE_LEFT: &str = "xxxxxxxxxxxxxxxx ................ xxxxxxxxxxxxxxxx ................
                            xxxxxxxxxxxxxxxx ................ ................ ................";
@@ -387,7 +382,7 @@ static CHIPS: &[Part] = &[
         .only(FIRST_HALF)
         .during("...x........"),
     part(&CHIP_ALTO, Tune(0), 1.2, 0.2)
-        .only(OTHER_HALF)
+        .only(SECOND_HALF)
         .during("...x........"),
     part(&CHIP_PLUCK, Second(0), 0.8, 0.35).during("....x......."),
     part(&CHIP_LEAD, Tune(0), 0.85, 0.1).during(".....x......"),
@@ -395,7 +390,7 @@ static CHIPS: &[Part] = &[
         .only(FIRST_HALF)
         .during("......x....."),
     part(&CHIP_LEAD, Tune(0), 0.9, 0.0)
-        .only(OTHER_HALF)
+        .only(SECOND_HALF)
         .during("......x....."),
     part(&CHIP_ALTO, Second(0), 0.85, 0.4).during("........x..."),
     part(&CHIP_ALTO, Own(LAST_OF_THE_FLEET, 0), 0.85, -0.4).during("........x..."),
@@ -509,7 +504,7 @@ static NIGHT: &[Part] = &[
         .only(FIRST_HALF)
         .during("...x........"),
     part(&BALALAIKA, Tune(0), 0.6, 0.2)
-        .only(OTHER_HALF)
+        .only(SECOND_HALF)
         .during("...x........"),
     part(&WHISTLE, Second(0), 0.45, 0.0).during("...x........"),
     part(&FIDDLE, Tune(0), 0.9, -0.15).during("....x......."),
@@ -521,7 +516,7 @@ static NIGHT: &[Part] = &[
     part(&WHISTLE, Tune(0), 0.45, 0.1).during("......x....."),
     part(&FAR_HARP, Tune(0), 0.81, 0.1).during("......x....."),
     part(&BRASS, Tune(0), 0.72, 0.0)
-        .only(OTHER_HALF)
+        .only(SECOND_HALF)
         .during("......x....."),
     part(&FIDDLE, Second(0), 0.56, 0.4).during("........x..."),
     part(&ORGAN, Own(LAST_OF_THE_FLEET, 0), 0.45, -0.4).during("........x..."),

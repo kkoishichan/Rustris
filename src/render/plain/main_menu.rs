@@ -1,7 +1,7 @@
 //! The title, and a heap of pieces on both sides of the menu.
 
 use super::canvas::Canvas;
-use super::palette::{MUTED, RAINBOW, piece_color};
+use super::palette::{RAINBOW, piece_color};
 use super::title;
 use crate::game::{KIND_COUNT, PIECE_STATES};
 use crate::render::letters::{Font, quarters};
@@ -66,9 +66,6 @@ pub fn draw_behind(canvas: &mut Canvas, heap: &mut Heap) {
         let row = ground - scale * (height as i32 + 1);
         let place = (block * column as i32, row);
         canvas.fill(place, (block, scale), piece_color(kind));
-    }
-    for x in 0..size.0 {
-        canvas.put(x, ground, '▔', MUTED);
     }
 
     let (width, _) = title::size(scale);

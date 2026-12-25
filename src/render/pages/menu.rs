@@ -420,6 +420,12 @@ impl<'a> Column<'a> {
         [words, texts].map(|widest| least.max(widest.unwrap_or(0)))
     }
 
+    /// Whether there is nothing left of it.
+    fn has_gone(&self) -> bool {
+        let mut lines = self.menu.content.lines[self.lines.clone()].iter();
+        lines.all(|line| matches!(line, Line::Gone(_)))
+    }
+
     /// The most columns that a text can take. It is not on a pane, so that is a bit more than for an
     /// item.
     fn text_width(&self) -> i32 {
@@ -804,14 +810,17 @@ impl<'a> Plan<'a> {
 
     pub fn draw(&self, u: &mut dyn Surface) {
         let ([head, _], y) = (self.heights(), self.rows().start);
-        let left = (self.place.x.start + self.place.x.end - self.head.width) / 2;
-        let mut x = left;
-        for column in &self.columns {
+        let left = |width| (self.place.x.start + self.place.x.end - width) / 2;
+        // If the item beside it has gone, an item is in the middle.
+        let columns = self.columns.iter().filter(|column| !column.has_gone());
+        let widths = columns.clone().map(|column| column.width + self.gap);
+        let mut x = left(widths.sum::<i32>() - self.gap);
+        for column in columns {
             column.draw(u, (x, y + head));
             x += column.width + self.gap;
         }
         // The pane of the first line would cover the ends of its commas.
-        self.head.draw(u, (left, y));
+        self.head.draw(u, (left(self.head.width), y));
     }
 }
 

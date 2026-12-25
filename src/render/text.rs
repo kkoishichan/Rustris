@@ -51,11 +51,11 @@ pub fn count(number: u32, noun: &str) -> String {
 /// A long time, as precisely as anybody wants to know.
 pub fn duration(time: Duration) -> String {
     let secs = time.as_secs();
-    let (hours, minutes) = (secs / 3600, secs / 60 % 60);
+    let hours = secs / 3600;
     match hours {
-        0 if minutes == 0 => format!("{secs}s"),
-        0 => format!("{minutes}m {}s", secs % 60),
-        1..100 => format!("{hours}h {minutes}m"),
+        // In letters of our own, an S behind a number would look like another 5.
+        0 => minutes(secs as u32),
+        1..100 => format!("{hours}h {}m", secs / 60 % 60),
         _ => format!("{}h", grouped(hours.try_into().unwrap_or(u32::MAX))),
     }
 }
@@ -254,10 +254,10 @@ mod tests {
     #[test]
     fn long_times_are_easy_to_read() {
         for (secs, expected) in [
-            (0, "0s"),
-            (59, "59s"),
-            (60, "1m 0s"),
-            (3599, "59m 59s"),
+            (0, "0:00"),
+            (59, "0:59"),
+            (60, "1:00"),
+            (3599, "59:59"),
             (3600, "1h 0m"),
             (45_296, "12h 34m"),
             (359_999, "99h 59m"),

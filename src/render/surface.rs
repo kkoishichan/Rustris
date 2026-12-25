@@ -237,7 +237,8 @@ pub trait Surface {
         };
         let block = board.block;
         let (width, height) = (block * BOARD_WIDTH as i32, block * VISIBLE_HEIGHT as i32);
-        let font = Font::fitting(&Font::ALL, word, width - 2);
+        // Half a column on each side is enough to keep it apart from the walls.
+        let font = Font::fitting(&Font::ALL, word, width - 1);
         let y = y + (height - font.height()) / 4 * 2;
         self.write_centered((x, y), width, word, font, Ink::Accent);
     }

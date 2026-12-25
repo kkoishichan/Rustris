@@ -43,6 +43,12 @@ pub fn has_room_for_fancy((width, height): (usize, usize)) -> bool {
     width >= min_width && height >= min_height
 }
 
+/// Whether the lobby has room for the way back in a window with these columns and rows, below this
+/// address.
+pub fn has_way_back(size: (usize, usize), ip: &str) -> bool {
+    pages::lobby::has_way_back(size, ip)
+}
+
 /// How many items are side by side below the mode on the main page, in a window with these columns and
 /// rows.
 pub fn items_side_by_side((width, height): (usize, usize)) -> usize {

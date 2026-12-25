@@ -21,6 +21,12 @@ use crate::game::GameMode;
 /// Sixteenths to a beat.
 pub const BEAT: f32 = 4.0;
 
+/// For a voice that plays only in one half of a section of eight bars.
+const FIRST_HALF: &str = "xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx
+                          ................ ................ ................ ................";
+const SECOND_HALF: &str = "................ ................ ................ ................
+                           xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx";
+
 /// The voices of a part of a song, which are equally long.
 pub struct Section {
     pub tune: &'static str,

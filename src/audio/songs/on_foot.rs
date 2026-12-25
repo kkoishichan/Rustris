@@ -606,13 +606,41 @@ static NIGHT: &[Part] = &on_a_console(&CONSOLE_OUTSIDE);
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{outline, peddler};
     use super::*;
     use crate::audio::band::Band;
+    use crate::audio::notation::notes;
     use crate::audio::score::Score;
     use crate::audio::synth::Wave;
     use crate::game::GameMode;
 
     const BANDS: [Band; 2] = [Band::Chips, Band::Night];
+
+    #[test]
+    fn the_peddler_comes_by() {
+        let song = peddler();
+        assert_eq!(outline(&[VALLEY.tune], 7), song);
+        // When he is in the bass, one more note leads on.
+        let pack = outline(&[PACK], 0);
+        assert_eq!(pack[..pack.len() - 1], song);
+
+        let (first_half, second_half) = song.split_at(17);
+        assert_eq!(outline(&[OUT_OF_TOWN.tune], 0), first_half);
+        // Two halves at the same time, one of them in C major, and then they change places.
+        let tune = outline(&[WARM_WINDOWS.tune], 0);
+        let (his, other) = tune.split_at(second_half.len());
+        assert_eq!(his, second_half);
+        assert_eq!(outline(&[WARM_WINDOWS.second], 0), [other, his].concat());
+    }
+
+    #[test]
+    fn the_northern_lights_sing_the_first_half_twice_as_slow() {
+        let lights = notes(NORTHERN_LIGHTS.tune);
+        assert_eq!(lights.len(), 22);
+        for (note, slow) in notes(PEDDLER.tune).iter().zip(&lights) {
+            assert_eq!((slow.at, slow.what), (note.at * 2.0, note.what + 7));
+        }
+    }
 
     /// Which voice of a console plays this: one of the two pulses, the triangle or the noise.
     fn console_voice(wave: Wave) -> usize {

@@ -4,7 +4,7 @@
 //! downwards. It counts faster and faster until everybody joins in, and after a last lap, the last
 //! chord falls on the last second.
 
-use super::{Section, Song};
+use super::{FIRST_HALF, SECOND_HALF, Section, Song};
 use crate::audio::band::Line::*;
 use crate::audio::band::{LOW, MIDDLE, Part, part};
 use crate::audio::instruments::*;
@@ -225,12 +225,6 @@ const BEFORE_THE_END: &str = "xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx
                               xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxx....";
 const AFTER_THE_END: &str = "................ ................ ................ ................
                              ................ ................ ................ ............xxxx";
-
-/// For a voice that plays only the first or the second half of a section.
-const FIRST_HALF: &str = "xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx
-                          ................ ................ ................ ................";
-const SECOND_HALF: &str = "................ ................ ................ ................
-                           xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx";
 
 /// Chords between the beats. They stop when their upper line has counted to one.
 const STABS: &str = "..x..x....x..x.. ..x..x....x..x.. ..x..x....x..x.. ..x..x..........";

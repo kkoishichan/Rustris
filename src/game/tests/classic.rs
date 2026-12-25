@@ -484,6 +484,10 @@ fn a_direction_pressed_between_pieces_goes_on_where_it_was() {
         run.press(Action::Right);
         run.wait(held_ms);
         run.release(Action::Right);
+        // Other keys have nothing to do with it.
+        for _ in 0..4 {
+            run.tap(Action::RotateCw);
+        }
         run.drop();
         // It does not matter which one it is, or how long it is held before there is a piece.
         run.press(Action::Left);
@@ -532,6 +536,23 @@ fn a_held_direction_slips_into_the_first_gap() {
     assert_eq!(run.game.current.col, 3);
     run.wait(20);
     assert_eq!(run.game.current.col, 3);
+}
+
+#[test]
+fn a_turn_that_makes_room_does_not_make_up_for_the_time_before() {
+    let mut run = start_at(0);
+    // Something is in the way of a flat I, but only in one row.
+    run.game.board[BUFFER_HEIGHT][2] = 1;
+    run.give(KIND_I);
+    let start = run.game.current.col;
+    run.press(Action::Left);
+    run.wait(300);
+    assert_eq!(run.game.current.col, start);
+    run.tap(Action::RotateCw);
+    run.wait(frames(6) - 3);
+    assert_eq!(run.game.current.col, start - 1);
+    run.wait(4);
+    assert_eq!(run.game.current.col, start - 2);
 }
 
 #[test]

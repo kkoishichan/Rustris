@@ -123,4 +123,33 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn every_band_has_a_score_of_its_own() {
+        for mode in GameMode::ALL {
+            let [chips, night] = BANDS.map(|band| Score::of(mode, band));
+            assert!(!std::ptr::eq(chips, night), "{mode:?}");
+            // Both get as fast as the song says.
+            let tempo = Song::of(mode).tempo;
+            assert_eq!([chips.tempo, night.tempo], [tempo; 2], "{mode:?}");
+        }
+    }
+
+    /// A console has no voices to spare for chords, so one of them jumps between their notes.
+    #[test]
+    fn voices_that_jump_stay_within_the_chord() {
+        let mut count = 0;
+        for score in GameMode::ALL.map(|mode| Score::of(mode, Band::Chips)) {
+            for cue in score.cues.iter().filter(|cue| cue.jumps != [0.0; 4]) {
+                let next = score.chords.partition_point(|(at, _)| *at <= cue.at);
+                let (_, chord) = &score.chords[next - 1];
+                for jump in cue.jumps {
+                    let class = (cue.pitch + jump) as i32 % 12;
+                    assert!(chord.tones.iter().any(|tone| tone % 12 == class), "{cue:?}");
+                }
+                count += 1;
+            }
+        }
+        assert!(count > 100, "{count}");
+    }
 }

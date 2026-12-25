@@ -3,7 +3,7 @@
 //! once as they are, and once with a leap that is too deep and sounds wrong. The hero has the tune
 //! itself. Everything else has been written for this game and is made out of these two.
 
-use super::{Section, Song};
+use super::{SECOND_HALF, Section, Song};
 use crate::audio::band::Line::*;
 use crate::audio::band::{LOW, MIDDLE, Part, part};
 use crate::audio::instruments::*;
@@ -225,10 +225,6 @@ const WAVES: &str = "2345432323454323";
 
 const STEPS: &str = "2342342334534534";
 
-/// On the upper floors of the stairs, the hero is not alone any more.
-const UPSTAIRS: &str = "................ ................ ................ ................
-                        xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx";
-
 /// Drums that push, with a roll at the end.
 const PUSHING: &str = "x.....x.x.....x. x.....x.x..x..x. x.....x.x.....x. x.....x.x..x..x.
                        x.....x.x.....x. x.....x.x..x..x. x.....x.x.....x. x..x..x.x..x..x.";
@@ -343,8 +339,9 @@ static NIGHT: &[Part] = &[
     part(&NEON, Tune(0), 0.42, 0.1).during(".x......xx.."),
     part(&NEON, Tune(0), 0.86, 0.0).during("...x..x....."),
     part(&PIZZICATO, Tune(0), 0.38, 0.1).during("...x..x....."),
+    // On the upper floors of the stairs, the hero is not alone any more.
     part(&FIDDLE, Tune(0), 0.42, 0.0)
-        .only(UPSTAIRS)
+        .only(SECOND_HALF)
         .during("...x........"),
     part(&BRASS, Tune(0), 1.0, 0.0).during("..x........."),
     part(&BRASS, Tune(0), 0.47, 0.1).during("..........x."),

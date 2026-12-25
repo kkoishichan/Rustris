@@ -360,7 +360,7 @@ fn about(item: Item, facts: &Facts) -> [&'static str; 2] {
         Item::Style if !facts.is_roomy => ["Fancy needs 80x24", "or more"],
         Item::Style => ["How everything", "looks and sounds"],
         Item::Sound(_) if !facts.has_device => ["No sound device", ""],
-        Item::Sound(Channel::Bgm) => ["Every mode has", "its own tune"],
+        Item::Sound(Channel::Bgm) => ["Every mode has", "its own version"],
         Item::Sound(Channel::Sfx) => ["What pieces and", "menus sound like"],
         Item::Advanced => ["Delays, turns,", "DAS, ARR and more"],
         Item::Restore(Scope::Everything) => ["All modes, but not", "style and sound"],
@@ -436,6 +436,21 @@ mod tests {
                 });
             }
         }
+    }
+
+    #[test]
+    fn nothing_moves_with_the_cursor() {
+        let page = Page::Main(GameMode::Marathon);
+        with_facts(&with_changed(Setting::Level), true, |facts| {
+            // Only the first of them says what the default is.
+            let items = [Item::Setting(Setting::Level), Item::Back];
+            let [with_default, without] = items.map(|cursor| {
+                let menu = explain(page.items(facts, Item::Undo), cursor, facts);
+                let screen = Screen::Settings(GameMode::Marathon, 1, menu.at(cursor));
+                Sketch::of(&screen, (34, 23)).place_of("Back").clone()
+            });
+            assert_eq!(with_default.y, without.y);
+        });
     }
 
     #[test]

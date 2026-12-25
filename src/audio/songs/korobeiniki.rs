@@ -485,8 +485,15 @@ mod tests {
     #[test]
     fn the_peddler_comes_by() {
         // Not only as he is at home, but also a step higher.
-        assert_eq!(outline(&[PEDDLER.tune], 0), peddler());
-        assert_eq!(outline(&[HOME_STRAIGHT.second], 10), peddler());
+        let song = peddler();
+        assert_eq!(outline(&[HOME_STRAIGHT.second], 10), song);
+        // In major, three of the notes are higher.
+        let higher = |pitch: &i32| pitch + i32::from([0, 5, 7].contains(pitch));
+        let in_major: Vec<_> = song.iter().map(higher).collect();
+        assert_eq!(outline(&[SUNNY_SIDE.tune], 0), in_major);
+        // At last, there are only his last two bars, twice.
+        let end = &song[27..];
+        assert!(outline(&[ONCE_MORE.tune], 0).starts_with(&[end, end].concat()));
     }
 
     #[test]

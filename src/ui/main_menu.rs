@@ -129,7 +129,7 @@ pub fn run(console: &mut Console) -> io::Result<()> {
             Item::Settings => settings::run(console, mode)?,
             Item::Records => show_records(console, &history.records, mode)?,
             Item::Statistics => show_statistics(console, &history.statistics, mode)?,
-            Item::Help => help::run(console)?,
+            Item::Help => help::run(console, mode)?,
             Item::Quit => {}
         }
     }

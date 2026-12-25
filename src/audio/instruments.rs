@@ -62,7 +62,7 @@ pub static CHIP_HAT: Instrument = Instrument {
 
 /// The four voices of a console as they really were, for the mode Classic: two pulses, one voice that
 /// goes up and down in steps and always has the same loudness, and noise. Their notes end exactly when
-/// they should, so that the next one can begin on the same voice.
+/// they should, so that the next one can begin on the same voice. Other songs borrow some of them.
 pub struct Console {
     /// Pulses of an eighth, a quarter and half a cycle. The shorter they are, the sharper they sound.
     pub thin: Instrument,
@@ -207,7 +207,7 @@ pub static CONSOLE_OUTSIDE: Console = {
     }
 };
 
-// Strings, bells and drums.
+// Strings, brass, synthesizers, bells and drums.
 
 pub static BALALAIKA: Instrument = Instrument {
     wave: Wave::String(0.8, 1.3),

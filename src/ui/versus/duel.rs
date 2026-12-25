@@ -391,12 +391,11 @@ impl Rematch {
             None => page.status("", Tone::Normal),
         }
         .blank();
-        if self.lost_peer.is_some() {
+        if self.we_asked || self.lost_peer.is_some() {
+            // A request cannot be taken back, one can only leave. As long as somebody may still answer,
+            // the cursor stays where it was. Otherwise pressing Enter once too often would be enough to
+            // lose the opponent.
             page.gone("Rematch").item(false, "Menu")
-        } else if self.we_asked {
-            // A request cannot be taken back, one can only leave. That is not an item, because then
-            // pressing Enter once too often would be enough to lose the opponent.
-            page.gone("Rematch").gone("Menu")
         } else {
             page.item(true, "Rematch").item(false, "Menu")
         }
@@ -539,7 +538,7 @@ mod tests {
                 rematch(false, true, None),
                 &["Opponent ready!", "Rematch", "Menu"],
             ),
-            (rematch(true, false, None), &["Awaiting reply"]),
+            (rematch(true, false, None), &["Awaiting reply", "Menu"]),
             (
                 rematch(true, false, Some(NetError::Disconnected)),
                 &["Opponent left", "Menu"],
@@ -604,5 +603,26 @@ mod tests {
             });
             assert_eq!(places, [places[0]; 3], "in {size:?}");
         }
+    }
+
+    #[test]
+    fn the_only_item_is_in_the_middle() {
+        let rematch = Rematch {
+            we_asked: true,
+            ..Rematch::default()
+        };
+        let menu = rematch.page(true);
+        let menu = menu.at(true);
+        with_page(DuelState::Over { won: None, menu }, |screen| {
+            for size in [(80, 24), (84, 63), (125, 31), (125, 63), (251, 63)] {
+                let sketch = Sketch::of(screen, size);
+                let [item, status] = ["Menu", "Awaiting reply"].map(|text| {
+                    let place = sketch.place_of(text);
+                    place.x.start + place.x.end
+                });
+                // Not every text can be exactly in the middle.
+                assert!((item - status).abs() <= 4, "in {size:?}");
+            }
+        });
     }
 }

@@ -84,7 +84,7 @@ pub(super) enum Line {
     /// A name on the left and its value on the right.
     Pair(String, String),
     Item(String),
-    /// An item that is not there at the moment. Its place stays free.
+    /// An item that is not there at the moment. Its line stays free.
     Gone(String),
     /// An item that asks whether the player is sure.
     Question(String),
@@ -225,7 +225,7 @@ impl<T: Copy + PartialEq> Panel<T> {
         self.selectable(id, Line::Item(label.to_string()))
     }
 
-    /// Leaves the place of an item free, so that nothing else has to move.
+    /// Leaves the line of an item free, so that nothing else has to move up or down.
     pub fn gone(self, label: &str) -> Self {
         self.line(Line::Gone(label.to_string()))
     }
@@ -323,10 +323,12 @@ impl<T: Copy + PartialEq> Panel<T> {
         (self.columns > 1).then_some(item)
     }
 
-    /// `step` gets the numbers of an item and of the last one, and tells where it leads.
+    /// `step` gets the numbers of an item and of the last one, and tells where it leads. If the cursor
+    /// is on nothing, it goes to the first item.
     fn moved(&self, cursor: T, step: impl Fn(usize, usize) -> usize) -> T {
         let at = self.position(cursor);
-        at.map_or(cursor, |at| self.items[step(at, self.items.len() - 1)].1)
+        let next = at.map_or(0, |at| step(at, self.items.len() - 1));
+        self.items.get(next).map_or(cursor, |(_, id)| *id)
     }
 
     fn position(&self, cursor: T) -> Option<usize> {
@@ -362,6 +364,9 @@ mod tests {
         // Without another item, there is nowhere to go.
         let panel = Panel::new("").item(1, "one");
         assert_eq!([panel.below(1), panel.above(1)], [1, 1]);
+        // The cursor can also be on nothing at first.
+        assert_eq!(panel.at(0).cursor, None);
+        assert_eq!([panel.below(0), panel.above(0)], [1, 1]);
     }
 
     #[test]

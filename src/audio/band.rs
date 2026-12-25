@@ -12,7 +12,7 @@ pub enum Band {
     /// The sound of the consoles that these games come from.
     #[default]
     Chips,
-    /// Strings, bells and drums in a wide room.
+    /// Strings, brass, synthesizers, bells and drums in a wide room.
     Night,
 }
 
@@ -33,7 +33,7 @@ pub enum Line {
     /// The notes of the chord one after the other. Each character is a sixteenth: a digit starts a
     /// note, see `Chord::step`, `-` holds it, and `.` is a rest. The number is the lowest pitch.
     Steps(&'static str, i32),
-    /// The same with the notes of a chord that is written out.
+    /// The same with the notes of a chord that is written out, this many octaves higher.
     Pieces(&'static str, i32),
     /// All of these notes but the lowest at every `x`.
     Above(&'static str),
@@ -69,6 +69,8 @@ pub struct Part {
     pub only: &'static str,
     /// Notes are struck again after this many sixteenths, as on a balalaika, but not if this is 0.
     pub strumming: f32,
+    /// Sixteenths to a pulse. What is on it is a little louder than what comes in between.
+    pub pulse: f32,
 }
 
 pub const fn part(player: &'static Instrument, line: Line, gain: f32, pan: f32) -> Part {
@@ -84,6 +86,7 @@ pub const fn part(player: &'static Instrument, line: Line, gain: f32, pan: f32) 
         held: 1.0,
         only: "",
         strumming: 0.0,
+        pulse: BEAT,
     }
 }
 
@@ -114,6 +117,10 @@ impl Part {
 
     pub const fn strumming(self, strumming: f32) -> Self {
         Self { strumming, ..self }
+    }
+
+    pub const fn pulse(self, pulse: f32) -> Self {
+        Self { pulse, ..self }
     }
 }
 
@@ -147,7 +154,7 @@ impl Part {
                 let pitches = pitches(step, chord_at(chords, mark.at));
                 pitches
                     .into_iter()
-                    .map(move |pitch| mark.with((pitch, accent(mark.at))))
+                    .map(move |pitch| mark.with((pitch, accent(mark.at, self.pulse))))
             });
             strokes.collect()
         };
@@ -159,9 +166,10 @@ impl Part {
                     notes[i - 1].length -= GAP;
                 }
             }
-            let notes = notes.into_iter();
-            let notes = notes.map(|note| note.with((note.what + 12 * octaves, accent(note.at))));
-            notes.collect::<Vec<_>>()
+            let sung = |note: Timed<i32>| {
+                note.with((note.what + 12 * octaves, accent(note.at, self.pulse)))
+            };
+            notes.into_iter().map(sung).collect::<Vec<_>>()
         };
         let mut notes: Vec<Timed<Stroke>> = match self.line {
             Tune(octaves) => sing(section.tune, octaves),
@@ -273,9 +281,9 @@ fn share(pitch: i32) -> f32 {
     0.5 + 0.5 * (PI * distance).cos()
 }
 
-/// Notes on the beat are a little louder than those in between.
-fn accent(at: f32) -> f32 {
-    if at % BEAT == 0.0 { 1.0 } else { 0.82 }
+/// Notes on the pulse are a little louder than those in between.
+fn accent(at: f32, pulse: f32) -> f32 {
+    if at % pulse == 0.0 { 1.0 } else { 0.82 }
 }
 
 /// The marks of a pattern, which is repeated until the end, with the time that each of them holds.
