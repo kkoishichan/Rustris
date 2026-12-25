@@ -101,6 +101,29 @@ impl Room {
         slider::margin(width, &[mode], self.fonts[0])
     }
 
+    /// Whether there is a line for each of the two things that there are to say about a mode.
+    fn has_two_lines(&self, width: i32) -> bool {
+        width < WIDE[usize::from(self.fonts[1] != Font::Plain)]
+    }
+
+    /// The first column of the current mode and of what there is to say about it, in a row of pixels.
+    pub fn left_edge(&self, about: &MainMenu, width: i32, y: i32) -> Option<i32> {
+        let [large, small] = self.fonts;
+        if (self.mode..self.mode + large.height()).contains(&y) {
+            return Some(self.margin_of(about.mode.mode, width));
+        }
+        let line = (y - self.about).div_euclid(small.pitch());
+        let texts = [about.objective, about.best].map(|text| small.width(text));
+        let texts = if self.has_two_lines(width) {
+            *texts.get(usize::try_from(line).ok()?)?
+        } else if line == 0 {
+            texts[0] + gap(small) + texts[1]
+        } else {
+            return None;
+        };
+        Some((width - texts) / 2)
+    }
+
     fn grid(&self) -> Grid {
         Grid::new(self.fonts[1], self.pitch)
     }
@@ -163,7 +186,7 @@ pub fn draw(u: &mut dyn Surface, about: &MainMenu, menu: Menu) {
     let row = [(about.objective, Ink::Muted), best].into_iter();
     let row = row.filter(|(text, _)| !text.is_empty());
     let row: Row = row.map(|(text, ink)| (text.to_string(), ink)).collect();
-    if width < WIDE[usize::from(font != Font::Plain)] {
+    if room.has_two_lines(width) {
         let rows: Vec<Row> = row.into_iter().map(|text| vec![text]).collect();
         write_rows(u, room.about, &rows, font);
     } else {

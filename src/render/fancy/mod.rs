@@ -11,6 +11,7 @@ mod hole;
 mod look;
 mod main_menu;
 mod motion;
+mod outline;
 mod picture;
 mod scenery;
 mod solo;
@@ -25,6 +26,7 @@ use crate::game::GameMode;
 use crate::terminal::Frame;
 use brush::Brush;
 use motion::{Clock, Phase};
+use outline::Outline;
 use picture::Glass;
 use scenery::{Landscape, Painting, Ring};
 
@@ -101,7 +103,11 @@ impl Fancy {
         if is_new {
             act.change(current, now);
         }
-        let landscape = landscape(screen, size, self.backdrop.as_ref());
+        let mut landscape = landscape(screen, size, self.backdrop.as_ref());
+        if landscape.place == GameMode::Endless {
+            let Outline { places, boards, .. } = Outline::of(screen, size);
+            (landscape.space.in_front, landscape.space.boards) = (places, boards);
+        }
         let rings = match screen {
             Screen::Solo(game, SoloState::Playing { .. }) => solo::rings(game, &mut clock),
             Screen::Duel(..) => duel::rings(act, &mut clock),
@@ -149,7 +155,7 @@ impl Fancy {
 /// What is behind a screen, and what has been there before.
 fn landscape(screen: &Screen, size: (i32, i32), before: Option<&Backdrop>) -> Landscape {
     let (mode, level) = match screen {
-        Screen::Main(about, _) => return main_menu::landscape(about.mode.mode, about.level, size),
+        Screen::Main(about, _) => return main_menu::landscape(about, size),
         // A match against a bot has a pause, and stays where it is.
         Screen::Solo(game, _) if game.mode.is_match() => return duel::palace(game.level, size),
         Screen::Solo(game, state) => return solo::landscape(game, state, size),
@@ -257,9 +263,7 @@ impl Backdrop {
     fn paint(&mut self, rings: Vec<Ring>, clock: &mut Clock) -> Painting {
         let mut landscape = self.landscape.current.clone();
         landscape.sun.y = self.sun_at(clock);
-        // The landscape before it can be another one.
-        let is_alive = landscape.is_alive() || self.wave_step(clock).is_some();
-        let tick = if is_alive { clock.drift() } else { 0 };
+        let tick = clock.drift();
         let view = (landscape, tick, rings);
         let mut painting = match self.painted.take() {
             Some((last, painting)) if last == view => painting,

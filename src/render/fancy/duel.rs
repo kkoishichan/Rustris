@@ -172,6 +172,7 @@ mod tests {
     use crate::render::Panel;
     use crate::render::fancy::main_menu;
     use crate::render::fancy::picture::Picture;
+    use crate::render::fancy::tests::home;
     use crate::render::tests::{IN_A_MATCH, duel};
 
     /// Windows that somebody could have, and some strange ones.
@@ -239,7 +240,7 @@ mod tests {
     #[test]
     fn the_palace_stands_in_every_window() {
         for size in SIZES {
-            let home = main_menu::landscape(GameMode::Challenge, 1, size);
+            let home = main_menu::landscape(&home(GameMode::Challenge), size);
             for landscape in [palace(1, size), home] {
                 let picture = painted(&landscape, size);
                 let heights = [-0.2, -0.125, 0.0, 0.125, 0.2]

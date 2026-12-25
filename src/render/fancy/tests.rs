@@ -4,6 +4,7 @@ use crossterm::style::Color;
 
 use super::color::Rgb;
 use super::look::{GHOST_DENSITY, piece_color};
+use super::scenery::Sun;
 use super::*;
 use crate::game::tests::after;
 use crate::game::{
@@ -21,6 +22,17 @@ use crate::render::{Ending, MainMenu, Panel, Tone};
 const SIZES: [(usize, usize); 4] = [(80, 24), (120, 40), (160, 50), (200, 60)];
 /// Long enough for everything to come to rest.
 const REST: Duration = Duration::from_secs(9);
+
+/// The main page at a mode about which there is nothing to say.
+pub fn home(mode: GameMode) -> MainMenu<'static> {
+    MainMenu {
+        mode: resting(mode),
+        level: 1,
+        objective: "",
+        best: "",
+        alert: "",
+    }
+}
 
 /// What a screen looks like when it has been there for some time.
 pub fn draw_at_rest(screen: &Screen, size: (usize, usize)) -> Frame {
@@ -151,11 +163,11 @@ fn everything_can_be_read_at_every_hour() {
 /// The home page of Endless and a game, both at this level.
 fn show_space(level: u32, mut show: impl FnMut(&Screen)) {
     let about = MainMenu {
-        mode: resting(GameMode::Endless),
         level,
         objective: "As long as you can",
         best: "Best 1,312,480",
         alert: "Settings not saved",
+        ..home(GameMode::Endless)
     };
     let menu = Panel::new("").item((), "Endless");
     show(&Screen::Main(about, menu.at(())));
@@ -204,7 +216,30 @@ fn a_record_can_be_read_near_a_black_hole() {
     }
 }
 
-/// Neither the title nor a board may hide it, and not much of it is behind the planet.
+/// Light gives way to words before they are written, so it has to be known where that is going to
+/// happen.
+#[test]
+fn words_are_where_they_are_expected() {
+    for size in SIZES {
+        let window = (size.0 as i32, 2 * size.1 as i32);
+        show_all(&[1], |screen| {
+            let expected = Outline::of(screen, window).places;
+            for (thing, Area { x, y }) in Sketch::of(screen, size).things {
+                let Thing::Text(text, ..) = thing else {
+                    continue;
+                };
+                let is_there = expected.iter().any(|&((left, top), (width, height))| {
+                    let (columns, rows) = (2 * left..2 * (left + width), top..top + height);
+                    let is_inside = |edge| columns.contains(&edge);
+                    is_inside(x.start) && is_inside(x.end - 1) && rows == y
+                });
+                assert!(is_there, "{text} in {size:?}");
+            }
+        });
+    }
+}
+
+/// Neither the title nor a board may hide it.
 #[test]
 fn a_black_hole_can_be_seen_in_every_window() {
     for (width, height) in SIZES {
@@ -212,22 +247,21 @@ fn a_black_hole_can_be_seen_in_every_window() {
             show_space(level, |screen| {
                 let landscape = landscape(screen, (width as i32, 2 * height as i32), None);
                 let mut frame = draw_at_rest(screen, (width, height));
-                let mut count = |color: Rgb| {
-                    let color = color.mix(landscape.look.ink, landscape.dimmed);
-                    let [columns, rows] = hole::area(&landscape.sun);
-                    let places = rows.flat_map(|y| columns.clone().map(move |x| (2 * x, y)));
+                let Sun { x, y, radius } = landscape.sun;
+                let mut count = |reach: i32, is_wanted: &dyn Fn(Rgb) -> bool| {
+                    let rows = y - reach..y + reach;
+                    let places = rows.flat_map(|y| (x - reach..x + reach).map(move |x| (2 * x, y)));
                     let colors = places.filter_map(|place| color_at(&mut frame, place));
-                    colors.filter(|other| *other == color).count()
+                    colors.filter(|color| is_wanted(*color)).count()
                 };
-                let shadow = count(Rgb::BLACK);
-                let tones = [0.2, 0.4, 0.6, 0.8, 1.0];
-                let gas = tones.map(|part| count(look::gas(part * landscape.heat)));
-                let gas = gas.iter().sum::<usize>();
+                let black = Rgb::BLACK.mix(landscape.look.ink, landscape.dimmed);
+                let shadow = count(radius, &|color| color == black);
+                let light = count(2 * radius, &|color| color.light() > 0.5);
                 // Nearly half of what it would be without gas in front of it.
-                let least = 1.4 * landscape.sun.radius.pow(2) as f32;
+                let least = 1.4 * radius.pow(2) as f32;
                 let place = format!("at level {level} in {width} x {height}");
                 assert!(shadow as f32 > least, "{shadow} pixels {place}");
-                assert!(gas > shadow, "{gas} pixels of gas {place}");
+                assert!(light as f32 > least, "{light} pixels of light {place}");
             });
         }
     }
@@ -356,11 +390,8 @@ fn no_light_is_close_to_a_word() {
     // The city can be seen in the water as well.
     let menu = Panel::new("YOU LOSE").item(0, "Rematch").item(1, "Menu");
     let about = MainMenu {
-        mode: resting(GameMode::Versus),
-        level: 1,
         objective: "1 on 1 over LAN",
-        best: "",
-        alert: "",
+        ..home(GameMode::Versus)
     };
     check(&Screen::Main(about, menu.at(0)));
     let game = quiet_game(GameMode::Versus);
@@ -559,8 +590,7 @@ fn boards_are_mirrored_by_the_water() {
         for _ in 0..4 {
             game.press(Action::HardDrop, Duration::ZERO);
         }
-        let has_water = !matches!(mode, GameMode::Sprint | GameMode::Endless);
-        assert_eq!(below(&game) != empty, has_water, "{mode:?}");
+        assert_ne!(below(&game), empty, "{mode:?}");
     }
     let room = pages::duel::Room::new(PIXELS);
     for mode in [GameMode::Challenge, GameMode::Versus] {
@@ -606,16 +636,9 @@ fn nothing_moves_around_a_player_who_does_nothing() {
 
 /// The colours of the main menu in the first row and in the last one, from the sun to the right.
 fn edges(style: &mut Fancy, mode: GameMode, now: Duration) -> [Vec<Color>; 2] {
-    let about = MainMenu {
-        mode: resting(mode),
-        level: 1,
-        objective: "",
-        best: "",
-        alert: "",
-    };
     let menu = Panel::new("").item((), "");
     let mut frame = Frame::new((100, 34));
-    style.draw(&mut frame, &Screen::Main(about, menu.at(())), now);
+    style.draw(&mut frame, &Screen::Main(home(mode), menu.at(())), now);
     let rows: Vec<_> = frame.rows().collect();
     [rows[0], rows[33]].map(|row| row[20..].iter().map(|cell| cell.background).collect())
 }

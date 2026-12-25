@@ -25,6 +25,16 @@ impl Rgb {
         Self(mixed)
     }
 
+    /// With light of another colour on top of it.
+    pub fn lit(self, light: Self) -> Self {
+        let mut sum = self.0;
+        for (channel, light) in sum.iter_mut().zip(light.0) {
+            let dark = u32::from(255 - *channel) * u32::from(255 - light);
+            *channel = 255 - ((dark + 127) / 255) as u8;
+        }
+        Self(sum)
+    }
+
     /// How bright it looks, from 0 to 1.
     pub fn light(self) -> f32 {
         let [r, g, b] = self.0.map(f32::from);
@@ -69,6 +79,10 @@ mod tests {
             [dark, bright]
         );
         assert!(dark.light() < bright.light());
+        assert_eq!(dark.lit(Rgb::BLACK), dark);
+        assert_eq!(dark.lit(Rgb::WHITE), Rgb::WHITE);
+        assert_eq!(dark.lit(bright), bright.lit(dark));
+        assert!(dark.lit(bright).light() > bright.light());
         assert_eq!(Rgb::BLACK.contrast(Rgb::WHITE).round(), 21.0);
         assert_eq!(bright.contrast(bright), 1.0);
     }

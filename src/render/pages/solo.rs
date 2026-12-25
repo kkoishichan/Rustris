@@ -135,6 +135,13 @@ impl Room {
         self.y + self.block * VISIBLE_HEIGHT as i32
     }
 
+    /// The place of the board with its walls and its floor, and of the pieces that come next.
+    pub fn front(&self) -> ((i32, i32), (i32, i32)) {
+        let start = self.x - 1;
+        let end = self.sides[1] + 4 * piece_block(self.block);
+        ((start, self.y), (end - start, self.floor() + 1 - self.y))
+    }
+
     fn is_narrow(&self) -> bool {
         self.others == Others::Narrow
     }
@@ -142,6 +149,22 @@ impl Room {
     /// Whether all numbers are above the board or beside that, which is where the sky is.
     pub fn has_high_numbers(&self) -> bool {
         self.others != Others::Low
+    }
+
+    /// The first column of what is on the left of the board all the time and in the sky, in a row of
+    /// pixels: the numbers beside the one above the board, and the piece on hold with its name.
+    pub fn left_edge(&self, y: i32) -> Option<i32> {
+        let (font, hold) = (self.font, self.hold());
+        let width = if (self.y..self.y + font.height()).contains(&y) {
+            font.width("Hold")
+        } else if (self.y..hold.end_of(1)).contains(&y) {
+            4 * piece_block(self.block)
+        } else if self.has_high_numbers() && (self.number.0..self.y).contains(&y) {
+            font.width("Lines 149")
+        } else {
+            return None;
+        };
+        Some(self.sides[0] - width)
     }
 
     /// Where something is called out if there is no room beside the board. Where the window ends, there
@@ -291,11 +314,6 @@ pub fn draw(u: &mut dyn Surface, game: &Game, state: &SoloState, keys: &str) {
             None => menu::draw(u, *menu, [Some(summary(game)), None]),
         },
     }
-}
-
-/// Whether a menu about the end of a game stands beside the board. Otherwise, it has a page for itself.
-pub fn is_beside_board(size: (i32, i32), menu: Menu) -> bool {
-    Verdict::new(&Room::new(size), menu).is_some()
 }
 
 /// New points are counted one by one, unless the clock stands still. Then that would never end.

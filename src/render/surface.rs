@@ -78,6 +78,14 @@ pub struct Board<'a> {
     pub drop: Option<(&'a HardDrop, Duration)>,
 }
 
+impl Board<'_> {
+    /// How many columns and rows of pixels it has, together with its walls and its floor.
+    pub fn size(&self) -> (i32, i32) {
+        let lengths = [BOARD_WIDTH, VISIBLE_HEIGHT].map(|cells| cells as i32 * self.block);
+        (lengths[0] + 2, lengths[1] + 1)
+    }
+}
+
 pub trait Surface {
     /// Columns and rows of pixels in the window.
     fn size(&self) -> (i32, i32);

@@ -6,6 +6,7 @@ use super::motion::Phase;
 use super::scenery::{Landscape, Sun, glare, horizon};
 use super::{hole, solo, title};
 use crate::game::GameMode;
+use crate::render::MainMenu;
 use crate::render::pages::main_menu::Room;
 use crate::render::pages::scale_for;
 use crate::render::surface::Surface;
@@ -17,26 +18,23 @@ const FALL_STEPS: i32 = 15;
 
 /// The place of a mode. Its name stands on the horizon, and everything else on the ground. The sun is
 /// on the left as during a game, so there are no words in front of it.
-pub fn landscape(mode: GameMode, level: u32, size: (i32, i32)) -> Landscape {
+pub fn landscape(about: &MainMenu, size: (i32, i32)) -> Landscape {
+    let (mode, level) = (about.mode.mode, about.level);
     let height = match mode {
         GameMode::Marathon => 0.34,
         GameMode::Sprint => 0.2,
         GameMode::Ultra => 0.12,
-        GameMode::Endless => 0.0,
         GameMode::Challenge => 0.6,
         GameMode::Zen | GameMode::Versus => 0.42,
+        GameMode::Endless => return space(about, size),
     };
-    // The edge of a planet is lower on both sides.
-    let lift = if mode == GameMode::Endless { 10 } else { 4 };
     let room = Room::new(size);
-    let horizon = horizon(size.1).min(room.about - lift);
+    let horizon = horizon(size.1).min(room.about - 4);
     let Sun { x, radius, .. } = solo::sun(size, 0.0);
     let x = x.min(room.margin - glare(radius, horizon));
     let mut sun = Sun::new(x, horizon, radius, height);
-    match mode {
-        GameMode::Endless => sun = black_hole(level, &room, horizon, size),
-        GameMode::Challenge => make_room_for_palace(&mut sun, horizon, size),
-        _ => {}
+    if mode == GameMode::Challenge {
+        make_room_for_palace(&mut sun, horizon, size);
     }
     Landscape {
         horizon,
@@ -44,21 +42,35 @@ pub fn landscape(mode: GameMode, level: u32, size: (i32, i32)) -> Landscape {
     }
 }
 
-/// It is between the title and the name of the mode if there is enough room, and else beside the name.
-/// Everybody should see the arch above it, even if the rest is behind the planet then.
-fn black_hole(level: u32, room: &Room, horizon: i32, size: (i32, i32)) -> Sun {
-    let mut hole = solo::black_hole(level, size, 0.0);
-    let reach = hole::reach(hole.radius);
-    // The shadow of the title may fall on it.
-    let scale = scale_for(size);
-    let highest = room.title + title::height(scale) - scale + reach;
-    let lowest = room.mode - reach;
-    if highest > lowest {
-        let margin = room.margin_of(GameMode::Endless, size.0);
-        hole.x = hole.x.min(margin - reach);
+/// The hole is on the left of the mode as well, but it hovers above the sea.
+fn space(about: &MainMenu, size: (i32, i32)) -> Landscape {
+    let (width, height) = size;
+    let (room, scale) = (Room::new(size), scale_for(size));
+    let title = room.title..room.title + title::height(scale);
+    let edge = |row| {
+        if title.contains(&row) {
+            Some((width - title::width(scale)) / 2)
+        } else {
+            room.left_edge(about, width, row)
+        }
+    };
+    let horizon = horizon(height);
+    let margin = room.margin_of(about.mode.mode, width) as f32;
+    let best = |radius: f32| {
+        // There is room for the arm of the disc.
+        let x = (margin - 3.6 * radius).max(2.1 * radius + 2.0);
+        [x, horizon as f32 - solo::ABOVE_SEA * radius]
+    };
+    let largest = solo::size_of_hole(about.level, height).min(0.1 * width as f32);
+    let hole = hole::beside(largest, best, edge);
+    let mut landscape = Landscape::new(about.mode.mode, about.level, hole, size);
+    if horizon - hole.y > 4 * hole.radius {
+        // All words are below it, and the light of the river passes them on their left.
+        let ascent = &mut landscape.space.ascent;
+        let last = (hole.y..horizon).rev().find_map(edge);
+        *ascent = last.map_or(*ascent, |edge| edge.min(*ascent));
     }
-    hole.y = lowest.max(highest).min(horizon);
-    hole
+    landscape
 }
 
 /// There has to be room for the palace on both sides of its moon. The first letter of the title is just
@@ -92,6 +104,7 @@ pub fn draw_behind(brush: &mut Brush, act: &Phase<Act>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::fancy::tests::home;
 
     /// Both are red.
     #[test]
@@ -104,7 +117,7 @@ mod tests {
             (200, 120),
             (251, 126),
         ] {
-            let landscape = landscape(GameMode::Challenge, 1, size);
+            let landscape = landscape(&home(GameMode::Challenge), size);
             let picture = landscape.paint(size, 0, &[]).picture;
             let (scale, top) = (scale_for(size), Room::new(size).title);
             let left = (size.0 - title::width(scale)) / 2;

@@ -32,23 +32,86 @@ pub const RAINBOW: [Rgb; KIND_COUNT] = [
     PIECES[4], PIECES[5], PIECES[1], PIECES[3], PIECES[0], PIECES[6], PIECES[2],
 ];
 
-/// Gas that falls into a black hole, from cold to hot.
-const GAS: [Rgb; 8] = [
-    Rgb::hex(0x2a0c1c),
-    Rgb::hex(0x5c1420),
-    Rgb::hex(0x9c241c),
-    Rgb::hex(0xdc4c18),
-    Rgb::hex(0xff8a24),
-    Rgb::hex(0xffac30),
-    Rgb::hex(0xffcc62),
-    Rgb::hex(0xfff3d8),
+/// What light looks like in the dark near a black hole, from faint to blinding: at the first level, on
+/// the way to the last one, and there. Without the third row, it would be grey between fire and ice.
+const FIRES: [[Rgb; 8]; 4] = [
+    fire([
+        0x000000, 0x1e0b2e, 0x641a40, 0xc4442e, 0xff8c38, 0xffc77a, 0xffebc8, 0xfffcf2,
+    ]),
+    fire([
+        0x000000, 0x200b38, 0x701c52, 0xd64e4c, 0xff9e4c, 0xffd493, 0xfff2d8, 0xfffdf8,
+    ]),
+    fire([
+        0x000000, 0x1c0c44, 0x5c2090, 0xb848b4, 0xf282bc, 0xffc0d8, 0xffe8f2, 0xffffff,
+    ]),
+    fire([
+        0x000000, 0x0a1440, 0x1c3f94, 0x3f86dc, 0x7cc4f4, 0xbfe8ff, 0xe8f8ff, 0xffffff,
+    ]),
 ];
+/// The same for a flame in a lantern of paper.
+const LANTERN: [Rgb; 8] = fire([
+    0x000000, 0x160808, 0x41190f, 0x823718, 0xc76524, 0xf6a346, 0xffd080, 0xffe8ac,
+]);
+/// How strong the light is that has these colours.
+const STRENGTHS: [f32; 8] = [0.0, 0.08, 0.2, 0.36, 0.54, 0.74, 0.9, 1.0];
+/// So many steps are fine enough that nobody sees them.
+const TONES: usize = 40;
 
-/// The colour of such gas if its heat is from 0 to 1.
-pub fn gas(heat: f32) -> Rgb {
-    let place = heat.clamp(0.0, 1.0) * (GAS.len() - 1) as f32;
-    let step = (place as usize).min(GAS.len() - 2);
-    GAS[step].mix(GAS[step + 1], place - step as f32)
+const fn fire(codes: [u32; 8]) -> [Rgb; 8] {
+    let mut colors = [Rgb::BLACK; 8];
+    let mut i = 0;
+    while i < codes.len() {
+        colors[i] = Rgb::hex(codes[i]);
+        i += 1;
+    }
+    colors
+}
+
+/// What glows, and which colours that has.
+#[derive(Clone, Debug)]
+pub struct Fire([Rgb; TONES + 1]);
+
+impl Fire {
+    /// The gas around a black hole. How near that is goes from 0 to 1.
+    pub fn of_gas(nearness: f32) -> Self {
+        let (from, to, part) = between(&FIRES, nearness);
+        Self::new(std::array::from_fn(|i| from[i].mix(to[i], part)))
+    }
+
+    pub fn of_lanterns() -> Self {
+        Self::new(LANTERN)
+    }
+
+    fn new(colors: [Rgb; 8]) -> Self {
+        let tone = |i: usize| {
+            let strength = i as f32 / TONES as f32;
+            let end = STRENGTHS.partition_point(|end| *end < strength).max(1);
+            let [low, high] = [end - 1, end].map(|i| (STRENGTHS[i], colors[i]));
+            low.1.mix(high.1, (strength - low.0) / (high.0 - low.0))
+        };
+        Self(std::array::from_fn(tone))
+    }
+
+    /// What light of this strength adds to a colour.
+    pub fn light(&self, strength: f32) -> Rgb {
+        self.0[tone(strength)]
+    }
+}
+
+fn tone(strength: f32) -> usize {
+    (strength.clamp(0.0, 1.0) * TONES as f32 + 0.5) as usize
+}
+
+/// The closest strength that has a colour of its own.
+pub fn step(strength: f32) -> f32 {
+    tone(strength) as f32 / TONES as f32
+}
+
+/// The two entries of a table between which a place from 0 to 1 is, and where it is between them.
+fn between<T>(table: &[T], place: f32) -> (&T, &T, f32) {
+    let place = place.clamp(0.0, 1.0) * (table.len() - 1) as f32;
+    let step = (place as usize).min(table.len() - 2);
+    (&table[step], &table[step + 1], place - step as f32)
 }
 
 pub fn piece_color(kind: usize) -> Rgb {
@@ -95,14 +158,13 @@ const HOURS: [Look; 15] = [
 const DESERT: Look = Look::hex([0xfff0b0, 0xf2952c, 0x5c1522, 0x6e2418, 0x1c0b10]);
 /// The sea, where the sun goes down.
 const SEA: Look = Look::hex([0xffe9b0, 0xe8a25c, 0x0a4450, 0x0b5058, 0x051a22]);
-/// Near a black hole, from the first level to the last one.
-const SPACE: [Look; 6] = [
-    Look::hex([0xffc890, 0x4a1e54, 0x0f1242, 0x1c1a50, 0x070818]),
-    Look::hex([0xffd0a0, 0x6c2068, 0x220f48, 0x35165e, 0x0c0619]),
-    Look::hex([0xffd8a0, 0x82204c, 0x340c36, 0x4c1244, 0x120512]),
-    Look::hex([0xffe4b4, 0x46308e, 0x17104e, 0x25186c, 0x08061b]),
-    Look::hex([0xffeccc, 0x1e56a4, 0x081c54, 0x0e2a72, 0x040a1f]),
-    Look::hex([0xfff6e4, 0x2470a0, 0x051838, 0x0a2a54, 0x030a16]),
+/// Near a black hole, from the first level to the last one: its light, the night, and the sky above the
+/// sea.
+const SPACE: [Look; 4] = [
+    Look::hex([0xffc890, 0x6a2050, 0x060a22, 0x1b2060, 0x050612]),
+    Look::hex([0xffd4a0, 0x701c52, 0x0a0824, 0x2a1a60, 0x070513]),
+    Look::hex([0xffd0dc, 0x5c2090, 0x090726, 0x2c185e, 0x070510]),
+    Look::hex([0xe4f6ff, 0x1c3f94, 0x030c1c, 0x0a3358, 0x02070f]),
 ];
 /// A garden in the light of the moon.
 const GARDEN: Look = Look::hex([0xfff4d8, 0x7fae92, 0x123a3a, 0x1b4a44, 0x06171a]);
@@ -136,10 +198,7 @@ impl Look {
     }
 
     fn in_space(nearness: f32) -> Self {
-        let place = nearness * (SPACE.len() - 1) as f32;
-        let step = (place as usize).min(SPACE.len() - 2);
-        let part = place - step as f32;
-        let (from, to) = (SPACE[step], SPACE[step + 1]);
+        let (from, to, part) = between(&SPACE, nearness);
         Self {
             sun: from.sun.mix(to.sun, part),
             glow: from.glow.mix(to.glow, part),

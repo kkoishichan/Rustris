@@ -8,14 +8,20 @@ use super::motion::{Clock, Phase};
 use super::scenery::{Landscape, Ring, Sun, horizon};
 use crate::game::{BOARD_WIDTH, EMPTY, Game, GameMode, Progress, VISIBLE_HEIGHT};
 use crate::render::noise::noise;
-use crate::render::pages::solo::{Room, is_beside_board};
+use crate::render::pages::solo::Room;
 use crate::render::surface::Surface;
 use crate::render::{Ending, SoloState};
 
 /// How much light the landscape loses, and how much if there is a lot to read in front of the sun.
 const DIMMED: [f32; 2] = [0.4, 0.47];
 /// The same in space, where it is dark anyway. Glowing gas would look like dust without its light.
-const DIMMED_SPACE: f32 = 0.2;
+const DIMMED_SPACE: f32 = 0.12;
+/// How far above the sea the middle of a black hole is, as a multiple of its radius.
+pub const ABOVE_SEA: f32 = 1.85;
+/// How strong its light and the one of the lanterns are when the game has been lost, and after a
+/// record.
+const EMBERS: [f32; 2] = [0.35, 0.5];
+const BLAZE: [f32; 2] = [1.0, 1.08];
 /// How red the sun gets on its way down. Something may be called out in front of it.
 const HAZE: f32 = 0.7;
 /// How high the sun is when only its light can still be seen.
@@ -37,17 +43,27 @@ pub fn sun(size: (i32, i32), height: f32) -> Sun {
     Sun::new(x, horizon(size.1), radius, height)
 }
 
-/// A black hole is there as well. Its gas passes between the piece on hold and what is called out.
-pub fn black_hole(level: u32, size: (i32, i32), height: f32) -> Sun {
-    let Sun { x, .. } = sun(size, height);
-    let radius = hole::radius(level, size);
+/// The radius of the shadow that a black hole has at a level, if there is enough room.
+pub fn size_of_hole(level: u32, height: i32) -> f32 {
+    (0.1 + 0.05 * hole::nearness(level)) * height as f32
+}
+
+/// On the left of the board as well, above the sea. `rise` is how much of a level has been completed.
+fn black_hole(level: u32, size: (i32, i32), rise: f32) -> Sun {
     let room = Room::new(size);
-    let highest = room.y + 4 * room.block + 9 * radius / 10;
-    let way = (1.0 - height) * size.1 as f32 / 12.0;
+    let height = size.1 as f32;
+    // If there is a lot of room, it leaves some of that to what is called out.
+    let left = (room.x - if room.x > 90 { 37 } else { 4 }) as f32;
+    let way = 0.03 * height;
+    let best = |radius: f32| {
+        let y = horizon(size.1) as f32 - ABOVE_SEA * radius - way;
+        [(left - 1.65 * radius).max(1.1 * radius), y]
+    };
+    let largest = size_of_hole(level, size.1).min(left / 2.6);
+    let highest = hole::beside(largest, best, |row| room.left_edge(row));
     Sun {
-        x,
-        y: highest + way.round() as i32,
-        radius,
+        y: highest.y + (way * (1.0 - rise)).round() as i32,
+        ..highest
     }
 }
 
@@ -56,21 +72,23 @@ pub fn sunset(mode: GameMode, level: u32, size: (i32, i32)) -> Sun {
     if mode != GameMode::Endless {
         return sun(size, SUNSET);
     }
-    let hole = black_hole(level, size, SUNSET);
-    // Together with its gas, it is much larger.
-    let y = horizon(size.1) + 2 * hole::reach(hole.radius);
-    Sun { y, ..hole }
+    let radius = size_of_hole(level, size.1.min(5 * size.0 / 8));
+    Sun {
+        x: (0.17 * size.0 as f32) as i32,
+        y: horizon(size.1) - (ABOVE_SEA * radius).round() as i32,
+        radius: radius.round() as i32,
+    }
 }
 
 pub fn landscape(game: &Game, state: &SoloState, size: (i32, i32)) -> Landscape {
     let height = sun_height(game, state);
     let sun = match game.mode {
-        GameMode::Endless => black_hole(game.level, size, height),
+        GameMode::Endless => black_hole(game.level, size, (game.lines % 10) as f32 / 10.0),
         _ => sun(size, height),
     };
-    let has_high_numbers = Room::new(size).has_high_numbers();
+    let room = Room::new(size);
     let mut landscape = Landscape {
-        dimmed: DIMMED[usize::from(has_high_numbers)],
+        dimmed: DIMMED[usize::from(room.has_high_numbers())],
         haze: HAZE,
         is_eclipsed: matches!(state, SoloState::Paused(_)),
         // They would stand still in the air.
@@ -80,23 +98,16 @@ pub fn landscape(game: &Game, state: &SoloState, size: (i32, i32)) -> Landscape 
     // There are more of them with every line, but they never fill the sky.
     match game.mode {
         GameMode::Endless => {
-            landscape.stars = (10 + game.lines as usize).min(2 * size.0 as usize);
             landscape.dimmed = DIMMED_SPACE;
-            match *state {
-                SoloState::Over {
-                    ending: Ending::Lost,
-                    ..
-                } => {
-                    landscape.heat = hole::COLD;
-                    landscape.look.glow = landscape.look.night;
-                }
-                // It would be too bright for words in front of it.
-                SoloState::Over {
-                    ending: Ending::Record,
-                    menu,
-                } if is_beside_board(size, menu) => landscape.heat = hole::FLARING,
-                _ => {}
-            }
+            let space = &mut landscape.space;
+            space.lines = game.lines as usize;
+            space.ford = room.x + 13 * room.block;
+            space.hidden = Some(room.front());
+            [space.heat, space.flame] = match ending(state) {
+                Some(Ending::Lost) => EMBERS,
+                Some(Ending::Record) => BLAZE,
+                _ => [space.heat, space.flame],
+            };
         }
         GameMode::Zen => landscape.bloom = (0.3 + 0.007 * game.lines as f32).min(1.0),
         _ => {}
@@ -146,9 +157,7 @@ pub fn rings(game: &Game, clock: &mut Clock) -> Vec<Ring> {
 /// Paints what is behind the board, and finds out how that stands there.
 pub fn draw_behind(brush: &mut Brush, game: &Game, state: &SoloState, act: &Phase<Act>) {
     let room = Room::new(brush.size());
-    if !matches!(game.mode, GameMode::Sprint | GameMode::Endless) {
-        brush.add_water(room.floor());
-    }
+    brush.add_water(room.floor());
     if !matches!(state, SoloState::Playing { .. }) {
         return;
     }
@@ -226,13 +235,13 @@ mod tests {
         keys: "",
     };
 
-    /// In most modes it rises along with the lines, but it is the clock of Ultra.
+    /// It rises along with the lines, but it is the clock of Ultra.
     #[test]
     fn the_sun_shows_how_far_the_player_is() {
         // Rows are counted from the top.
         let height = |game: &Game, state| -landscape(game, &state, (100, 68)).sun.y;
         let menu = Panel::new("").item((), "Menu");
-        for mode in [GameMode::Marathon, GameMode::Endless, GameMode::Sprint] {
+        for mode in [GameMode::Marathon, GameMode::Sprint] {
             let mut game = Game::new(mode, &Settings::default());
             let start = height(&game, PLAYING);
             game.lines = 9;
@@ -252,6 +261,39 @@ mod tests {
             game.update(Duration::from_secs(seconds));
         }
         assert!(height(&game, PLAYING) < start);
+    }
+
+    /// It never gets there. Only a new level may bring it to another place: everything would change its
+    /// colour with it.
+    #[test]
+    fn a_black_hole_comes_nearer_and_nearer() {
+        let menu = Panel::new("").item((), "Menu");
+        let over = |ending| SoloState::Over {
+            ending,
+            menu: menu.at(()),
+        };
+        let mut game = Game::new(GameMode::Endless, &Settings::default());
+        for size in [(251, 126), (125, 126), (125, 62), (80, 48)] {
+            let mut radii = Vec::new();
+            for level in 1..=21 {
+                let mut at = |lines, state| {
+                    (game.level, game.lines) = (level, 10 * (level - 1) + lines);
+                    landscape(&game, &state, size)
+                };
+                let [start, end] = [0, 9].map(|lines| at(lines, PLAYING));
+                assert!(start.is_like(&end), "level {level} in {size:?}");
+                assert!(start.sun.y > end.sun.y, "level {level} in {size:?}");
+                assert!(start.space.lines < end.space.lines);
+                // Its light goes out, but it stays where it is.
+                let [lost, record] = [Ending::Lost, Ending::Record].map(|it| at(9, over(it)));
+                assert_eq!((lost.sun, record.sun), (end.sun, end.sun));
+                let lights = [lost, end, record].map(|it| [it.space.heat, it.space.flame]);
+                assert!(lights.is_sorted_by(|a, b| a[0] < b[0] && a[1] < b[1]));
+                radii.push(start.sun.radius);
+            }
+            assert!(radii.is_sorted(), "{radii:?} in {size:?}");
+            assert_eq!(radii[19], radii[20]);
+        }
     }
 
     #[test]
