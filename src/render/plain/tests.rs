@@ -2,14 +2,14 @@ use std::time::Duration;
 
 use crossterm::style::Color;
 
-use super::palette::{ALERT, MUTED, PANE, piece_color};
+use super::palette::{ALERT, MUTED, PANE, TEXT, piece_color};
 use super::*;
 use crate::game::{
     Action, BUFFER_HEIGHT, BoardSnapshot, Game, GameMode, GarbageAttack, Queue, Settings,
 };
 use crate::render::board::Field;
 use crate::render::pages::solo::Room;
-use crate::render::tests::{duel, playing};
+use crate::render::tests::{duel, playing, show_all};
 use crate::render::{Duel, DuelState, Ending, MainMenu, ModeSlide, Panel, SoloState, Tone};
 
 fn drawn(screen: &Screen, size: (usize, usize)) -> Frame {
@@ -130,6 +130,19 @@ fn only_the_cursor_has_a_background() {
     let marked = cells.filter(|cell| cell.background == PANE).count();
     assert!(marked > "Menu".len());
     assert_eq!(backgrounds(&frame), marked);
+}
+
+/// Backgrounds are dark, and so is the text of a light theme.
+#[test]
+fn text_in_front_of_a_background_does_not_depend_on_the_theme() {
+    show_all(&[1], |screen| {
+        for size in [(80, 24), (125, 63)] {
+            let frame = drawn(screen, size);
+            let written = frame.rows().flatten().filter(|cell| cell.symbol != ' ');
+            let mut in_front = written.filter(|cell| cell.background != Color::Reset);
+            assert!(in_front.all(|cell| cell.color != TEXT), "in {size:?}");
+        }
+    });
 }
 
 /// Whoever presses → sees the next mode come from the right while the last one leaves on the left.

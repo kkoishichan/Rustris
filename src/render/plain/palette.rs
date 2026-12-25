@@ -23,6 +23,8 @@ pub const RAINBOW: [Color; KIND_COUNT] = [RED, ORANGE, YELLOW, GREEN, CYAN, BLUE
 
 /// The colour that the terminal uses for text.
 pub const TEXT: Color = Color::Reset;
+/// The same in front of a pane, where the dark text of a light theme cannot be read.
+pub const LIGHT_TEXT: Color = Color::AnsiValue(253);
 /// Where the player should look: the cursor, and good news.
 pub const ACCENT: Color = Color::AnsiValue(214);
 /// Behind the line that the cursor is on.

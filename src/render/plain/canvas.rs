@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use crossterm::style::Color;
 
-use super::palette::{ACCENT, ALERT, EMBERS, FAINT, MUTED, PANE, QUIET, STRIPE, TEXT};
+use super::palette::{ACCENT, ALERT, EMBERS, FAINT, LIGHT_TEXT, MUTED, PANE, QUIET, STRIPE, TEXT};
 use super::palette::{ghost_color, light_color, piece_color, stone_color};
 use crate::game::{BOARD_WIDTH, Piece, VISIBLE_HEIGHT};
 use crate::render::board::{Cell, blocks_of};
@@ -24,6 +24,8 @@ pub struct Canvas<'a> {
 impl Canvas<'_> {
     pub fn put(&mut self, x: i32, row: i32, symbol: char, color: Color) {
         if let Some(cell) = self.frame.cell_at(x, row) {
+            let is_on_pane = color == TEXT && cell.background == PANE;
+            let color = if is_on_pane { LIGHT_TEXT } else { color };
             (cell.symbol, cell.color) = (symbol, color);
         }
     }
