@@ -544,6 +544,9 @@ const DULL_FROM: f32 = 6500.0;
 /// With this, as much comes back in the end as has gone in if it is noise, and two or three times as
 /// much if it is music, which has fewer high notes.
 const ECHO_LEVEL: f32 = 0.37;
+/// This goes into the room all the time. Nobody can hear it, but without it, echoes would fade away to
+/// numbers so close to zero that many processors need far longer for them.
+const HUM: f32 = 1e-20;
 
 /// A large, soft room. What goes in keeps coming back from its walls.
 pub struct Room {
@@ -595,7 +598,7 @@ impl Room {
 
     /// What gets to the walls on the left and on the right.
     fn scatter(&mut self, input: &Block) -> [Samples; 2] {
-        let mut scattered: [Samples; 2] = from_fn(|side| input.map(|frame| frame[side]));
+        let mut scattered: [Samples; 2] = from_fn(|side| input.map(|frame| frame[side] + HUM));
         for (samples, things) in scattered.iter_mut().zip(&mut self.things) {
             for way in things {
                 way.pass(samples, |sample, held| {
@@ -780,6 +783,15 @@ mod tests {
         let echoes = echoes(&mut Room::new(RATE), [1.0, 0.0], 1.0, RATE);
         let [left, right] = [0, 1].map(|ear| echoes.iter().map(|it| it[ear].powi(2)).sum::<f32>());
         assert!(right > 0.1 * left, "{left} {right}");
+    }
+
+    #[test]
+    fn echoes_never_get_too_faint_for_the_processor() {
+        let mut room = Room::new(RATE);
+        echoes(&mut room, [1.0; 2], 2.0 * ECHO_TIME, RATE);
+        let delays = room.things.iter().flatten().chain(&room.distances);
+        let samples = delays.flat_map(|delay| &delay.samples);
+        assert!(samples.chain(&room.last).all(|it| !it.is_subnormal()));
     }
 
     #[test]
