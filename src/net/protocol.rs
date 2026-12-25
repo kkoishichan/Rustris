@@ -25,6 +25,7 @@ pub enum NetMessage {
         version: u8,
     },
     LobbySettings(Settings),
+    /// Confirms that the settings have arrived, or a `Rematch`.
     Ready,
     Countdown(u8),
     GameStart,

@@ -371,10 +371,19 @@ impl Options {
 struct Rematch {
     we_asked: bool,
     they_asked: bool,
+    /// When this player has asked, until it is certain that the question has arrived.
+    unheard: Option<Instant>,
     lost_peer: Option<NetError>,
 }
 
 impl Rematch {
+    /// Whether nobody may be left to answer. That is not certain: a laptop that has only been closed for
+    /// a while comes back.
+    fn is_unheard(&self) -> bool {
+        self.unheard
+            .is_some_and(|since| since.elapsed() > MAX_SILENCE)
+    }
+
     /// The page after a match. Its items stand for whether to play again.
     fn page(&self, won: bool) -> Panel<bool> {
         let page = if won {
@@ -386,6 +395,7 @@ impl Rematch {
             // Why that is so only helps those who cannot connect.
             Some(NetError::Io(_)) => page.status("Connection lost", Tone::Alert),
             Some(e) => page.status(&text::net_error(e), Tone::Alert),
+            None if self.is_unheard() => page.status("No answer", Tone::Alert),
             None if self.we_asked => page.status("Awaiting reply", Tone::Normal),
             None if self.they_asked => page.status("Opponent ready!", Tone::Highlight),
             None => page.status("", Tone::Normal),
@@ -421,16 +431,13 @@ fn show_result(
     console.settle();
     loop {
         if rematch.lost_peer.is_none() {
+            let had_asked = rematch.they_asked;
             for message in conn.incoming() {
                 match message {
                     // What comes next belongs to the next match.
                     Ok(NetMessage::Rematch) if rematch.we_asked => return Ok(true),
-                    Ok(NetMessage::Rematch) => {
-                        if !rematch.they_asked {
-                            console.terminal.ring()?;
-                        }
-                        rematch.they_asked = true;
-                    }
+                    Ok(NetMessage::Rematch) => rematch.they_asked = true,
+                    Ok(NetMessage::Ready) => rematch.unheard = None,
                     Ok(NetMessage::BoardState(board)) => end.opponent = Some(board),
                     // If both players top out at the same moment, each believes to have lost. The
                     // word of the host decides, but it cannot take back a victory.
@@ -448,6 +455,12 @@ fn show_result(
                         break;
                     }
                 }
+            }
+            if rematch.they_asked && !had_asked {
+                console.terminal.ring()?;
+                // Whoever has asked wants to know that somebody is still there. Without a question, nothing
+                // is sent: only a quiet connection survives a laptop that sleeps for a while.
+                conn.send(&NetMessage::Ready);
             }
         }
 
@@ -472,6 +485,7 @@ fn show_result(
                     return Ok(true);
                 }
                 rematch.we_asked = true;
+                rematch.unheard = Some(Instant::now());
             }
             Some((KeyCode::Enter | KeyCode::Esc, _)) => {
                 console.audio.hush();
@@ -531,6 +545,7 @@ mod tests {
             we_asked,
             they_asked,
             lost_peer,
+            ..Rematch::default()
         };
         for (rematch, expected) in [
             (rematch(false, false, None), &["Rematch", "Menu"][..]),
@@ -539,6 +554,13 @@ mod tests {
                 &["Opponent ready!", "Rematch", "Menu"],
             ),
             (rematch(true, false, None), &["Awaiting reply", "Menu"]),
+            (
+                Rematch {
+                    unheard: Some(Instant::now() - 2 * MAX_SILENCE),
+                    ..rematch(true, false, None)
+                },
+                &["No answer", "Menu"],
+            ),
             (
                 rematch(true, false, Some(NetError::Disconnected)),
                 &["Opponent left", "Menu"],
