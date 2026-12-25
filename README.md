@@ -250,7 +250,7 @@ A game starts with the first key, or after a second. Turning, holding and moving
 - **Leaderboard** - top 10 for Marathon, Sprint, Ultra, Endless, Classic and Challenge, for games by the default rules only (see [Settings](#settings)). In Marathon, Endless, Classic and Challenge, your score counts whenever you stop. Kept in `rustris/records.json` in the data directory of your system, on Linux `~/.local/share`; a damaged file is set aside as `records.json.bak1`
 - **Statistics** - for each mode and for all of them together: how long you have played, lines and pieces (in Versus and Challenge, victories and lines sent), how you clear lines, every kind of T-Spin, All Clears, Back-to-Backs and the longest chain of them, and the best combo. Each mode also shows how your last games went, and all of them together how much of your time went into each. Every game counts in which at least one piece has landed, whatever the settings are and however it ends. Kept in `rustris/statistics.json` beside the leaderboard
 - **Two styles** to choose from (see [Styles](#styles))
-- **Automatic pause** when you switch to another window or make this one too small. After a pause, the game goes on after a second or with the next key, but at once in Sprint and Ultra, and if the last pause was less than ten seconds ago
+- **Automatic pause** when you switch to another window or make this one too small. After a pause, the game goes on after a second or with the next key, but at once in Sprint and Ultra as soon as the clock has started, and if the last pause was less than ten seconds ago
 - **LAN Versus** - P2P TCP multiplayer with protocol handshake, garbage system, dual-board rendering, rematch support
 
 ## Settings
