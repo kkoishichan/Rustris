@@ -99,18 +99,18 @@ In the fancy style, every mode has a place of its own, and what you see there te
 
 ## Music
 
-Falling blocks and Korobeiniki, the Russian folk song about a peddler, belong together. So every mode plays it, each in its own way:
+Falling blocks and Korobeiniki, the Russian folk song about a peddler, belong together. So every mode plays it, each in its own way, and no tune but this one:
 
-| Mode      | What has become of the song                                                                    |
-| --------- | ---------------------------------------------------------------------------------------------- |
-| Marathon  | The main theme: a second tune grows out of the first one, and in the end, both play at once    |
-| Sprint    | A race: the bass gallops, and nearly every section shifts up into a higher key                 |
-| Ultra     | A clock: it counts faster and faster for two minutes, until the last chord falls               |
-| Endless   | A voyage: the bass goes round and round, and two voices sink and sink without ever arriving    |
-| Classic   | A walk through the snow to a fair, for the four voices of an old console                       |
-| Zen       | A lullaby in three slow beats                                                                  |
-| Challenge | A fight: the first notes of the song have become the riff of a boss                            |
-| Versus    | A duel: two leads take the tune away from each other, until both of them play it at once       |
+| Mode      | What has become of the song                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------------- |
+| Marathon  | The main theme: low and high, once at half the speed, and once with both of its halves at the same time |
+| Sprint    | A race: the bass gallops, and nearly every section shifts up into a higher key                          |
+| Ultra     | A clock: the bass counts from eight to one, and the last chord falls on the last second                 |
+| Endless   | A voyage: the bass goes round and round, and two voices sink and sink without ever arriving             |
+| Classic   | A walk through the snow to a fair, for the four voices of an old console                                |
+| Zen       | A lullaby in three slow beats                                                                           |
+| Challenge | A fight: the first four notes of the song are the riff of a boss, who tries to keep the rest of it out  |
+| Versus    | A duel: two leads take the tune away from each other, until both of them play it at once                |
 
 The further a game has come, the faster the music gets and the more instruments join in, and when the stack is close to the top, it hurries. Only Zen takes its time, and the clock of Ultra cannot be hurried. Most sound effects take their notes from the chord that is being played. There are no sound files: everything is made while it plays.
 
